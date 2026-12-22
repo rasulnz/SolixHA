@@ -1,0 +1,43 @@
+reoptimize:
+  name: Re-optimize battery schedule
+  description: Immediately re-run the deterministic LP optimizer using live SoC, prices, solar, and habit forecasts.
+
+bootstrap_habits:
+  name: Bootstrap habit history from Recorder
+  description: Seed the 7-day-of-week household habit model from Home Assistant Long-Term Statistics (accounting for past Anker battery and solar readings).
+  fields:
+    days:
+      name: Lookback days
+      description: Number of historical days to import (default 28 = 4 full weeks).
+      default: 28
+      selector:
+        number:
+          min: 1
+          max: 90
+          unit_of_measurement: days
+
+export_backup:
+  name: Export habits and savings backup
+  description: Save a portable JSON backup of your 7-day habit profiles and euro savings history to /config/.
+  fields:
+    filename:
+      name: Filename
+      description: Output file path relative to Home Assistant /config/ directory.
+      default: solix_optimizer_backup.json
+      selector:
+        text:
+
+restore_backup:
+  name: Restore habits and savings backup
+  description: Restore 7-day habit profiles and euro savings history from a previously exported JSON backup or Diagnostics download.
+  fields:
+    file_path:
+      name: Backup file path
+      description: Full path to the JSON backup file (defaults to /config/solix_optimizer_backup.json).
+      selector:
+        text:
+    payload:
+      name: Raw JSON payload
+      description: Optional inline JSON backup object instead of reading from disk.
+      selector:
+        object:

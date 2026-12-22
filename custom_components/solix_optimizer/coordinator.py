@@ -1,0 +1,975 @@
+"""Home Assistant DataUpdateCoordinator for SolixHA Battery Optimizer.
+
+Orchestrates:
+- In-RAM 60-second telemetry sampling (P1 + Anker battery + PV) for accurate 15-min
+  gross load reconstruction without spamming Home Assistant Recorder.
+- 15-minute slot-boundary habit updates, realized euro savings accounting, LP
+  re-optimization, and 4-mode Anker SOLIX control dispatch.
+- Immediate re-optimization when tomorrow's dynamic prices publish, when daily event
+  toggles (No Cooking Tonight / Away Today) flip, or when runtime numbers change.
+- Midnight local-time auto-reset of one-shot daily event toggles.
+- Raspberry Pi SD-card-safe deferred .storage/ writes (every 3h + on HA shutdown).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_change,
+    async_track_time_interval,
+)
+from homeassistant.helpers.storage import Store
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util
+
+from .backup import (
+    create_backup_payload,
+    read_backup_file,
+    validate_and_restore_backup,
+    write_backup_file,
+)
+from .const import (
+    ACTION_IDLE,
+    CONF_ALLOW_GRID_EXPORT,
+    CONF_ANKER_CHARGE_NUMBER_ENTITIES,
+    CONF_ANKER_DISCHARGE_NUMBER_ENTITIES,
+    CONF_ANKER_MODE_SELECT_ENTITIES,
+    CONF_ANKER_RESERVE_SOC_ENTITIES,
+    CONF_APPLY_VAT_TO_SELL,
+    CONF_AWAY_SCALE_FACTOR,
+    CONF_BATTERY_CHARGE_POWER_ENTITIES,
+    CONF_BATTERY_DISCHARGE_POWER_ENTITIES,
+    CONF_BATTERY_POWER_ENTITIES,
+    CONF_BATTERY_SOC_ENTITIES,
+    CONF_BUY_FEE_EX_VAT,
+    CONF_CAPACITY_KWH,
+    CONF_CONNECTION_GROUPS,
+    CONF_DEGRADATION_COST,
+    CONF_ENERGY_TAX_EX_VAT,
+    CONF_HABIT_WINDOW_WEEKS,
+    CONF_INVERT_BATTERY_POWER_SIGN,
+    CONF_MAX_CHARGE_POWER_W,
+    CONF_MAX_DISCHARGE_POWER_W,
+    CONF_MAX_POWER_PER_UNIT_W,
+    CONF_MAX_SOC_PCT,
+    CONF_MIN_PROFIT_MARGIN,
+    CONF_MIN_SOC_PCT,
+    CONF_MODE_CHARGE,
+    CONF_MODE_DISCHARGE_EXPORT,
+    CONF_MODE_IDLE,
+    CONF_MODE_SELF_CONSUMPTION,
+    CONF_NO_COOKING_END_HOUR,
+    CONF_NO_COOKING_REDUCTION_W,
+    CONF_NO_COOKING_START_HOUR,
+    CONF_P1_EXPORT_POWER_ENTITY,
+    CONF_P1_IMPORT_POWER_ENTITY,
+    CONF_P1_NET_POWER_ENTITY,
+    CONF_PRICE_BUY_ENTITY,
+    CONF_PRICE_SELL_ENTITY,
+    CONF_PRICING_MODE,
+    CONF_PV_COUPLING_MODE,
+    CONF_PV_PEAK_KWP,
+    CONF_PV_POWER_ENTITY,
+    CONF_ROUND_TRIP_EFFICIENCY,
+    CONF_SALDERING_ENABLED,
+    CONF_SELL_FEE_EX_VAT,
+    CONF_SELL_SENSOR_EXTRA_FEE,
+    CONF_SELL_SENSOR_IS_EX_VAT,
+    CONF_SHADOW_MODE,
+    CONF_SOLAR_FORECAST_ENTITY,
+    CONF_VACATION_BASELOAD_W,
+    CONF_VACATION_MIN_DISCHARGE_W,
+    CONF_VAT_RATE,
+    CONF_WEATHER_FALLBACK_ENTITY,
+    DEFAULT_APPLY_VAT_TO_SELL,
+    DEFAULT_AWAY_SCALE_FACTOR,
+    DEFAULT_BACKUP_FILENAME,
+    DEFAULT_BOOTSTRAP_DAYS,
+    DEFAULT_BUY_FEE_EX_VAT,
+    DEFAULT_CAPACITY_KWH,
+    DEFAULT_CONNECTION_GROUPS,
+    DEFAULT_DEGRADATION_COST_EUR_KWH,
+    DEFAULT_ENERGY_TAX_EX_VAT,
+    DEFAULT_HABIT_WINDOW_WEEKS,
+    DEFAULT_MAX_CHARGE_POWER_W,
+    DEFAULT_MAX_DISCHARGE_POWER_W,
+    DEFAULT_MAX_POWER_PER_UNIT_W,
+    DEFAULT_MAX_SOC_PCT,
+    DEFAULT_MIN_PROFIT_MARGIN_EUR_KWH,
+    DEFAULT_MIN_SOC_PCT,
+    DEFAULT_NO_COOKING_END_HOUR,
+    DEFAULT_NO_COOKING_REDUCTION_W,
+    DEFAULT_NO_COOKING_START_HOUR,
+    DEFAULT_ROUND_TRIP_EFFICIENCY,
+    DEFAULT_SALDERING_ENABLED,
+    DEFAULT_SELL_FEE_EX_VAT,
+    DEFAULT_VACATION_BASELOAD_W,
+    DEFAULT_VACATION_MIN_DISCHARGE_W,
+    DEFAULT_VAT_RATE,
+    DOMAIN,
+    PRICING_MODE_BUY_ALL_IN_DERIVED_SELL,
+    PV_COUPLING_AC,
+    RECONSTRUCTED_LOAD_PUBLISH_INTERVAL_SECONDS,
+    RECONSTRUCTED_LOAD_PUBLISH_MIN_DELTA_W,
+    STORAGE_KEY_HABITS,
+    STORAGE_KEY_SAVINGS,
+    STORAGE_SAVE_DELAY_SECONDS,
+    STORAGE_VERSION,
+    TELEMETRY_SAMPLE_INTERVAL_SECONDS,
+)
+from .controller import ControllerConfig, SolixController
+from .forecaster import HabitForecaster, reconstruct_gross_load
+from .models import (
+    BatteryConfig,
+    ControlCommand,
+    LoadBreakdown,
+    LoadModifier,
+    OptimizationInput,
+    OptimizationResult,
+)
+from .optimizer import optimize_schedule
+from .price_adapter import TariffConfig, build_price_slots
+from .savings import SavingsTracker
+from .solar_adapter import apply_live_solar_nowcast, build_solar_forecast
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _to_watts(state_val: str, unit: str | None) -> float | None:
+    """Parse HA sensor state into Watts (converting kW -> W automatically)."""
+    try:
+        val = float(state_val)
+    except (TypeError, ValueError):
+        return None
+    if unit and unit.strip().lower() == "kw":
+        return val * 1000.0
+    return val
+
+
+class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]):
+    """Central coordinator managing forecasting, LP optimization, savings, and control."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        super().__init__(
+            hass,
+            _LOGGER,
+            name=f"{DOMAIN}_{entry.entry_id}",
+            update_interval=None,  # Driven by exact 15-min boundaries + state/event triggers
+        )
+        self.entry = entry
+        self._cfg: dict[str, Any] = {**entry.data, **entry.options}
+
+        # Core engines
+        self.forecaster = HabitForecaster(
+            habit_window_weeks=int(
+                self._cfg.get(CONF_HABIT_WINDOW_WEEKS, DEFAULT_HABIT_WINDOW_WEEKS)
+            )
+        )
+        self.savings = SavingsTracker()
+        self.battery = self._build_battery_config()
+        self.controller = SolixController(self._build_controller_config())
+
+        # HA deferred storage (3h delay protects Raspberry Pi SD card)
+        self._habit_store: Store[dict[str, Any]] = Store(
+            hass, STORAGE_VERSION, f"{STORAGE_KEY_HABITS}_{entry.entry_id}"
+        )
+        self._savings_store: Store[dict[str, Any]] = Store(
+            hass, STORAGE_VERSION, f"{STORAGE_KEY_SAVINGS}_{entry.entry_id}"
+        )
+
+        # Runtime one-shot daily event toggles (auto-reset at midnight)
+        self.no_cooking_tonight: bool = False
+        self.away_today: bool = False
+        # Persistent Vacation Mode (stays ON until manually cancelled; survives midnight & reboots)
+        self.vacation_mode: bool = False
+
+        # In-RAM 15-min telemetry accumulator (never written to SD card)
+        self._bucket_start: datetime | None = None
+        self._bucket_samples: list[LoadBreakdown] = []
+        self._latest_breakdown: LoadBreakdown | None = None
+        self._last_published_load_w: float | None = None
+        self._last_published_load_at: datetime | None = None
+        self._last_solar_trigger_at: datetime | None = None
+        self._last_slot_planned_savings: float = 0.0
+        self._last_slot_buy_price: float = 0.25
+        self._last_slot_sell_price: float = 0.15
+
+        self._unsubs: list[CALLBACK_TYPE] = []
+        self._load_listeners: list[Callable[[], None]] = []
+
+    def _build_battery_config(self) -> BatteryConfig:
+        return BatteryConfig(
+            capacity_kwh=float(self._cfg.get(CONF_CAPACITY_KWH, DEFAULT_CAPACITY_KWH)),
+            connection_groups=int(
+                self._cfg.get(CONF_CONNECTION_GROUPS, DEFAULT_CONNECTION_GROUPS)
+            ),
+            max_power_per_unit_w=float(
+                self._cfg.get(CONF_MAX_POWER_PER_UNIT_W, DEFAULT_MAX_POWER_PER_UNIT_W)
+            ),
+            max_charge_power_w=float(
+                self._cfg.get(CONF_MAX_CHARGE_POWER_W, DEFAULT_MAX_CHARGE_POWER_W)
+            ),
+            max_discharge_power_w=float(
+                self._cfg.get(CONF_MAX_DISCHARGE_POWER_W, DEFAULT_MAX_DISCHARGE_POWER_W)
+            ),
+            round_trip_efficiency=float(
+                self._cfg.get(CONF_ROUND_TRIP_EFFICIENCY, DEFAULT_ROUND_TRIP_EFFICIENCY)
+            ),
+            min_soc_pct=float(self._cfg.get(CONF_MIN_SOC_PCT, DEFAULT_MIN_SOC_PCT)),
+            max_soc_pct=float(self._cfg.get(CONF_MAX_SOC_PCT, DEFAULT_MAX_SOC_PCT)),
+            degradation_cost_eur_kwh=float(
+                self._cfg.get(CONF_DEGRADATION_COST, DEFAULT_DEGRADATION_COST_EUR_KWH)
+            ),
+            min_profit_margin_eur_kwh=float(
+                self._cfg.get(CONF_MIN_PROFIT_MARGIN, DEFAULT_MIN_PROFIT_MARGIN_EUR_KWH)
+            ),
+            allow_grid_export=bool(self._cfg.get(CONF_ALLOW_GRID_EXPORT, True)),
+        )
+
+    def _build_controller_config(self) -> ControllerConfig:
+        return ControllerConfig(
+            mode_select_entities=list(self._cfg.get(CONF_ANKER_MODE_SELECT_ENTITIES, [])),
+            discharge_number_entities=list(
+                self._cfg.get(CONF_ANKER_DISCHARGE_NUMBER_ENTITIES, [])
+            ),
+            charge_number_entities=list(self._cfg.get(CONF_ANKER_CHARGE_NUMBER_ENTITIES, [])),
+            reserve_soc_entities=list(self._cfg.get(CONF_ANKER_RESERVE_SOC_ENTITIES, [])),
+            mode_self_consumption=str(self._cfg.get(CONF_MODE_SELF_CONSUMPTION, "")),
+            mode_idle=str(self._cfg.get(CONF_MODE_IDLE, "")),
+            mode_charge=str(self._cfg.get(CONF_MODE_CHARGE, "")),
+            mode_discharge_export=str(self._cfg.get(CONF_MODE_DISCHARGE_EXPORT, "")),
+            shadow_mode=bool(self._cfg.get(CONF_SHADOW_MODE, True)),
+        )
+
+    def _build_tariff_config(self) -> TariffConfig:
+        return TariffConfig(
+            pricing_mode=str(
+                self._cfg.get(CONF_PRICING_MODE, PRICING_MODE_BUY_ALL_IN_DERIVED_SELL)
+            ),
+            vat_rate=float(self._cfg.get(CONF_VAT_RATE, DEFAULT_VAT_RATE)),
+            energy_tax_ex_vat=float(
+                self._cfg.get(CONF_ENERGY_TAX_EX_VAT, DEFAULT_ENERGY_TAX_EX_VAT)
+            ),
+            buy_fee_ex_vat=float(self._cfg.get(CONF_BUY_FEE_EX_VAT, DEFAULT_BUY_FEE_EX_VAT)),
+            sell_fee_ex_vat=float(self._cfg.get(CONF_SELL_FEE_EX_VAT, DEFAULT_SELL_FEE_EX_VAT)),
+            apply_vat_to_sell=bool(
+                self._cfg.get(CONF_APPLY_VAT_TO_SELL, DEFAULT_APPLY_VAT_TO_SELL)
+            ),
+            saldering_enabled=bool(
+                self._cfg.get(CONF_SALDERING_ENABLED, DEFAULT_SALDERING_ENABLED)
+            ),
+            sell_sensor_is_ex_vat=bool(self._cfg.get(CONF_SELL_SENSOR_IS_EX_VAT, False)),
+            sell_sensor_extra_fee=float(self._cfg.get(CONF_SELL_SENSOR_EXTRA_FEE, 0.0)),
+        )
+
+    @property
+    def latest_breakdown(self) -> LoadBreakdown | None:
+        return self._latest_breakdown
+
+    @property
+    def last_command(self) -> ControlCommand | None:
+        return self.controller.last_command
+
+    def active_modifiers(self) -> list[LoadModifier]:
+        """Return currently active built-in event modifiers (Vacation overrides daily toggles)."""
+        if self.vacation_mode:
+            return [
+                LoadModifier(
+                    name="vacation_mode",
+                    active=True,
+                    start_hour=0,
+                    end_hour=0,  # Full 24h
+                    override_w=float(
+                        self._cfg.get(CONF_VACATION_BASELOAD_W, DEFAULT_VACATION_BASELOAD_W)
+                    ),
+                    all_days=True,  # Applies to Today AND Tomorrow across entire horizon
+                    pause_habit_learning=True,
+                )
+            ]
+
+        mods: list[LoadModifier] = []
+        if self.no_cooking_tonight:
+            mods.append(
+                LoadModifier(
+                    name="no_cooking_tonight",
+                    active=True,
+                    start_hour=int(
+                        self._cfg.get(CONF_NO_COOKING_START_HOUR, DEFAULT_NO_COOKING_START_HOUR)
+                    ),
+                    end_hour=int(
+                        self._cfg.get(CONF_NO_COOKING_END_HOUR, DEFAULT_NO_COOKING_END_HOUR)
+                    ),
+                    delta_w=-abs(
+                        float(
+                            self._cfg.get(
+                                CONF_NO_COOKING_REDUCTION_W, DEFAULT_NO_COOKING_REDUCTION_W
+                            )
+                        )
+                    ),
+                    scale_factor=1.0,
+                    pause_habit_learning=True,
+                )
+            )
+        if self.away_today:
+            mods.append(
+                LoadModifier(
+                    name="away_today",
+                    active=True,
+                    start_hour=0,
+                    end_hour=0,  # Full 24h day
+                    delta_w=0.0,
+                    scale_factor=float(
+                        self._cfg.get(CONF_AWAY_SCALE_FACTOR, DEFAULT_AWAY_SCALE_FACTOR)
+                    ),
+                    pause_habit_learning=True,
+                )
+            )
+        return mods
+
+    def register_load_listener(self, cb: Callable[[], None]) -> CALLBACK_TYPE:
+        """Subscribe sensor.reconstructed_load for throttled updates."""
+        self._load_listeners.append(cb)
+
+        def _unsub() -> None:
+            if cb in self._load_listeners:
+                self._load_listeners.remove(cb)
+
+        return _unsub
+
+    async def async_initialize(self) -> None:
+        """Load persisted .storage/ data, bootstrap if cold start, and register timers."""
+        habits_data = await self._habit_store.async_load()
+        if isinstance(habits_data, dict):
+            try:
+                self.forecaster.load_dict(habits_data)
+            except ValueError as err:
+                _LOGGER.warning("Ignoring corrupt habit store: %s", err)
+
+        savings_data = await self._savings_store.async_load()
+        if isinstance(savings_data, dict):
+            try:
+                self.savings.load_dict(savings_data)
+            except ValueError as err:
+                _LOGGER.warning("Ignoring corrupt savings store: %s", err)
+
+        # Cold-start Recorder bootstrap (runs once, non-blocking)
+        if not self.forecaster.is_bootstrapped and self.forecaster.total_observations == 0:
+            self.hass.async_create_task(
+                self.async_bootstrap_habits(days=DEFAULT_BOOTSTRAP_DAYS)
+            )
+
+        # 60-second in-RAM telemetry sampler
+        self._unsubs.append(
+            async_track_time_interval(
+                self.hass,
+                self._handle_telemetry_sample,
+                timedelta(seconds=TELEMETRY_SAMPLE_INTERVAL_SECONDS),
+            )
+        )
+
+        # Exact 15-minute slot boundary optimization (:00, :15, :30, :45)
+        self._unsubs.append(
+            async_track_time_change(
+                self.hass,
+                self._handle_quarter_hour,
+                minute=[0, 15, 30, 45],
+                second=5,
+            )
+        )
+
+        # Midnight local-time auto-reset for one-shot daily toggles
+        self._unsubs.append(
+            async_track_time_change(
+                self.hass,
+                self._handle_midnight_reset,
+                hour=0,
+                minute=0,
+                second=2,
+            )
+        )
+
+        # Re-optimize immediately when tomorrow's dynamic prices publish
+        price_entities = [
+            e
+            for e in (
+                self._cfg.get(CONF_PRICE_BUY_ENTITY),
+                self._cfg.get(CONF_PRICE_SELL_ENTITY),
+            )
+            if e
+        ]
+        if price_entities:
+            self._unsubs.append(
+                async_track_state_change_event(
+                    self.hass,
+                    price_entities,
+                    self._handle_price_state_change,
+                )
+            )
+
+        # Flush RAM stores cleanly on HA shutdown (protects Raspberry Pi SD card)
+        self._unsubs.append(
+            self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._handle_ha_stop)
+        )
+
+        # Take an initial telemetry sample & run initial optimization
+        await self._handle_telemetry_sample(dt_util.now())
+        await self.async_config_entry_first_refresh()
+
+    async def async_shutdown(self) -> None:
+        """Unsubscribe listeners and flush dirty stores cleanly."""
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
+        await self._async_flush_stores_now()
+
+    async def _handle_ha_stop(self, _event: Event) -> None:
+        await self._async_flush_stores_now()
+
+    def _schedule_deferred_save(self) -> None:
+        """Schedule 3-hour deferred .storage/ writes (SD-card friendly)."""
+        if self.forecaster.is_dirty:
+            self._habit_store.async_delay_save(
+                self.forecaster.to_dict, STORAGE_SAVE_DELAY_SECONDS
+            )
+            self.forecaster.mark_saved()
+        if self.savings.is_dirty:
+            self._savings_store.async_delay_save(
+                self.savings.to_dict, STORAGE_SAVE_DELAY_SECONDS
+            )
+            self.savings.mark_saved()
+
+    async def _async_flush_stores_now(self) -> None:
+        await self._habit_store.async_save(self.forecaster.to_dict())
+        self.forecaster.mark_saved()
+        await self._savings_store.async_save(self.savings.to_dict())
+        self.savings.mark_saved()
+
+    # ------------------------------------------------------------------
+    # Telemetry reading & Gross Load Reconstruction
+    # ------------------------------------------------------------------
+    def _read_watts(self, entity_id: str | None) -> float | None:
+        if not entity_id:
+            return None
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in ("unknown", "unavailable"):
+            return None
+        return _to_watts(state.state, state.attributes.get("unit_of_measurement"))
+
+    def _sum_watts(self, entity_ids: list[str]) -> float | None:
+        if not entity_ids:
+            return None
+        total = 0.0
+        found = False
+        for ent_id in entity_ids:
+            val = self._read_watts(ent_id)
+            if val is not None:
+                total += val
+                found = True
+        return total if found else None
+
+    def _read_current_soc_pct(self) -> float:
+        soc_entities: list[str] = list(self._cfg.get(CONF_BATTERY_SOC_ENTITIES, []))
+        vals: list[float] = []
+        for ent_id in soc_entities:
+            st = self.hass.states.get(ent_id)
+            if st is None or st.state in ("unknown", "unavailable"):
+                continue
+            try:
+                vals.append(max(0.0, min(100.0, float(st.state))))
+            except (TypeError, ValueError):
+                continue
+        if vals:
+            return sum(vals) / len(vals)
+        return 50.0
+
+    def _sample_load_breakdown(self) -> LoadBreakdown | None:
+        # P1 net grid power (single signed entity OR import - export pair)
+        p1_net = self._read_watts(self._cfg.get(CONF_P1_NET_POWER_ENTITY))
+        if p1_net is None:
+            p1_imp = self._read_watts(self._cfg.get(CONF_P1_IMPORT_POWER_ENTITY))
+            p1_exp = self._read_watts(self._cfg.get(CONF_P1_EXPORT_POWER_ENTITY))
+            if p1_imp is None and p1_exp is None:
+                return None
+            p1_net = (p1_imp or 0.0) - (p1_exp or 0.0)
+
+        pv_w = self._read_watts(self._cfg.get(CONF_PV_POWER_ENTITY)) or 0.0
+
+        # Anker battery AC power (signed list OR separate charge/discharge lists)
+        batt_signed = self._sum_watts(list(self._cfg.get(CONF_BATTERY_POWER_ENTITIES, [])))
+        batt_ch = (
+            self._sum_watts(list(self._cfg.get(CONF_BATTERY_CHARGE_POWER_ENTITIES, []))) or 0.0
+        )
+        batt_dis = (
+            self._sum_watts(list(self._cfg.get(CONF_BATTERY_DISCHARGE_POWER_ENTITIES, [])))
+            or 0.0
+        )
+
+        return reconstruct_gross_load(
+            p1_net_w=p1_net,
+            pv_w=pv_w,
+            battery_signed_w=batt_signed,
+            battery_charge_w=batt_ch,
+            battery_discharge_w=batt_dis,
+            invert_battery_sign=bool(self._cfg.get(CONF_INVERT_BATTERY_POWER_SIGN, False)),
+            pv_coupling_mode=str(self._cfg.get(CONF_PV_COUPLING_MODE, PV_COUPLING_AC)),
+        )
+
+    async def _handle_telemetry_sample(self, now: datetime) -> None:
+        """60s in-RAM sampler; throttles HA sensor publishing to protect SD card."""
+        breakdown = self._sample_load_breakdown()
+        if breakdown is None:
+            return
+
+        self._latest_breakdown = breakdown
+        if self._bucket_start is None:
+            self._bucket_start = now.replace(
+                minute=(now.minute // 15) * 15, second=0, microsecond=0
+            )
+        self._bucket_samples.append(breakdown)
+
+        # Only push HA state update if load changed >= 25 W AND >= 5 min elapsed (or first sample)
+        should_publish = self._last_published_load_w is None or (
+            abs(breakdown.reconstructed_load_w - self._last_published_load_w)
+            >= RECONSTRUCTED_LOAD_PUBLISH_MIN_DELTA_W
+            and (
+                self._last_published_load_at is None
+                or (now - self._last_published_load_at).total_seconds()
+                >= RECONSTRUCTED_LOAD_PUBLISH_INTERVAL_SECONDS
+            )
+        )
+        if should_publish:
+            self._last_published_load_w = breakdown.reconstructed_load_w
+            self._last_published_load_at = now
+            for cb in list(self._load_listeners):
+                cb()
+
+        # Reactive solar-surplus capture: if currently IDLE and P1 flips into >= 300 W export
+        # while battery has headroom, trigger a debounced LP re-solve to capture free sunshine.
+        if (
+            self.data is not None
+            and self.data.current_action == ACTION_IDLE
+            and breakdown.p1_net_w <= -300.0
+            and breakdown.battery_discharge_w < 50.0
+            and self._read_current_soc_pct() < (self.battery.max_soc_pct - 2.0)
+            and (
+                self._last_solar_trigger_at is None
+                or (now - self._last_solar_trigger_at).total_seconds() >= 300
+            )
+        ):
+            self._last_solar_trigger_at = now
+            self.hass.async_create_task(self.async_request_refresh())
+
+    async def _handle_quarter_hour(self, now: datetime) -> None:
+        """Finalize completed 15-min bucket (habits + realized savings) and re-optimize."""
+        if self._bucket_samples and self._bucket_start is not None:
+            n = len(self._bucket_samples)
+            avg_load = sum(s.reconstructed_load_w for s in self._bucket_samples) / n
+            avg_p1 = sum(s.p1_net_w for s in self._bucket_samples) / n
+            avg_pv = sum(s.pv_w for s in self._bucket_samples) / n
+            avg_ch = sum(s.battery_charge_w for s in self._bucket_samples) / n
+            avg_dis = sum(s.battery_discharge_w for s in self._bucket_samples) / n
+
+            # Update 7-day habit model (automatically paused if No Cooking / Away active)
+            self.forecaster.observe(
+                slot_start=self._bucket_start,
+                gross_load_w=avg_load,
+                active_modifiers=self.active_modifiers(),
+            )
+
+            # Record realized & shadow-simulated euro savings for completed 15-min slot
+            pv_ac_for_savings = (
+                avg_pv
+                if str(self._cfg.get(CONF_PV_COUPLING_MODE, PV_COUPLING_AC)) == PV_COUPLING_AC
+                else 0.0
+            )
+            self.savings.record_interval(
+                slot_start=self._bucket_start,
+                duration_hours=0.25,
+                p1_net_w=avg_p1,
+                reconstructed_load_w=avg_load,
+                pv_ac_w=pv_ac_for_savings,
+                battery_charge_w=avg_ch,
+                battery_discharge_w=avg_dis,
+                buy_price=self._last_slot_buy_price,
+                sell_price=self._last_slot_sell_price,
+                degradation_cost_eur_kwh=self.battery.degradation_cost_eur_kwh,
+                shadow_mode=self.controller.config.shadow_mode,
+                shadow_planned_savings_eur=self._last_slot_planned_savings,
+            )
+            self._schedule_deferred_save()
+
+        self._bucket_samples.clear()
+        self._bucket_start = now.replace(
+            minute=(now.minute // 15) * 15, second=0, microsecond=0
+        )
+
+        await self.async_request_refresh()
+
+    async def _handle_midnight_reset(self, _now: datetime) -> None:
+        """Auto-reset one-shot daily event toggles at local midnight."""
+        changed = self.no_cooking_tonight or self.away_today
+        self.no_cooking_tonight = False
+        self.away_today = False
+        if changed:
+            _LOGGER.info("Auto-reset daily event toggles at midnight")
+            await self.async_request_refresh()
+
+    @callback
+    def _handle_price_state_change(self, _event: Event) -> None:
+        """Re-optimize when dynamic price sensor publishes new slots."""
+        self.hass.async_create_task(self.async_request_refresh())
+
+    # ------------------------------------------------------------------
+    # Weather fallback helper + Core LP Optimization Update
+    # ------------------------------------------------------------------
+    async def _async_get_weather_forecasts(self) -> list[dict[str, Any]] | None:
+        weather_ent = self._cfg.get(CONF_WEATHER_FALLBACK_ENTITY)
+        if not weather_ent:
+            return None
+        try:
+            resp = await self.hass.services.async_call(
+                "weather",
+                "get_forecasts",
+                {"entity_id": weather_ent, "type": "hourly"},
+                blocking=True,
+                return_response=True,
+            )
+            if isinstance(resp, dict) and weather_ent in resp:
+                return resp[weather_ent].get("forecast")
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Weather fallback forecast unavailable: %s", err)
+        return None
+
+    async def _async_update_data(self) -> OptimizationResult | None:
+        """Fetch prices, solar forecast, habit load forecast, solve LP, and dispatch."""
+        now = dt_util.now()
+
+        buy_ent = self._cfg.get(CONF_PRICE_BUY_ENTITY)
+        buy_state = self.hass.states.get(buy_ent) if buy_ent else None
+        if buy_state is None:
+            _LOGGER.debug("Price buy entity %s unavailable", buy_ent)
+            return self.data
+
+        sell_ent = self._cfg.get(CONF_PRICE_SELL_ENTITY)
+        sell_state = self.hass.states.get(sell_ent) if sell_ent else None
+
+        price_slots = build_price_slots(
+            buy_attributes=dict(buy_state.attributes),
+            sell_attributes=dict(sell_state.attributes) if sell_state else None,
+            tariff=self._build_tariff_config(),
+            now=now,
+        )
+        if not price_slots:
+            _LOGGER.warning("No future price slots parsed from %s", buy_ent)
+            return self.data
+
+        intervals = [(s.start, s.end) for s in price_slots]
+
+        # 7-day habit load forecast with short-term nowcast & active daily event toggles
+        current_load_w = (
+            self._latest_breakdown.reconstructed_load_w if self._latest_breakdown else None
+        )
+        load_forecast_w = self.forecaster.forecast_horizon(
+            slot_intervals=intervals,
+            now=now,
+            current_load_w=current_load_w,
+            active_modifiers=self.active_modifiers(),
+        )
+
+        # Solar PV forecast (primary Forecast.Solar / Solcast -> weather.* fallback)
+        solar_ent = self._cfg.get(CONF_SOLAR_FORECAST_ENTITY)
+        solar_state = self.hass.states.get(solar_ent) if solar_ent else None
+        weather_forecasts = None
+        if solar_state is None and self._cfg.get(CONF_WEATHER_FALLBACK_ENTITY):
+            weather_forecasts = await self._async_get_weather_forecasts()
+
+        solar_forecast_w = build_solar_forecast(
+            slot_intervals=intervals,
+            solar_attributes=dict(solar_state.attributes) if solar_state else None,
+            weather_forecasts=weather_forecasts,
+            latitude=self.hass.config.latitude,
+            longitude=self.hass.config.longitude,
+            pv_peak_kwp=float(self._cfg.get(CONF_PV_PEAK_KWP, 0.0)),
+        )
+        if self._latest_breakdown is not None:
+            # If P1 is actively exporting while battery isn't discharging, treat as live PV surplus
+            unforecasted_exp = (
+                max(0.0, -self._latest_breakdown.p1_net_w)
+                if self._latest_breakdown.battery_discharge_w < 50.0
+                else 0.0
+            )
+            solar_forecast_w = apply_live_solar_nowcast(
+                solar_forecast_w=solar_forecast_w,
+                slot_intervals=intervals,
+                now=now,
+                current_pv_w=self._latest_breakdown.pv_w,
+                unforecasted_p1_export_w=unforecasted_exp,
+            )
+
+        # Run pure-Python exact LP optimizer (fast: < 5-30 ms)
+        # In Vacation Mode, focus on profit arbitrage & skip low-wattage trickle self-consumption
+        opt_battery = self.battery
+        if self.vacation_mode:
+            opt_battery = BatteryConfig(
+                capacity_kwh=self.battery.capacity_kwh,
+                connection_groups=self.battery.connection_groups,
+                max_power_per_unit_w=self.battery.max_power_per_unit_w,
+                max_charge_power_w=self.battery.max_charge_power_w,
+                max_discharge_power_w=self.battery.max_discharge_power_w,
+                round_trip_efficiency=self.battery.round_trip_efficiency,
+                min_soc_pct=self.battery.min_soc_pct,
+                max_soc_pct=self.battery.max_soc_pct,
+                degradation_cost_eur_kwh=self.battery.degradation_cost_eur_kwh,
+                min_profit_margin_eur_kwh=self.battery.min_profit_margin_eur_kwh,
+                allow_grid_export=True,
+                min_useful_discharge_w=float(
+                    self._cfg.get(
+                        CONF_VACATION_MIN_DISCHARGE_W, DEFAULT_VACATION_MIN_DISCHARGE_W
+                    )
+                ),
+            )
+
+        opt_input = OptimizationInput(
+            battery=opt_battery,
+            initial_soc_pct=self._read_current_soc_pct(),
+            slots=price_slots,
+            load_forecast_w=load_forecast_w,
+            solar_forecast_w=solar_forecast_w,
+        )
+        result = optimize_schedule(opt_input)
+
+        # Remember current slot prices & planned savings for end-of-slot accounting
+        if result.current_slot is not None:
+            curr = result.current_slot
+            self._last_slot_buy_price = curr.buy_price
+            self._last_slot_sell_price = curr.sell_price
+            self._last_slot_planned_savings = curr.baseline_cost_eur - curr.slot_cost_eur
+
+            # Dispatch 4-mode supervisory command (no-op in Shadow Mode)
+            async def _call_svc(domain: str, service: str, data: dict[str, Any]) -> None:
+                await self.hass.services.async_call(domain, service, data, blocking=False)
+
+            def _read_st(ent_id: str) -> str | None:
+                st = self.hass.states.get(ent_id)
+                return st.state if st else None
+
+            await self.controller.apply_slot(
+                slot=curr,
+                battery=self.battery,
+                now=now,
+                call_service=_call_svc,
+                read_state=_read_st,
+            )
+
+        return result
+
+    # ------------------------------------------------------------------
+    # Cold-Start Battery-Aware Recorder Bootstrap
+    # ------------------------------------------------------------------
+    async def async_bootstrap_habits(self, days: int = DEFAULT_BOOTSTRAP_DAYS) -> int:
+        """Bootstrap 7-day habit curves from HA Long-Term Statistics (battery & PV aware)."""
+        try:
+            from homeassistant.components.recorder import get_instance
+            from homeassistant.components.recorder.statistics import statistics_during_period
+        except ImportError:
+            _LOGGER.debug("Recorder statistics unavailable; skipping bootstrap")
+            return 0
+
+        end_time = dt_util.now()
+        start_time = end_time - timedelta(days=max(1, min(90, int(days))))
+
+        p1_net_ent = self._cfg.get(CONF_P1_NET_POWER_ENTITY)
+        p1_imp_ent = self._cfg.get(CONF_P1_IMPORT_POWER_ENTITY)
+        p1_exp_ent = self._cfg.get(CONF_P1_EXPORT_POWER_ENTITY)
+        pv_ent = self._cfg.get(CONF_PV_POWER_ENTITY)
+        batt_signed_ents: list[str] = list(self._cfg.get(CONF_BATTERY_POWER_ENTITIES, []))
+        batt_ch_ents: list[str] = list(self._cfg.get(CONF_BATTERY_CHARGE_POWER_ENTITIES, []))
+        batt_dis_ents: list[str] = list(self._cfg.get(CONF_BATTERY_DISCHARGE_POWER_ENTITIES, []))
+
+        stat_ids = {
+            e
+            for e in [
+                p1_net_ent,
+                p1_imp_ent,
+                p1_exp_ent,
+                pv_ent,
+                *batt_signed_ents,
+                *batt_ch_ents,
+                *batt_dis_ents,
+            ]
+            if e
+        }
+        if not stat_ids:
+            return 0
+
+        try:
+            stats = await get_instance(self.hass).async_add_executor_job(
+                statistics_during_period,
+                self.hass,
+                start_time,
+                end_time,
+                stat_ids,
+                "hour",
+                None,
+                {"mean"},
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Recorder bootstrap query failed: %s", err)
+            return 0
+
+        # Index hourly means by epoch start timestamp
+        by_ts: dict[float, dict[str, float]] = {}
+        for ent_id, rows in stats.items():
+            st_obj = self.hass.states.get(ent_id)
+            unit = st_obj.attributes.get("unit_of_measurement") if st_obj else None
+            mult = 1000.0 if (unit and str(unit).strip().lower() == "kw") else 1.0
+            for row in rows:
+                mean_val = row.get("mean")
+                ts = row.get("start")
+                if mean_val is None or ts is None:
+                    continue
+                ts_f = ts.timestamp() if isinstance(ts, datetime) else float(ts)
+                by_ts.setdefault(ts_f, {})[ent_id] = float(mean_val) * mult
+
+        inserted = 0
+        invert_sign = bool(self._cfg.get(CONF_INVERT_BATTERY_POWER_SIGN, False))
+        pv_mode = str(self._cfg.get(CONF_PV_COUPLING_MODE, PV_COUPLING_AC))
+
+        for ts_f in sorted(by_ts.keys()):
+            row_map = by_ts[ts_f]
+            if p1_net_ent and p1_net_ent in row_map:
+                p1_net = row_map[p1_net_ent]
+            elif (p1_imp_ent and p1_imp_ent in row_map) or (
+                p1_exp_ent and p1_exp_ent in row_map
+            ):
+                p1_net = row_map.get(p1_imp_ent or "", 0.0) - row_map.get(
+                    p1_exp_ent or "", 0.0
+                )
+            else:
+                continue
+
+            pv_w = row_map.get(pv_ent, 0.0) if pv_ent else 0.0
+            batt_signed = (
+                sum(row_map.get(e, 0.0) for e in batt_signed_ents)
+                if batt_signed_ents
+                else None
+            )
+            batt_ch = sum(row_map.get(e, 0.0) for e in batt_ch_ents)
+            batt_dis = sum(row_map.get(e, 0.0) for e in batt_dis_ents)
+
+            bd = reconstruct_gross_load(
+                p1_net_w=p1_net,
+                pv_w=pv_w,
+                battery_signed_w=batt_signed,
+                battery_charge_w=batt_ch,
+                battery_discharge_w=batt_dis,
+                invert_battery_sign=invert_sign,
+                pv_coupling_mode=pv_mode,
+            )
+
+            hour_dt = dt_util.as_local(datetime.fromtimestamp(ts_f, tz=dt_util.UTC))
+            # Seed all four 15-min slots within the hour
+            for m in (0, 15, 30, 45):
+                self.forecaster.observe(hour_dt.replace(minute=m), bd.reconstructed_load_w)
+                inserted += 1
+
+        self.forecaster.mark_bootstrapped()
+        self._schedule_deferred_save()
+        _LOGGER.info("Bootstrapped %d 15-min habit slots from Recorder", inserted)
+        return inserted
+
+    # ------------------------------------------------------------------
+    # Backup & Restore
+    # ------------------------------------------------------------------
+    def build_backup_dict(self) -> dict[str, Any]:
+        return create_backup_payload(
+            self.forecaster,
+            self.savings,
+            metadata={
+                "entry_id": self.entry.entry_id,
+                "capacity_kwh": self.battery.capacity_kwh,
+                "connection_groups": self.battery.connection_groups,
+            },
+        )
+
+    async def async_export_backup(self, filename: str | None = None) -> tuple[str, dict[str, Any]]:
+        payload = self.build_backup_dict()
+        target_name = filename or DEFAULT_BACKUP_FILENAME
+        target_path = Path(self.hass.config.path(target_name))
+        await self.hass.async_add_executor_job(write_backup_file, target_path, payload)
+        return str(target_path), payload
+
+    async def async_restore_backup(
+        self,
+        file_path: str | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, int]:
+        if payload is None:
+            path_obj = Path(
+                file_path if file_path else self.hass.config.path(DEFAULT_BACKUP_FILENAME)
+            )
+            payload = await self.hass.async_add_executor_job(read_backup_file, path_obj)
+
+        stats = validate_and_restore_backup(payload, self.forecaster, self.savings)
+        await self._async_flush_stores_now()
+        await self.async_request_refresh()
+        return stats
+
+    # ------------------------------------------------------------------
+    # Runtime Mutable Controls (Switches / Numbers)
+    # ------------------------------------------------------------------
+    async def async_set_shadow_mode(self, enabled: bool) -> None:
+        self.controller.config.shadow_mode = bool(enabled)
+        if not enabled:
+            self.controller.clear_manual_override()
+        await self.async_request_refresh()
+
+    async def async_set_allow_grid_export(self, enabled: bool) -> None:
+        self.battery.allow_grid_export = bool(enabled)
+        await self.async_request_refresh()
+
+    async def async_set_no_cooking_tonight(self, enabled: bool) -> None:
+        self.no_cooking_tonight = bool(enabled)
+        await self.async_request_refresh()
+
+    async def async_set_away_today(self, enabled: bool) -> None:
+        self.away_today = bool(enabled)
+        await self.async_request_refresh()
+
+    async def async_set_vacation_mode(self, enabled: bool) -> None:
+        self.vacation_mode = bool(enabled)
+        await self.async_request_refresh()
+
+    async def async_set_battery_param(self, **kwargs: Any) -> None:
+        """Update runtime battery parameters (clamped to connection-group guardrails)."""
+        if "max_charge_power_w" in kwargs:
+            self.battery.max_charge_power_w = max(
+                0.0, min(float(kwargs["max_charge_power_w"]), self.battery.hard_max_power_w)
+            )
+        if "max_discharge_power_w" in kwargs:
+            self.battery.max_discharge_power_w = max(
+                0.0,
+                min(float(kwargs["max_discharge_power_w"]), self.battery.hard_max_power_w),
+            )
+        if "min_soc_pct" in kwargs:
+            self.battery.min_soc_pct = max(
+                0.0, min(float(kwargs["min_soc_pct"]), self.battery.max_soc_pct - 5.0)
+            )
+        if "degradation_cost_eur_kwh" in kwargs:
+            self.battery.degradation_cost_eur_kwh = max(
+                0.0, float(kwargs["degradation_cost_eur_kwh"])
+            )
+        if "min_profit_margin_eur_kwh" in kwargs:
+            self.battery.min_profit_margin_eur_kwh = max(
+                0.0, float(kwargs["min_profit_margin_eur_kwh"])
+            )
+        await self.async_request_refresh()

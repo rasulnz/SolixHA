@@ -1,0 +1,181 @@
+"""Unit tests for the 7-day hierarchical habit forecaster & gross load reconstruction."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from custom_components.solix_optimizer.const import PV_COUPLING_AC, PV_COUPLING_DC_ANKER
+from custom_components.solix_optimizer.forecaster import (
+    HabitForecaster,
+    habit_window_to_alpha,
+    reconstruct_gross_load,
+)
+from custom_components.solix_optimizer.models import LoadModifier
+
+
+def test_reconstruct_gross_load_stays_flat_during_battery_and_pv() -> None:
+    """True 800 W household load must stay 800 W whether battery charges, discharges, or PV runs."""
+    # Idle battery, no PV: P1 = 800 W
+    b_idle = reconstruct_gross_load(p1_net_w=800.0, pv_w=0.0, battery_signed_w=0.0)
+    assert b_idle.reconstructed_load_w == pytest.approx(800.0)
+
+    # Battery AC charging at +2,500 W -> P1 jumps to 3,300 W -> reconstructed stays 800 W
+    b_ch = reconstruct_gross_load(p1_net_w=3300.0, pv_w=0.0, battery_signed_w=2500.0)
+    assert b_ch.reconstructed_load_w == pytest.approx(800.0)
+    assert b_ch.battery_charge_w == 2500.0
+    assert b_ch.battery_discharge_w == 0.0
+
+    # Battery AC discharging at -2,000 W (exporting 1,200 W to grid) -> P1 = -1,200 W -> 800 W
+    b_dis = reconstruct_gross_load(p1_net_w=-1200.0, pv_w=0.0, battery_signed_w=-2000.0)
+    assert b_dis.reconstructed_load_w == pytest.approx(800.0)
+    assert b_dis.battery_discharge_w == 2000.0
+
+    # AC-coupled PV producing 1,500 W + battery charging +1,000 W -> P1 = 800 - 1500 + 1000 = 300 W
+    b_pv_ac = reconstruct_gross_load(
+        p1_net_w=300.0, pv_w=1500.0, battery_signed_w=1000.0, pv_coupling_mode=PV_COUPLING_AC
+    )
+    assert b_pv_ac.reconstructed_load_w == pytest.approx(800.0)
+    assert b_pv_ac.pv_included_in_balance is True
+
+    # DC-coupled PV in Anker: solar already reflected in Anker AC port -> do NOT double-count
+    b_pv_dc = reconstruct_gross_load(
+        p1_net_w=200.0,
+        pv_w=1500.0,
+        battery_signed_w=-600.0,
+        pv_coupling_mode=PV_COUPLING_DC_ANKER,
+    )
+    assert b_pv_dc.reconstructed_load_w == pytest.approx(800.0)
+    assert b_pv_dc.pv_included_in_balance is False
+
+    # Sign inversion & separate charge/discharge sensors
+    b_inv = reconstruct_gross_load(
+        p1_net_w=3300.0, battery_signed_w=-2500.0, invert_battery_sign=True
+    )
+    assert b_inv.reconstructed_load_w == pytest.approx(800.0)
+
+    b_sep = reconstruct_gross_load(
+        p1_net_w=300.0, pv_w=1500.0, battery_signed_w=None, battery_charge_w=1000.0
+    )
+    assert b_sep.reconstructed_load_w == pytest.approx(800.0)
+
+
+def test_seven_day_of_week_distinct_habits() -> None:
+    """Learns distinct profiles for Sunday (low), Saturday (medium), and Monday/Friday (high)."""
+    fc = HabitForecaster(habit_window_weeks=4)
+    # Feed 5 weeks of distinct 18:00 habits
+    base_mon = datetime(2026, 5, 4, 18, 0, tzinfo=UTC)  # Monday
+    assert base_mon.weekday() == 0
+
+    for week in range(5):
+        offset = timedelta(days=7 * week)
+        fc.observe(base_mon + offset, 2200.0)  # Monday: high
+        fc.observe(base_mon + offset + timedelta(days=4), 2100.0)  # Friday: high
+        fc.observe(base_mon + offset + timedelta(days=5), 1100.0)  # Saturday: medium
+        fc.observe(base_mon + offset + timedelta(days=6), 400.0)  # Sunday: low (going out)
+
+    mon_pred = fc.predict_slot_baseline(base_mon + timedelta(days=35))
+    fri_pred = fc.predict_slot_baseline(base_mon + timedelta(days=39))
+    sat_pred = fc.predict_slot_baseline(base_mon + timedelta(days=40))
+    sun_pred = fc.predict_slot_baseline(base_mon + timedelta(days=41))
+
+    assert mon_pred > 1900.0
+    assert fri_pred > 1850.0
+    assert 850.0 < sat_pred < 1300.0
+    assert sun_pred < 650.0
+
+
+def test_no_cooking_tonight_modifies_forecast_and_pauses_learning() -> None:
+    """'No Cooking Tonight' reduces 17:00-20:00 forecast and skips EWMA habit pollution."""
+    fc = HabitForecaster()
+    mon_18 = datetime(2026, 6, 1, 18, 0, tzinfo=UTC)
+    for w in range(6):
+        fc.observe(mon_18 + timedelta(days=7 * w), 1800.0)
+
+    baseline_before = fc.predict_slot_baseline(mon_18)
+    no_cook = LoadModifier(
+        name="no_cooking_tonight",
+        active=True,
+        start_hour=17,
+        end_hour=20,
+        delta_w=-600.0,
+        pause_habit_learning=True,
+    )
+
+    # Forecast for today 18:00 is reduced by 600 W
+    f_today = fc.forecast_interval(
+        mon_18,
+        mon_18 + timedelta(minutes=15),
+        now=mon_18 - timedelta(hours=5),
+        active_modifiers=[no_cook],
+    )
+    assert f_today == pytest.approx(baseline_before - 600.0, abs=1.0)
+
+    # Forecast for tomorrow 18:00 is untouched
+    tue_18 = mon_18 + timedelta(days=1)
+    f_tomorrow = fc.forecast_interval(
+        tue_18,
+        tue_18 + timedelta(minutes=15),
+        now=mon_18 - timedelta(hours=5),
+        active_modifiers=[no_cook],
+    )
+    assert f_tomorrow > baseline_before - 100.0
+
+    # Observing low takeout load (300 W) while toggle is active must NOT alter learned habit
+    recorded = fc.observe(mon_18 + timedelta(days=42), 300.0, active_modifiers=[no_cook])
+    assert recorded is False
+    assert fc.predict_slot_baseline(mon_18) == pytest.approx(baseline_before)
+
+
+def test_vacation_mode_overrides_today_and_tomorrow_and_pauses_learning() -> None:
+    """Vacation Mode applies flat low baseload across BOTH today and tomorrow and pauses learning."""
+    fc = HabitForecaster()
+    mon_18 = datetime(2026, 6, 1, 18, 0, tzinfo=UTC)
+    for w in range(4):
+        fc.observe(mon_18 + timedelta(days=7 * w), 2000.0)
+    baseline_before = fc.predict_slot_baseline(mon_18)
+
+    vac = LoadModifier(
+        name="vacation_mode",
+        active=True,
+        start_hour=0,
+        end_hour=0,
+        override_w=120.0,
+        all_days=True,
+        pause_habit_learning=True,
+    )
+
+    # Applies to today AND tomorrow
+    f_today = fc.forecast_interval(
+        mon_18, mon_18 + timedelta(minutes=15), now=mon_18 - timedelta(hours=4), active_modifiers=[vac]
+    )
+    tue_18 = mon_18 + timedelta(days=1)
+    f_tomorrow = fc.forecast_interval(
+        tue_18, tue_18 + timedelta(minutes=15), now=mon_18 - timedelta(hours=4), active_modifiers=[vac]
+    )
+    assert f_today == pytest.approx(120.0)
+    assert f_tomorrow == pytest.approx(120.0)
+
+    # Does not pollute learned habits during 2-4 week vacation
+    assert fc.observe(mon_18 + timedelta(days=28), 110.0, active_modifiers=[vac]) is False
+    assert fc.predict_slot_baseline(mon_18) == pytest.approx(baseline_before)
+
+
+def test_habit_window_weeks_and_serialization_roundtrip() -> None:
+    """Rolling window maps smoothly to EWMA alpha and round-trips through JSON dict."""
+    assert habit_window_to_alpha(2) > habit_window_to_alpha(4) > habit_window_to_alpha(12)
+    assert 0.18 <= habit_window_to_alpha(4) <= 0.23
+
+    fc = HabitForecaster(habit_window_weeks=6)
+    dt = datetime(2026, 6, 3, 19, 15, tzinfo=UTC)
+    fc.observe(dt, 1450.0)
+    fc.mark_bootstrapped()
+
+    payload = fc.to_dict()
+    fc2 = HabitForecaster()
+    fc2.load_dict(payload)
+    assert fc2.habit_window_weeks == 6
+    assert fc2.is_bootstrapped is True
+    assert fc2.total_observations == 1
+    assert fc2.predict_slot_baseline(dt) == pytest.approx(fc.predict_slot_baseline(dt))

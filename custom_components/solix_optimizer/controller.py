@@ -1,0 +1,324 @@
+"""Decoupled 4-mode supervisory controller for Anker SOLIX entities in Home Assistant.
+
+Maps LP actions (self_consumption, idle, charge, discharge_export) to existing HA
+entities from the official Anker SOLIX integration (or any compatible integration).
+
+Enforces:
+- Shadow Mode (default ON): computes and logs commands without calling HA services.
+- Hard power guardrails: total <= connection_groups * max_power_per_unit_w, and
+  each individual unit <= max_power_per_unit_w (3,500 W default).
+- Multi-unit even wattage splitting when 2+ Anker units are configured.
+- Mode-switch cooldown & wattage deadband to prevent cloud API spam / relay wear.
+- Manual override detection: pauses live control if user changes mode outside SolixHA.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any
+
+from .const import (
+    ACTION_CHARGE,
+    ACTION_DISCHARGE_EXPORT,
+    ACTION_IDLE,
+    ACTION_SELF_CONSUMPTION,
+    DEFAULT_CONTROLLER_COOLDOWN_SECONDS,
+    DEFAULT_OVERRIDE_PAUSE_MINUTES,
+    DEFAULT_WATTAGE_DEADBAND_W,
+)
+from .models import BatteryConfig, ControlCommand, ScheduleSlot
+
+ServiceCaller = Callable[[str, str, dict[str, Any]], Awaitable[None]]
+StateReader = Callable[[str], str | None]
+
+
+@dataclass(slots=True)
+class ControllerConfig:
+    """Entity mapping and safety guardrails for Anker SOLIX control."""
+
+    mode_select_entities: list[str] = field(default_factory=list)
+    discharge_number_entities: list[str] = field(default_factory=list)
+    charge_number_entities: list[str] = field(default_factory=list)
+    reserve_soc_entities: list[str] = field(default_factory=list)
+
+    # User-mapped option strings matching the selected Anker select.* entity
+    mode_self_consumption: str = ""
+    mode_idle: str = ""
+    mode_charge: str = ""
+    mode_discharge_export: str = ""
+
+    shadow_mode: bool = True
+    cooldown_seconds: int = DEFAULT_CONTROLLER_COOLDOWN_SECONDS
+    wattage_deadband_w: float = DEFAULT_WATTAGE_DEADBAND_W
+    override_pause_minutes: int = DEFAULT_OVERRIDE_PAUSE_MINUTES
+
+
+class SolixController:
+    """High-level 4-mode supervisor over Home Assistant Anker SOLIX entities."""
+
+    def __init__(self, config: ControllerConfig) -> None:
+        self.config = config
+        self._last_command: ControlCommand | None = None
+        self._last_mode_switch_at: datetime | None = None
+        self._last_applied_mode: str | None = None
+        self._last_applied_w: float | None = None
+        self._override_until: datetime | None = None
+
+    @property
+    def last_command(self) -> ControlCommand | None:
+        return self._last_command
+
+    @property
+    def is_manual_override_active(self) -> bool:
+        return self._override_until is not None
+
+    def clear_manual_override(self) -> None:
+        self._override_until = None
+
+    def _mode_for_action(self, action: str) -> str | None:
+        mapping = {
+            ACTION_SELF_CONSUMPTION: self.config.mode_self_consumption,
+            ACTION_IDLE: self.config.mode_idle,
+            ACTION_CHARGE: self.config.mode_charge,
+            ACTION_DISCHARGE_EXPORT: self.config.mode_discharge_export,
+        }
+        val = mapping.get(action, "")
+        return val if val else None
+
+    @staticmethod
+    def split_and_clamp_power(
+        total_requested_w: float,
+        unit_count: int,
+        battery: BatteryConfig,
+        is_charge: bool,
+    ) -> tuple[float, list[float]]:
+        """Clamp total power to connection-group guardrail and split safely across units.
+
+        Guarantees:
+        - total <= min(configured_max_w, connection_groups * max_power_per_unit_w)
+        - each unit <= max_power_per_unit_w (e.g., 3,500 W per Anker Max AC group)
+        """
+        n_units = max(1, unit_count)
+        configured_cap = (
+            battery.max_charge_power_w if is_charge else battery.max_discharge_power_w
+        )
+        hard_total_cap = min(configured_cap, battery.hard_max_power_w)
+        clamped_total = max(0.0, min(abs(float(total_requested_w)), hard_total_cap))
+
+        per_unit_raw = clamped_total / n_units
+        per_unit_clamped = min(per_unit_raw, battery.max_power_per_unit_w)
+        per_unit_list = [round(per_unit_clamped, 1) for _ in range(n_units)]
+        effective_total = round(sum(per_unit_list), 1)
+        return effective_total, per_unit_list
+
+    def _check_manual_override(
+        self, now: datetime, read_state: StateReader | None
+    ) -> bool:
+        """Detect if user manually changed Anker mode outside SolixHA."""
+        if self._override_until is not None:
+            if now < self._override_until:
+                return True
+            self._override_until = None
+
+        if (
+            read_state is None
+            or self._last_applied_mode is None
+            or not self.config.mode_select_entities
+        ):
+            return False
+
+        for ent_id in self.config.mode_select_entities:
+            curr = read_state(ent_id)
+            if curr is not None and curr not in ("unknown", "unavailable") and curr != self._last_applied_mode:
+                self._override_until = now + timedelta(minutes=self.config.override_pause_minutes)
+                return True
+        return False
+
+    async def apply_slot(
+        self,
+        slot: ScheduleSlot,
+        battery: BatteryConfig,
+        now: datetime,
+        call_service: ServiceCaller | None = None,
+        read_state: StateReader | None = None,
+    ) -> ControlCommand:
+        """Evaluate and (if live mode) dispatch control commands for the current LP slot."""
+        action = slot.action
+        target_mode = self._mode_for_action(action)
+
+        # Determine unit count for power splitting
+        if action == ACTION_CHARGE:
+            n_units = max(
+                len(self.config.charge_number_entities),
+                len(self.config.mode_select_entities),
+                battery.connection_groups,
+                1,
+            )
+            eff_total_w, per_unit_w = self.split_and_clamp_power(
+                slot.charge_w, n_units, battery, is_charge=True
+            )
+            signed_total_w = eff_total_w
+        elif action == ACTION_DISCHARGE_EXPORT:
+            n_units = max(
+                len(self.config.discharge_number_entities),
+                len(self.config.mode_select_entities),
+                battery.connection_groups,
+                1,
+            )
+            eff_total_w, per_unit_w = self.split_and_clamp_power(
+                slot.discharge_w, n_units, battery, is_charge=False
+            )
+            signed_total_w = -eff_total_w
+        elif action == ACTION_SELF_CONSUMPTION:
+            # Native Anker Self-Consumption tracks live variable appliances directly
+            n_units = max(len(self.config.mode_select_entities), battery.connection_groups, 1)
+            eff_total_w, per_unit_w = self.split_and_clamp_power(
+                slot.discharge_w, n_units, battery, is_charge=False
+            )
+            signed_total_w = -eff_total_w
+        else:
+            # ACTION_IDLE: hold SoC untouched (0 W output)
+            n_units = max(len(self.config.discharge_number_entities), battery.connection_groups, 1)
+            per_unit_w = [0.0 for _ in range(n_units)]
+            signed_total_w = 0.0
+
+        # Shadow Mode: never call HA services
+        if self.config.shadow_mode:
+            cmd = ControlCommand(
+                timestamp=now,
+                action=action,
+                target_mode=target_mode,
+                total_target_w=signed_total_w,
+                per_unit_target_w=per_unit_w,
+                shadow_mode=True,
+                applied=False,
+                reason="shadow_mode",
+            )
+            self._last_command = cmd
+            return cmd
+
+        if call_service is None:
+            cmd = ControlCommand(
+                timestamp=now,
+                action=action,
+                target_mode=target_mode,
+                total_target_w=signed_total_w,
+                per_unit_target_w=per_unit_w,
+                shadow_mode=False,
+                applied=False,
+                reason="no_service_caller",
+            )
+            self._last_command = cmd
+            return cmd
+
+        # Manual override check
+        if self._check_manual_override(now, read_state):
+            cmd = ControlCommand(
+                timestamp=now,
+                action=action,
+                target_mode=target_mode,
+                total_target_w=signed_total_w,
+                per_unit_target_w=per_unit_w,
+                shadow_mode=False,
+                applied=False,
+                reason="manual_override_paused",
+            )
+            self._last_command = cmd
+            return cmd
+
+        # Cooldown & deadband check
+        mode_changed = target_mode is not None and target_mode != self._last_applied_mode
+        watt_changed = (
+            self._last_applied_w is None
+            or abs(signed_total_w - self._last_applied_w) >= self.config.wattage_deadband_w
+        )
+
+        if mode_changed and self._last_mode_switch_at is not None:
+            elapsed = (now - self._last_mode_switch_at).total_seconds()
+            if elapsed < self.config.cooldown_seconds:
+                cmd = ControlCommand(
+                    timestamp=now,
+                    action=action,
+                    target_mode=target_mode,
+                    total_target_w=signed_total_w,
+                    per_unit_target_w=per_unit_w,
+                    shadow_mode=False,
+                    applied=False,
+                    reason="cooldown_active",
+                )
+                self._last_command = cmd
+                return cmd
+
+        if not mode_changed and not watt_changed:
+            cmd = ControlCommand(
+                timestamp=now,
+                action=action,
+                target_mode=target_mode,
+                total_target_w=signed_total_w,
+                per_unit_target_w=per_unit_w,
+                shadow_mode=False,
+                applied=False,
+                reason="within_deadband",
+            )
+            self._last_command = cmd
+            return cmd
+
+        # Execute live commands across configured Anker entities
+        if target_mode and self.config.mode_select_entities:
+            for ent_id in self.config.mode_select_entities:
+                await call_service(
+                    "select",
+                    "select_option",
+                    {"entity_id": ent_id, "option": target_mode},
+                )
+            self._last_applied_mode = target_mode
+            self._last_mode_switch_at = now
+
+        if action == ACTION_DISCHARGE_EXPORT and self.config.discharge_number_entities:
+            for idx, ent_id in enumerate(self.config.discharge_number_entities):
+                unit_w = per_unit_w[idx] if idx < len(per_unit_w) else per_unit_w[-1]
+                await call_service(
+                    "number",
+                    "set_value",
+                    {"entity_id": ent_id, "value": round(unit_w)},
+                )
+        elif action == ACTION_IDLE and self.config.discharge_number_entities:
+            for ent_id in self.config.discharge_number_entities:
+                await call_service(
+                    "number",
+                    "set_value",
+                    {"entity_id": ent_id, "value": 0},
+                )
+        elif action == ACTION_CHARGE and self.config.charge_number_entities:
+            for idx, ent_id in enumerate(self.config.charge_number_entities):
+                unit_w = per_unit_w[idx] if idx < len(per_unit_w) else per_unit_w[-1]
+                await call_service(
+                    "number",
+                    "set_value",
+                    {"entity_id": ent_id, "value": round(unit_w)},
+                )
+
+        if self.config.reserve_soc_entities:
+            reserve_pct = round(battery.min_soc_pct)
+            for ent_id in self.config.reserve_soc_entities:
+                await call_service(
+                    "number",
+                    "set_value",
+                    {"entity_id": ent_id, "value": reserve_pct},
+                )
+
+        self._last_applied_w = signed_total_w
+        cmd = ControlCommand(
+            timestamp=now,
+            action=action,
+            target_mode=target_mode,
+            total_target_w=signed_total_w,
+            per_unit_target_w=per_unit_w,
+            shadow_mode=False,
+            applied=True,
+            reason="applied",
+        )
+        self._last_command = cmd
+        return cmd

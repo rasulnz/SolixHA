@@ -1,0 +1,109 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Step 1: Meters, Anker Battery & Dynamic Tariff",
+        "description": "Select your existing P1 meter, official Anker SOLIX sensors (supports 1 or multiple batteries), and dynamic electricity price sensor(s). Works with Frank Energie, Nord Pool, ENTSO-E, EnergyZero/ANWB, Tibber, and Zonneplan.",
+        "data": {
+          "p1_net_power_entity": "P1 Net Grid Power Sensor (+ import / - export)",
+          "p1_import_power_entity": "P1 Import Power Sensor (optional if net power set)",
+          "p1_export_power_entity": "P1 Export Power Sensor (optional if net power set)",
+          "battery_soc_entities": "Anker Battery SoC Sensor(s) (%)",
+          "battery_power_entities": "Anker Signed Battery AC Power Sensor(s) (+ charge / - discharge)",
+          "battery_charge_power_entities": "Anker Separate AC Charge Power Sensor(s) (optional)",
+          "battery_discharge_power_entities": "Anker Separate AC Discharge Power Sensor(s) (optional)",
+          "invert_battery_power_sign": "Invert signed battery power (+ = discharge instead of charge)",
+          "price_buy_entity": "Dynamic Electricity Buy Price Sensor",
+          "price_sell_entity": "Dynamic Electricity Sell / Feed-In Price Sensor (optional)",
+          "pricing_mode": "Tariff Calculation Mode",
+          "vat_rate": "VAT / BTW Rate (e.g. 0.21 for 21%)",
+          "energy_tax_ex_vat": "Dutch Energiebelasting (ex BTW, €/kWh)",
+          "buy_fee_ex_vat": "Provider Buy Markup Fee (ex BTW, €/kWh)",
+          "sell_fee_ex_vat": "Provider Feed-In / Sell Fee (ex BTW, €/kWh)",
+          "apply_vat_to_sell": "Apply VAT / BTW to feed-in price",
+          "saldering_enabled": "Net-metering (Saldering) enabled",
+          "sell_sensor_is_ex_vat": "Sell sensor reports ex-VAT prices (separate_all_in mode)",
+          "sell_sensor_extra_fee": "Extra sell fee to deduct from sell sensor (€/kWh)"
+        }
+      },
+      "solar": {
+        "title": "Step 2: Solar Production & Forecast",
+        "description": "Select your Anker SOLIX solar power sensor (AC-coupled is default when your roof inverter is on a separate circuit). Pair with Forecast.Solar / Solcast, or choose a HA weather.* entity + kWp as fallback.",
+        "data": {
+          "pv_power_entity": "Solar Production Power Sensor (e.g. Anker SOLIX solar power)",
+          "pv_coupling_mode": "PV Coupling Mode (ac_coupled = separate inverter; dc_coupled_in_anker = wired into Solarbank DC)",
+          "solar_forecast_entity": "Primary Solar Forecast Sensor (Forecast.Solar or Solcast)",
+          "weather_fallback_entity": "Fallback Weather Entity (used if no solar forecast sensor)",
+          "pv_peak_kwp": "Solar Array Peak Power (kWp, used by weather fallback)"
+        }
+      },
+      "battery": {
+        "title": "Step 3: Battery Physics, Power Guardrails & Habit Window",
+        "description": "Configure capacity, independent connection groups (1 group = max 3,500 W; 2 separate Anker groups = max 7,000 W), and habit rolling window. Why 4 weeks default? ~60% weight comes from the last 4 occurrences of each weekday (28 days) and ~85% from 8 weeks — smoothing weekly noise while adapting smoothly to Dutch seasons.",
+        "data": {
+          "capacity_kwh": "Total Usable Battery Capacity (kWh)",
+          "connection_groups": "Independent Anker Connection Groups (1 = 3,500 W max; 2 = 7,000 W max)",
+          "max_power_per_unit_w": "Hardware Guardrail per Connection Group (W)",
+          "max_charge_power_w": "Max AC Charge Power (W)",
+          "max_discharge_power_w": "Max AC Discharge Power (W)",
+          "round_trip_efficiency": "AC-AC Round-Trip Efficiency (e.g. 0.88 = 88%)",
+          "min_soc_pct": "Minimum Reserve SoC (%)",
+          "max_soc_pct": "Maximum Charge SoC (%)",
+          "degradation_cost_eur_kwh": "Battery Cycle Degradation Cost (€/kWh)",
+          "min_profit_margin_eur_kwh": "Extra Minimum Arbitrage Profit Margin (€/kWh)",
+          "habit_window_weeks": "Habit Rolling Window (weeks, default 4 = 28 days; adapts to seasonal shifts)",
+          "no_cooking_start_hour": "No Cooking Tonight Start Hour (0-23)",
+          "no_cooking_end_hour": "No Cooking Tonight End Hour (0-23)",
+          "no_cooking_reduction_w": "No Cooking Tonight Load Reduction (W)",
+          "away_scale_factor": "Away Today Load Scale Factor (e.g. 0.40 = 40%)",
+          "vacation_baseload_w": "Vacation Mode Flat Baseload Forecast (W, e.g. 150 W)",
+          "vacation_min_discharge_w": "Vacation Mode Min Useful Discharge Power (W — skips smaller trickle discharges)",
+          "allow_grid_export": "Allow Profitable Grid Export Arbitrage (Sell to Grid)"
+        }
+      },
+      "control": {
+        "title": "Step 4: Anker Control Mapping (Optional in Shadow Mode)",
+        "description": "Shadow Mode defaults to ON so you can safely build habit history and verify schedules first. Leave control entities blank if you want pure shadow/advisory mode for now.",
+        "data": {
+          "shadow_mode": "Start in Shadow / Dry-Run Mode (Recommended: ON)",
+          "anker_mode_select_entities": "Anker Usage Mode Select Entity(s)",
+          "anker_discharge_number_entities": "Anker Manual Output / Discharge Power Number Entity(s)",
+          "anker_charge_number_entities": "Anker AC Charge Power Number Entity(s) (optional)",
+          "anker_reserve_soc_entities": "Anker Reserve SoC Number Entity(s) (optional)",
+          "mode_self_consumption": "Mode Option for Self-Consumption (variable home load)",
+          "mode_idle": "Mode Option for Idle / Hold SoC (0 W output)",
+          "mode_charge": "Mode Option for AC Grid Charging",
+          "mode_discharge_export": "Mode Option for Manual Grid Export / Sell"
+        }
+      }
+    },
+    "error": {
+      "p1_sensor_required": "Please select a P1 net power sensor (or P1 import power sensor).",
+      "exceeds_group_guardrail": "Power exceeds connection_groups × max_power_per_unit_w hardware guardrail.",
+      "invalid_soc_range": "Minimum SoC must be strictly lower than Maximum SoC."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Step 1: Meters, Anker Battery & Dynamic Tariff",
+        "description": "Update sensors, add a 2nd Anker battery's telemetry, or switch energy providers without losing your learned habits or euro savings."
+      },
+      "solar": {
+        "title": "Step 2: Solar Production & Forecast"
+      },
+      "battery": {
+        "title": "Step 3: Battery Physics, Power Guardrails & Habit Window",
+        "description": "Adjust capacity, connection groups (1 = 3,500 W max; 2 = 7,000 W max), max charge/discharge limits, or the rolling habit window (default 4 weeks / 28 days balances weekly stability with seasonal adaptation)."
+      },
+      "control": {
+        "title": "Step 4: Anker Control Mapping"
+      }
+    },
+    "error": {
+      "p1_sensor_required": "Please select a P1 net power sensor (or P1 import power sensor).",
+      "exceeds_group_guardrail": "Power exceeds connection_groups × max_power_per_unit_w hardware guardrail.",
+      "invalid_soc_range": "Minimum SoC must be strictly lower than Maximum SoC."
+    }
+  }
+}

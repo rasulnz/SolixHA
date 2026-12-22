@@ -1,0 +1,324 @@
+"""Solar PV forecast adapter (Forecast.Solar, Solcast, and HA weather.* fallback)."""
+
+from __future__ import annotations
+
+import math
+from datetime import UTC, datetime
+from typing import Any
+
+# Weather condition -> approximate clear-sky solar transmittance fallback
+_CONDITION_TRANSMITTANCE: dict[str, float] = {
+    "sunny": 1.00,
+    "clear-night": 0.00,
+    "partlycloudy": 0.65,
+    "windy": 0.85,
+    "windy-variant": 0.70,
+    "cloudy": 0.35,
+    "fog": 0.25,
+    "rainy": 0.20,
+    "pouring": 0.12,
+    "snowy": 0.20,
+    "snowy-rainy": 0.15,
+    "hail": 0.12,
+    "lightning": 0.12,
+    "lightning-rainy": 0.10,
+    "exceptional": 0.30,
+}
+
+
+def _parse_dt(raw: Any) -> datetime | None:
+    if isinstance(raw, datetime):
+        return raw
+    if not isinstance(raw, str) or not raw:
+        return None
+    text = raw.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _extract_solar_points(attributes: dict[str, Any]) -> list[tuple[datetime, float]]:
+    """Extract sorted (timestamp, watts) points from Forecast.Solar, Solcast, or generic entity."""
+    if not isinstance(attributes, dict):
+        return []
+
+    points: list[tuple[datetime, float]] = []
+
+    # 1. Forecast.Solar: attributes["watts"] = {"2026-06-06T12:00:00+02:00": 2450, ...}
+    if isinstance(attributes.get("watts"), dict):
+        for ts_str, val in attributes["watts"].items():
+            dt = _parse_dt(ts_str)
+            if dt is not None and val is not None:
+                try:
+                    points.append((dt, max(0.0, float(val))))
+                except (TypeError, ValueError):
+                    continue
+
+    # 2. Solcast: detailedForecast or detailedHourly = [{"period_start": ..., "pv_estimate": kW}, ...]
+    if not points:
+        for key in ("detailedForecast", "detailedHourly", "forecast"):
+            series = attributes.get(key)
+            if not isinstance(series, list):
+                continue
+            for item in series:
+                if not isinstance(item, dict):
+                    continue
+                dt = _parse_dt(
+                    item.get("period_start")
+                    or item.get("start")
+                    or item.get("datetime")
+                    or item.get("time")
+                )
+                if dt is None:
+                    continue
+                if "pv_estimate" in item and item["pv_estimate"] is not None:
+                    # Solcast pv_estimate is in kW -> convert to W
+                    try:
+                        points.append((dt, max(0.0, float(item["pv_estimate"]) * 1000.0)))
+                    except (TypeError, ValueError):
+                        continue
+                else:
+                    val = item.get("watts") if "watts" in item else item.get("power")
+                    if val is None:
+                        val = item.get("value")
+                    if val is not None:
+                        try:
+                            points.append((dt, max(0.0, float(val))))
+                        except (TypeError, ValueError):
+                            continue
+            if points:
+                break
+
+    points.sort(key=lambda p: p[0])
+    return points
+
+
+def align_solar_forecast(
+    slot_intervals: list[tuple[datetime, datetime]],
+    solar_attributes: dict[str, Any] | None,
+) -> list[float] | None:
+    """Interpolate/align dedicated solar forecast attributes onto optimizer slots.
+
+    Returns None if no usable forecast points were found (allowing weather fallback).
+    """
+    if not solar_attributes:
+        return None
+    points = _extract_solar_points(solar_attributes)
+    if not points:
+        return None
+
+    result: list[float] = []
+    # Normalize timestamps to UTC epoch seconds for safe comparison across tzinfo variants
+    pt_secs = [
+        (p[0].timestamp() if p[0].tzinfo else p[0].replace(tzinfo=UTC).timestamp(), p[1])
+        for p in points
+    ]
+
+    for start, end in slot_intervals:
+        mid = start + (end - start) / 2
+        mid_s = mid.timestamp() if mid.tzinfo else mid.replace(tzinfo=UTC).timestamp()
+
+        if mid_s <= pt_secs[0][0]:
+            # Before first forecast point: 0 if more than 1 hour away, else first point
+            w = pt_secs[0][1] if (pt_secs[0][0] - mid_s) <= 3600 else 0.0
+            result.append(w)
+            continue
+        if mid_s >= pt_secs[-1][0]:
+            w = pt_secs[-1][1] if (mid_s - pt_secs[-1][0]) <= 3600 else 0.0
+            result.append(w)
+            continue
+
+        # Linear interpolation between surrounding forecast points
+        lo = 0
+        hi = len(pt_secs) - 1
+        while hi - lo > 1:
+            m = (lo + hi) // 2
+            if pt_secs[m][0] <= mid_s:
+                lo = m
+            else:
+                hi = m
+
+        t1, w1 = pt_secs[lo]
+        t2, w2 = pt_secs[hi]
+        if t2 - t1 > 6 * 3600:
+            # Overnight gap between sunset and next sunrise -> 0 W
+            result.append(0.0)
+        elif t2 <= t1:
+            result.append(w1)
+        else:
+            frac = (mid_s - t1) / (t2 - t1)
+            result.append(max(0.0, w1 + frac * (w2 - w1)))
+
+    return result
+
+
+def solar_elevation_deg(dt: datetime, latitude_deg: float, longitude_deg: float) -> float:
+    """Compute approximate solar elevation angle (degrees) in pure Python.
+
+    Uses standard Spencer solar declination and equation-of-time approximation
+    (accurate to ~0.5 deg, plenty for clear-sky PV fallback estimation).
+    """
+    dt_utc = dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)
+    day_of_year = dt_utc.timetuple().tm_yday
+    frac_hour = dt_utc.hour + dt_utc.minute / 60.0 + dt_utc.second / 3600.0
+
+    # Fractional year in radians
+    gamma = 2.0 * math.pi / 365.0 * (day_of_year - 1 + (frac_hour - 12.0) / 24.0)
+
+    # Equation of time (minutes)
+    eqtime = 229.18 * (
+        0.000075
+        + 0.001868 * math.cos(gamma)
+        - 0.032077 * math.sin(gamma)
+        - 0.014615 * math.cos(2 * gamma)
+        - 0.040849 * math.sin(2 * gamma)
+    )
+
+    # Solar declination (radians)
+    decl = (
+        0.006918
+        - 0.399912 * math.cos(gamma)
+        + 0.070257 * math.sin(gamma)
+        - 0.006758 * math.cos(2 * gamma)
+        + 0.000907 * math.sin(2 * gamma)
+        - 0.002697 * math.cos(3 * gamma)
+        + 0.00148 * math.sin(3 * gamma)
+    )
+
+    # True solar time (minutes)
+    tst = (frac_hour * 60.0 + eqtime + 4.0 * longitude_deg) % 1440.0
+    hour_angle_rad = math.radians(tst / 4.0 - 180.0)
+    lat_rad = math.radians(latitude_deg)
+
+    sin_elev = math.sin(lat_rad) * math.sin(decl) + math.cos(lat_rad) * math.cos(decl) * math.cos(
+        hour_angle_rad
+    )
+    sin_elev = max(-1.0, min(1.0, sin_elev))
+    return math.degrees(math.asin(sin_elev))
+
+
+def estimate_solar_from_weather(
+    slot_intervals: list[tuple[datetime, datetime]],
+    weather_forecasts: list[dict[str, Any]] | None,
+    latitude: float,
+    longitude: float,
+    pv_peak_kwp: float,
+) -> list[float]:
+    """Fallback PV watt estimator combining solar elevation with HA weather.* hourly forecasts.
+
+    Uses `cloud_coverage` (0-100%) when available (Kasten-Czeplak cloud attenuation:
+    1 - 0.75 * (cloud/100)^3.4), otherwise maps the weather `condition` string.
+    """
+    if pv_peak_kwp <= 0 or not slot_intervals:
+        return [0.0] * len(slot_intervals)
+
+    # Parse weather forecast entries into (epoch_sec, transmittance)
+    wx_points: list[tuple[float, float]] = []
+    if weather_forecasts:
+        for item in weather_forecasts:
+            if not isinstance(item, dict):
+                continue
+            dt = _parse_dt(item.get("datetime"))
+            if dt is None:
+                continue
+            ts = dt.timestamp() if dt.tzinfo else dt.replace(tzinfo=UTC).timestamp()
+
+            cloud = item.get("cloud_coverage")
+            if cloud is not None:
+                try:
+                    c = max(0.0, min(100.0, float(cloud))) / 100.0
+                    # Kasten-Czeplak empirical cloud attenuation model
+                    trans = max(0.15, 1.0 - 0.75 * math.pow(c, 3.4))
+                except (TypeError, ValueError):
+                    trans = 0.5
+            else:
+                cond = str(item.get("condition", "")).lower()
+                trans = _CONDITION_TRANSMITTANCE.get(cond, 0.5)
+            wx_points.append((ts, trans))
+        wx_points.sort(key=lambda x: x[0])
+
+    def _lookup_transmittance(mid_s: float) -> float:
+        if not wx_points:
+            return 0.65  # Moderate Dutch sky default if weather list empty
+        best = min(wx_points, key=lambda p: abs(p[0] - mid_s))
+        return best[1] if abs(best[0] - mid_s) <= 6 * 3600 else 0.65
+
+    # System derating factor (inverter + temperature + wiring losses ~= 0.82)
+    peak_ac_w = pv_peak_kwp * 1000.0 * 0.82
+    out: list[float] = []
+
+    for start, end in slot_intervals:
+        mid = start + (end - start) / 2
+        elev = solar_elevation_deg(mid, latitude, longitude)
+        if elev <= 0.0:
+            out.append(0.0)
+            continue
+
+        # Clear-sky irradiance factor relative to peak sun (~sin(elev) with air-mass attenuation)
+        sin_e = math.sin(math.radians(elev))
+        clear_sky_factor = math.pow(sin_e, 1.15)
+        mid_s = mid.timestamp() if mid.tzinfo else mid.replace(tzinfo=UTC).timestamp()
+        trans = _lookup_transmittance(mid_s)
+        out.append(max(0.0, min(peak_ac_w, peak_ac_w * clear_sky_factor * trans)))
+
+    return out
+
+
+def build_solar_forecast(
+    slot_intervals: list[tuple[datetime, datetime]],
+    solar_attributes: dict[str, Any] | None = None,
+    weather_forecasts: list[dict[str, Any]] | None = None,
+    latitude: float = 52.37,
+    longitude: float = 4.90,
+    pv_peak_kwp: float = 0.0,
+) -> list[float]:
+    """Return PV watt forecast per slot using primary solar entity or weather.* fallback."""
+    primary = align_solar_forecast(slot_intervals, solar_attributes)
+    if primary is not None:
+        return primary
+    if pv_peak_kwp > 0.0:
+        return estimate_solar_from_weather(
+            slot_intervals=slot_intervals,
+            weather_forecasts=weather_forecasts,
+            latitude=latitude,
+            longitude=longitude,
+            pv_peak_kwp=pv_peak_kwp,
+        )
+    return [0.0] * len(slot_intervals)
+
+
+def apply_live_solar_nowcast(
+    solar_forecast_w: list[float],
+    slot_intervals: list[tuple[datetime, datetime]],
+    now: datetime,
+    current_pv_w: float | None = None,
+    unforecasted_p1_export_w: float = 0.0,
+) -> list[float]:
+    """Blend live solar production / P1 export surplus into the immediate horizon (~1.5h).
+
+    Ensures that if clouds clear unexpectedly and P1 flips negative (exporting to grid),
+    the current slot immediately sees the real solar surplus so the LP can schedule
+    charging for later profit arbitrage instead of spilling energy to the grid.
+    """
+    if not solar_forecast_w or len(solar_forecast_w) != len(slot_intervals):
+        return solar_forecast_w
+
+    live_w = max(0.0, float(current_pv_w or 0.0), float(unforecasted_p1_export_w))
+    if current_pv_w is None and unforecasted_p1_export_w <= 0.0:
+        return list(solar_forecast_w)
+
+    blended = list(solar_forecast_w)
+    for i, (start, _end) in enumerate(slot_intervals):
+        lead_hours = max(0.0, (start - now).total_seconds() / 3600.0)
+        if lead_hours >= 1.5:
+            break
+        weight = 0.80 * math.exp(-lead_hours / 0.5)
+        est = weight * live_w + (1.0 - weight) * blended[i]
+        # For the active current slot (i == 0), never under-estimate confirmed live surplus
+        if i == 0 and live_w > est:
+            est = live_w
+        blended[i] = max(0.0, est)
+    return blended

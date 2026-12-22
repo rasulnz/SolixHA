@@ -1,0 +1,81 @@
+"""Button entities for SolixHA Battery Optimizer (Force Re-Optimize & Export Backup)."""
+
+from __future__ import annotations
+
+from homeassistant.components.button import ButtonEntity
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .const import DOMAIN
+from .coordinator import SolixOptimizerCoordinator
+
+
+def _device_info(entry: ConfigEntry) -> DeviceInfo:
+    return DeviceInfo(
+        identifiers={(DOMAIN, entry.entry_id)},
+        name="SolixHA Battery Optimizer",
+        manufacturer="SolixHA",
+        model="Deterministic LP Optimizer",
+    )
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up SolixHA action buttons."""
+    coord: SolixOptimizerCoordinator = hass.data[DOMAIN][entry.entry_id]
+    async_add_entities(
+        [
+            SolixReoptimizeButton(coord, entry),
+            SolixExportBackupButton(coord, entry),
+        ]
+    )
+
+
+class _BaseSolixButton(CoordinatorEntity[SolixOptimizerCoordinator], ButtonEntity):
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        coordinator: SolixOptimizerCoordinator,
+        entry: ConfigEntry,
+        key: str,
+        name: str,
+        icon: str,
+    ) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_{key}"
+        self._attr_name = name
+        self._attr_icon = icon
+        self._attr_device_info = _device_info(entry)
+
+
+class SolixReoptimizeButton(_BaseSolixButton):
+    """Trigger immediate deterministic LP re-optimization."""
+
+    def __init__(self, coordinator: SolixOptimizerCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry, "reoptimize", "Re-Optimize Now", "mdi:refresh-auto")
+
+    async def async_press(self) -> None:
+        await self.coordinator.async_request_refresh()
+
+
+class SolixExportBackupButton(_BaseSolixButton):
+    """Export portable JSON backup of 7-day habits and euro savings to /config/."""
+
+    def __init__(self, coordinator: SolixOptimizerCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(
+            coordinator,
+            entry,
+            "export_backup",
+            "Export Habits & Savings Backup",
+            "mdi:content-save-move",
+        )
+
+    async def async_press(self) -> None:
+        await self.coordinator.async_export_backup()

@@ -1,0 +1,18 @@
+.venv/
+.venv-libs/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Disposable Docker HA sandbox runtime files
+dev/ha_config/.storage/
+dev/ha_config/.cloud/
+dev/ha_config/.HA_VERSION
+dev/ha_config/home-assistant_v2.db*
+dev/ha_config/home-assistant.log*
+dev/ha_config/tts/
+dev/ha_config/deps/

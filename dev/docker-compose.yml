@@ -1,0 +1,12 @@
+services:
+  homeassistant:
+    container_name: solixha-test-ha
+    image: ghcr.io/home-assistant/home-assistant:stable
+    ports:
+      - "8123:8123"
+    environment:
+      - TZ=Europe/Amsterdam
+    volumes:
+      - ./ha_config:/config
+      - ../custom_components/solix_optimizer:/config/custom_components/solix_optimizer:ro
+    restart: unless-stopped

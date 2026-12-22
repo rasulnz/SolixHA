@@ -1,0 +1,112 @@
+# Disposable Home Assistant sandbox configuration for testing SolixHA on Windows Docker.
+# Provides realistic simulated P1 meter, Anker SOLIX, Frank Energie (48h 15-min), and Solar entities.
+default_config:
+
+homeassistant:
+  name: SolixHA Sandbox
+  latitude: 52.3676
+  longitude: 4.9041
+  elevation: 2
+  unit_system: metric
+  currency: EUR
+  time_zone: Europe/Amsterdam
+
+input_number:
+  mock_anker_soc:
+    name: Mock Anker SoC
+    min: 0
+    max: 100
+    step: 1
+    initial: 35
+    unit_of_measurement: "%"
+
+  mock_anker_discharge_power:
+    name: Mock Anker Manual Output Power
+    min: 0
+    max: 3500
+    step: 100
+    initial: 0
+    unit_of_measurement: W
+
+  mock_anker_reserve_soc:
+    name: Mock Anker Reserve SoC
+    min: 5
+    max: 80
+    step: 5
+    initial: 10
+    unit_of_measurement: "%"
+
+input_select:
+  mock_anker_mode:
+    name: Mock Anker Usage Mode
+    options:
+      - Self-Consumption
+      - Manual Output
+      - AC Backup Charge
+      - Time of Use
+    initial: Self-Consumption
+
+template:
+  - sensor:
+      - name: "Mock P1 Net Power"
+        unique_id: mock_p1_net_power
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        state: >
+          {% set h = now().hour %}
+          {% if 17 <= h < 20 %} 1850
+          {% elif 7 <= h < 9 %} 950
+          {% elif 11 <= h < 15 %} -450
+          {% else %} 380 {% endif %}
+
+      - name: "Mock Anker SoC"
+        unique_id: mock_anker_soc_sensor
+        unit_of_measurement: "%"
+        device_class: battery
+        state_class: measurement
+        state: "{{ states('input_number.mock_anker_soc') | float(35) }}"
+
+      - name: "Mock Anker AC Power"
+        unique_id: mock_anker_ac_power
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        state: "0"
+
+      - name: "Mock Anker Solar Power"
+        unique_id: mock_anker_solar_power
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        state: >
+          {% set h = now().hour %}
+          {% if 9 <= h < 16 %} {{ (1400 * (1 - ((h - 12.5) | abs / 4.0))) | round(0) }}
+          {% else %} 0 {% endif %}
+
+      - name: "Mock Frank Energie Buy Price"
+        unique_id: mock_frank_buy_price
+        unit_of_measurement: "€/kWh"
+        state: "0.24"
+        attributes:
+          prices: >
+            {% set base = today_at("00:00") %}
+            {% set ns = namespace(items=[]) %}
+            {% for i in range(0, 192) %}
+              {% set s = base + timedelta(minutes=15 * i) %}
+              {% set e = s + timedelta(minutes=15) %}
+              {% set h = s.hour %}
+              {% if 1 <= h < 5 %}
+                {% set p = 0.14 %}
+              {% elif 12 <= h < 15 %}
+                {% set p = 0.04 %}
+              {% elif 17 <= h < 21 %}
+                {% set p = 0.44 %}
+              {% elif 7 <= h < 10 %}
+                {% set p = 0.32 %}
+              {% else %}
+                {% set p = 0.24 %}
+              {% endif %}
+              {% set ns.items = ns.items + [{"from": s.isoformat(), "till": e.isoformat(), "price": p}] %}
+            {% endfor %}
+            {{ ns.items }}

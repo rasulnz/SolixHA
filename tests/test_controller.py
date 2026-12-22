@@ -1,0 +1,172 @@
+"""Unit tests for the 4-mode multi-unit SolixController & guardrails."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from custom_components.solix_optimizer.const import (
+    ACTION_CHARGE,
+    ACTION_DISCHARGE_EXPORT,
+    ACTION_IDLE,
+    ACTION_SELF_CONSUMPTION,
+)
+from custom_components.solix_optimizer.controller import ControllerConfig, SolixController
+from custom_components.solix_optimizer.models import BatteryConfig, ScheduleSlot
+
+
+def _make_slot(action: str, charge_w: float = 0.0, discharge_w: float = 0.0) -> ScheduleSlot:
+    now = datetime(2026, 6, 15, 18, 0, tzinfo=UTC)
+    return ScheduleSlot(
+        start=now,
+        end=now + timedelta(minutes=15),
+        buy_price=0.45,
+        sell_price=0.40,
+        load_forecast_w=800.0,
+        solar_forecast_w=0.0,
+        charge_w=charge_w,
+        discharge_w=discharge_w,
+        battery_to_home_w=min(discharge_w, 800.0),
+        battery_to_grid_w=max(0.0, discharge_w - 800.0),
+        grid_import_w=0.0,
+        grid_export_w=max(0.0, discharge_w - 800.0),
+        soc_start_pct=80.0,
+        soc_end_pct=70.0,
+        action=action,
+        slot_cost_eur=0.0,
+        baseline_cost_eur=0.10,
+    )
+
+
+async def test_shadow_mode_never_calls_ha_services() -> None:
+    """Shadow mode computes intended commands but makes zero HA service calls."""
+    calls: list[tuple[str, str, dict[str, Any]]] = []
+
+    async def _svc(domain: str, service: str, data: dict[str, Any]) -> None:
+        calls.append((domain, service, data))
+
+    ctrl = SolixController(
+        ControllerConfig(
+            mode_select_entities=["select.anker_mode"],
+            discharge_number_entities=["number.anker_output"],
+            mode_discharge_export="Manual Output",
+            shadow_mode=True,
+        )
+    )
+    bat = BatteryConfig(capacity_kwh=7.0, connection_groups=1, max_discharge_power_w=3000.0)
+    cmd = await ctrl.apply_slot(
+        _make_slot(ACTION_DISCHARGE_EXPORT, discharge_w=3000.0),
+        bat,
+        datetime(2026, 6, 15, 18, 0, tzinfo=UTC),
+        call_service=_svc,
+    )
+    assert cmd.shadow_mode is True
+    assert cmd.applied is False
+    assert cmd.reason == "shadow_mode"
+    assert len(calls) == 0
+
+
+async def test_dual_group_7000w_splitting_and_3500w_per_unit_clamp() -> None:
+    """Two Anker units on 2 separate connection groups split 6,000 W -> 3,000 W each, clamped <= 3,500 W."""
+    calls: list[tuple[str, str, dict[str, Any]]] = []
+
+    async def _svc(domain: str, service: str, data: dict[str, Any]) -> None:
+        calls.append((domain, service, data))
+
+    ctrl = SolixController(
+        ControllerConfig(
+            mode_select_entities=["select.anker_1_mode", "select.anker_2_mode"],
+            discharge_number_entities=["number.anker_1_out", "number.anker_2_out"],
+            mode_discharge_export="Manual Output",
+            shadow_mode=False,
+        )
+    )
+    bat = BatteryConfig(
+        capacity_kwh=14.0,
+        connection_groups=2,
+        max_power_per_unit_w=3500.0,
+        max_discharge_power_w=7000.0,
+    )
+
+    cmd = await ctrl.apply_slot(
+        _make_slot(ACTION_DISCHARGE_EXPORT, discharge_w=6000.0),
+        bat,
+        datetime(2026, 6, 15, 18, 0, tzinfo=UTC),
+        call_service=_svc,
+    )
+    assert cmd.applied is True
+    assert cmd.total_target_w == pytest.approx(-6000.0)
+    assert cmd.per_unit_target_w == [3000.0, 3000.0]
+
+    num_calls = [c for c in calls if c[0] == "number" and c[1] == "set_value"]
+    assert len(num_calls) == 2
+    assert num_calls[0][2] == {"entity_id": "number.anker_1_out", "value": 3000}
+    assert num_calls[1][2] == {"entity_id": "number.anker_2_out", "value": 3000}
+
+    # Even if 9,000 W were somehow requested, hard guardrail caps to 7,000 W (3,500 W per unit)
+    total, per_unit = SolixController.split_and_clamp_power(9000.0, 2, bat, is_charge=False)
+    assert total == 7000.0
+    assert per_unit == [3500.0, 3500.0]
+
+
+async def test_cooldown_and_manual_override_detection() -> None:
+    """Respects mode-switch cooldown and pauses control when user manually overrides mode."""
+    calls: list[tuple[str, str, dict[str, Any]]] = []
+    current_mode = "Self-Consumption"
+
+    async def _svc(domain: str, service: str, data: dict[str, Any]) -> None:
+        nonlocal current_mode
+        calls.append((domain, service, data))
+        if domain == "select":
+            current_mode = data["option"]
+
+    ctrl = SolixController(
+        ControllerConfig(
+            mode_select_entities=["select.anker_mode"],
+            discharge_number_entities=["number.anker_out"],
+            mode_self_consumption="Self-Consumption",
+            mode_idle="Manual Output",
+            mode_charge="AC Backup Charge",
+            shadow_mode=False,
+            cooldown_seconds=180,
+            override_pause_minutes=60,
+        )
+    )
+    bat = BatteryConfig()
+    t0 = datetime(2026, 6, 15, 18, 0, tzinfo=UTC)
+
+    # First switch: Self-Consumption applied
+    c1 = await ctrl.apply_slot(
+        _make_slot(ACTION_SELF_CONSUMPTION, discharge_w=800.0),
+        bat,
+        t0,
+        call_service=_svc,
+        read_state=lambda _e: current_mode,
+    )
+    assert c1.applied is True
+
+    # 60 seconds later: mode switch blocked by 180s cooldown
+    c2 = await ctrl.apply_slot(
+        _make_slot(ACTION_CHARGE, charge_w=2000.0),
+        bat,
+        t0 + timedelta(seconds=60),
+        call_service=_svc,
+        read_state=lambda _e: current_mode,
+    )
+    assert c2.applied is False
+    assert c2.reason == "cooldown_active"
+
+    # User manually switches Anker to "Time of Use" -> SolixHA detects override and pauses
+    current_mode = "Time of Use"
+    c3 = await ctrl.apply_slot(
+        _make_slot(ACTION_IDLE),
+        bat,
+        t0 + timedelta(minutes=5),
+        call_service=_svc,
+        read_state=lambda _e: current_mode,
+    )
+    assert c3.applied is False
+    assert c3.reason == "manual_override_paused"
+    assert ctrl.is_manual_override_active is True
