@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from custom_components.solix_optimizer.const import PV_COUPLING_AC, PV_COUPLING_DC_ANKER
+from custom_components.solix_optimizer.const import PV_COUPLING_AC, PV_COUPLING_DC_BATTERY
 from custom_components.solix_optimizer.forecaster import (
     HabitForecaster,
     habit_window_to_alpha,
@@ -39,12 +39,12 @@ def test_reconstruct_gross_load_stays_flat_during_battery_and_pv() -> None:
     assert b_pv_ac.reconstructed_load_w == pytest.approx(800.0)
     assert b_pv_ac.pv_included_in_balance is True
 
-    # DC-coupled PV in Anker: solar already reflected in Anker AC port -> do NOT double-count
+    # DC-coupled PV in battery: solar already reflected in battery AC port -> do NOT double-count
     b_pv_dc = reconstruct_gross_load(
         p1_net_w=200.0,
         pv_w=1500.0,
         battery_signed_w=-600.0,
-        pv_coupling_mode=PV_COUPLING_DC_ANKER,
+        pv_coupling_mode=PV_COUPLING_DC_BATTERY,
     )
     assert b_pv_dc.reconstructed_load_w == pytest.approx(800.0)
     assert b_pv_dc.pv_included_in_balance is False

@@ -1,6 +1,6 @@
 # AGENTS.md — SolixFlow Context & Architecture Guide for AI Agents
 
-**SolixFlow** (`custom_components/solix_optimizer/`, domain `solix_optimizer`) is a Home Assistant Custom Integration (HACS) that manages one or more **Anker SOLIX Solarbank Max AC** batteries on Dutch/European dynamic electricity contracts (**Nord Pool** 15-minute prices + Energy Provider fees, *energiebelasting*, 21% BTW, and *saldering*).
+**SolixFlow** (`custom_components/solix_optimizer/`, domain `solix_optimizer`) is a hardware-agnostic Home Assistant Custom Integration (HACS) that manages one or more **home batteries** (via standard HA `sensor.*`, `select.*`, and `number.*` entities) on Dutch/European dynamic electricity contracts (**Nord Pool** 15-minute prices + Energy Provider fees, *energiebelasting*, 21% BTW, and *saldering*).
 
 It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. Every architectural choice below exists to protect that hardware and preserve mathematical optimality — **do not violate the invariants below**.
 
@@ -23,22 +23,22 @@ It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. 
    - `Reconstructed Household Load` only writes state updates when smoothed load shifts by `>= 25 W` AND `>= 300 s` have elapsed.
 
 ### C. Hardware Power Guardrails (`models.py`, `controller.py`, `config_flow.py`)
-- A single Anker SOLIX Max AC circuit allows at most **`3,500 W`** (`max_power_per_unit_w`).
+- A single 16A AC battery circuit allows at most **`3,500 W`** (`max_power_per_unit_w`, user-configurable).
 - Total system ceiling is `hard_max_power_w = connection_groups * max_power_per_unit_w` (e.g., `3,500 W` for 1 group; `7,000 W` for 2 batteries on 2 independent connection groups).
 - When dispatching across `N` units, `SolixController.split_and_clamp_power` splits wattage evenly and clamps **each individual unit** to `<= max_power_per_unit_w`.
-- **Shadow Mode (`shadow_mode=True` by default)** must **never** call `hass.services.async_call` on Anker entities.
+- **Shadow Mode (`shadow_mode=True` by default)** must **never** call `hass.services.async_call` on battery control entities.
 
 ### D. LP Mathematical Consistency (`optimizer.py`)
 - `optimizer.py` solves the deterministic multi-period battery LP to exact global optimality (~2–5 ms for 192 slots) via **Exact Convex Piecewise-Linear Dynamic Programming** (infimal convolution of convex Bellman value functions $V_t(e)$ over 1D SoC state $e \in [E_{\min}, E_{\max}]$).
 - **Backward/Forward Consistency**: Any stage-cost rule (such as `ignore_trickle_self_consumption` in Vacation Mode when `net_load_w < min_useful_discharge_w`) **MUST** be applied identically in both `_build_stage_cost_g` (backward pass) and the forward greedy extraction pass — mismatches cause 15-minute pulsing chatter.
 - **Terminal Valuation**: Terminal stored energy at horizon end $T$ is valued using the **last-24h mean price minus `cycle_cost`** (`max(0, terminal_price - cycle_cost) * eta_d`) so midnight energy never receives an artificial degradation-free subsidy over evening peak discharge.
-- **Anti-Chatter Smoothing (`min_switch_gain_eur`, default `€0.015`)**: After exact forward extraction, isolated 1-slot short intervals (`<= 30 min`, e.g., `idle → active → idle` or `active → idle → active` in coarse relay mode where `self_consumption` and `discharge_export` share `"discharge"`) are evaluated via the exact Bellman continuation $V_{t+1}(e)$. If eliminating the blip costs `< min_switch_gain_eur`, the slot is locked and forward extraction re-runs from $t$ onward so SoC/power bounds remain 100% feasible while preventing unprofitable 15-minute relay/inverter wake-up chatter. Set `min_switch_gain_eur=0.0` for pure LP equivalence (e.g., SciPy HiGHS cross-checks).
+- **Anti-Chatter Smoothing (`min_switch_gain_eur`, default `€0.015`)**: After exact forward extraction, isolated 1-slot short intervals (`<= 30 min`, across all 4 battery modes: `idle`, `charge`, `self_consumption`, `export` — e.g. `idle → active → idle`, `export → self_consumption → export`, or `self_consumption → export → self_consumption`) are evaluated via the exact Bellman continuation $V_{t+1}(e)$. If eliminating the blip/gap costs `< min_switch_gain_eur`, the slot is locked and forward extraction re-runs from $t$ onward so SoC/power bounds remain 100% feasible while preventing unprofitable 15-minute relay/cloud mode-switch chatter. Set `min_switch_gain_eur=0.0` for pure LP equivalence (e.g., SciPy HiGHS cross-checks).
 
 ### E. Battery- & PV-Aware Habit Learning (`forecaster.py`, `coordinator.py`)
 - P1 smart meters measure **net grid exchange**, not household consumption. Always reconstruct gross household load via `reconstruct_gross_load`:
   $$P_{\text{load}} = \max(0,\; P_{\text{p1,net}} + P_{\text{pv,ac}} - P_{\text{batt,ac}})$$
   in **both** live 60s sampling and 28-day Recorder Long-Term Statistics bootstrapping (`async_bootstrap_habits`).
-- If `pv_coupling_mode == "dc_coupled_in_anker"`, omit $P_{\text{pv}}$ from the P1 equation because DC solar going to the home is already included in Anker's AC port power.
+- If `pv_coupling_mode == "dc_coupled_in_battery"`, omit $P_{\text{pv}}$ from the P1 equation because DC solar going to the home is already included in the battery's AC port power.
 - One-shot overrides (`no_cooking_tonight`, `away_today` — auto-reset at midnight; `vacation_mode` — persistent via `RestoreEntity` until cancelled) are **mutually exclusive** and pause EWMA habit updates (`pause_habit_learning=True`) so overrides never corrupt the 7-day (`Monday`–`Sunday` × 96 slots) baseline.
 
 ---
@@ -47,13 +47,13 @@ It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. 
 
 | File | Responsibility | HA Dependency? |
 | :--- | :--- | :---: |
-| `const.py` | Domain constants, defaults, Anker specs, config keys | Pure Python |
+| `const.py` | Domain constants, defaults, battery guardrails, config keys | Pure Python |
 | `models.py` | Dataclasses (`BatteryConfig`, `ColdDeratingConfig`, `ScheduleSlot`, etc.) & LFP cold derating | Pure Python |
 | `optimizer.py` | Exact Convex Piecewise-Linear DP LP solver | Pure Python |
 | `forecaster.py` | 7-day-of-week × 96-slot EWMA habit model & gross load reconstruction | Pure Python |
 | `price_adapter.py` | Nord Pool (15-min `get_price_indices_for_date` EUR/MWh→EUR/kWh) & generic provider tariff/EB/BTW/saldering math | Pure Python |
 | `solar_adapter.py` | Forecast.Solar / Solcast alignment, 3D tilted/azimuth `weather.*` fallback, live solar nowcast | Pure Python |
-| `controller.py` | 4-mode Anker supervisor (`self_consumption`, `idle`, `charge`, `discharge_export`), multi-unit clamping, cooldowns, override detection | Pure Python |
+| `controller.py` | 4-mode battery supervisor (`self_consumption`, `idle`, `charge`, `discharge_export`), multi-unit clamping, cooldowns, override detection | Pure Python |
 | `savings.py` | Realized vs counterfactual euro savings (`today`, `week`, `month`, `year`, `total`), 400-day daily + permanent `"YYYY-MM"` monthly compaction, & Day/Week/Month/Year browser | Pure Python |
 | `backup.py` | Versioned JSON export & atomic restore (also unwraps HA Diagnostics downloads) | Pure Python |
 | `dashboard.py` | Auto-registered `/solix-optimizer` sidebar Lovelace dashboard (`build_dashboard_config` is pure Python) | Hybrid |

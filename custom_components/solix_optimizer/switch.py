@@ -64,7 +64,7 @@ class _BaseSolixSwitch(CoordinatorEntity[SolixOptimizerCoordinator], SwitchEntit
 
 
 class SolixShadowModeSwitch(_BaseSolixSwitch):
-    """Shadow / Dry-Run Mode (ON by default — prevents any Anker hardware commands)."""
+    """Shadow / Dry-Run Mode (ON by default — prevents any battery hardware commands)."""
 
     def __init__(self, coordinator: SolixOptimizerCoordinator, entry: ConfigEntry) -> None:
         super().__init__(

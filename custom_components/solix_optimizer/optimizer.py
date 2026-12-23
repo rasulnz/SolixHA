@@ -484,11 +484,17 @@ def optimize_schedule(opt_input: OptimizationInput) -> OptimizationResult:
             u_plan[idx] = e_n - e_c
             e_c = e_n
 
-    def _coarse_mode(u_kwh: float, dt: float) -> str:
+    def _coarse_mode(idx: int, u_kwh: float) -> str:
+        dt = dt_list[idx]
         if u_kwh > _EPS and (u_kwh / (eta_c * dt)) * 1000.0 >= _POWER_EPS_W:
             return "charge"
-        if u_kwh < -_EPS and (-u_kwh * eta_d / dt) * 1000.0 >= _POWER_EPS_W:
-            return "discharge"
+        if u_kwh < -_EPS:
+            dis_w = (-u_kwh * eta_d / dt) * 1000.0
+            if dis_w >= _POWER_EPS_W:
+                home_need_w = max(0.0, net_load_kwh_list[idx] / dt * 1000.0)
+                if (dis_w - home_need_w) >= _POWER_EPS_W:
+                    return "export"
+                return "self_consumption"
         return "idle"
 
     u_plan = [0.0] * n
@@ -496,10 +502,10 @@ def optimize_schedule(opt_input: OptimizationInput) -> OptimizationResult:
     locked: dict[int, float] = {}
     _run_forward(0, e_init, u_plan, e_before, locked)
 
-    # Anti-chatter smoothing for short (<= 30 min) isolated 1-slot mode blips:
-    # Eliminates 15-min Idle->Active->Idle or Active->Idle->Active relay flips whose
-    # exact Bellman-evaluated profit gain is below min_switch_gain_eur, while preserving
-    # high-value 15-min price spikes and guaranteeing 100% SoC/power feasibility.
+    # Anti-chatter smoothing for short (<= 30 min) isolated 1-slot mode blips across all 4 modes:
+    # Eliminates 15-min Idle<->Active and Self-Consumption<->Export flips/gaps whose exact
+    # Bellman-evaluated profit gain is below min_switch_gain_eur, while preserving high-value
+    # 15-min price spikes and guaranteeing 100% SoC/power feasibility.
     min_switch_gain = max(0.0, float(bat.min_switch_gain_eur))
     if min_switch_gain > 0.0 and n >= 3:
         for _pass in range(2):
@@ -507,9 +513,9 @@ def optimize_schedule(opt_input: OptimizationInput) -> OptimizationResult:
             for t in range(1, n - 1):
                 if t in locked or dt_list[t] > 0.5 + 1e-9:
                     continue
-                m_prev = _coarse_mode(u_plan[t - 1], dt_list[t - 1])
-                m_curr = _coarse_mode(u_plan[t], dt_list[t])
-                m_next = _coarse_mode(u_plan[t + 1], dt_list[t + 1])
+                m_prev = _coarse_mode(t - 1, u_plan[t - 1])
+                m_curr = _coarse_mode(t, u_plan[t])
+                m_next = _coarse_mode(t + 1, u_plan[t + 1])
                 if m_prev != m_next or m_curr == m_prev:
                     continue
 
@@ -520,21 +526,27 @@ def optimize_schedule(opt_input: OptimizationInput) -> OptimizationResult:
 
                 u_alt: float | None = None
                 if m_prev == "idle":
-                    # Isolated 15-min charge or discharge blip -> test staying Idle
+                    # Isolated 15-min active blip -> test staying Idle
                     if feas_min <= 0.0 <= feas_max:
                         u_alt = 0.0
-                elif m_prev == "discharge":
-                    # Isolated 15-min idle gap inside continuous discharge -> test covering home load
+                elif m_prev == "self_consumption":
+                    # Isolated 15-min idle gap OR export spike inside continuous self-consumption
                     if net_load_kwh_list[t] > 0.0 and not ignore_trickle_list[t]:
                         cand = max(feas_min, min(0.0, -net_load_kwh_list[t] / eta_d))
                         cand_w = (-cand * eta_d / dt_list[t]) * 1000.0
                         if cand_w >= max(_POWER_EPS_W, min_dis_w):
                             u_alt = cand
+                elif m_prev == "export":
+                    # Isolated 15-min self-consumption/idle gap inside continuous grid export
+                    avg_u = 0.5 * (u_plan[t - 1] + u_plan[t + 1])
+                    cand = max(feas_min, min(0.0, avg_u))
+                    if _coarse_mode(t, cand) == "export":
+                        u_alt = cand
                 elif m_prev == "charge":
                     # Isolated 15-min idle gap inside continuous charge -> test continuing charge
                     avg_u = 0.5 * (u_plan[t - 1] + u_plan[t + 1])
                     cand = min(feas_max, max(0.0, avg_u))
-                    if _coarse_mode(cand, dt_list[t]) == "charge":
+                    if _coarse_mode(t, cand) == "charge":
                         u_alt = cand
 
                 if u_alt is None:

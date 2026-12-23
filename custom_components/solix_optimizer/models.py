@@ -33,7 +33,7 @@ from .const import (
 
 @dataclass(slots=True)
 class BatteryConfig:
-    """Physical and economic parameters for one or more Anker SOLIX battery units.
+    """Physical and economic parameters for one or more home battery units.
 
     Enforces connection-group power guardrails:
         0 <= max_charge_power_w <= connection_groups * max_power_per_unit_w
@@ -148,9 +148,13 @@ def apply_temperature_derating(
         dis_mult = dis_0 + (dis_5 - dis_0) * frac
         cap_mult = cap_0 + (cap_5 - cap_0) * frac
     else:
-        ch_mult = min(ch_0, 0.05)
-        dis_mult = max(0.2, dis_0 - 0.10)
-        cap_mult = max(0.5, cap_0 - 0.03)
+        # Smooth LFP self-heating envelope from 0°C down to -15°C (rated to -20°C):
+        # Gradually ramps from 0°C factor down to 5% charge floor instead of hard-locking at -0.1°C.
+        sub_frac = min(1.0, abs(temp_c) / 15.0)
+        ch_floor = min(ch_0, 0.05)
+        ch_mult = ch_0 - (ch_0 - ch_floor) * sub_frac
+        dis_mult = max(0.2, dis_0 - 0.15 * sub_frac)
+        cap_mult = max(0.5, cap_0 - 0.06 * sub_frac)
 
     return BatteryConfig(
         capacity_kwh=round(battery.capacity_kwh * cap_mult, 3),

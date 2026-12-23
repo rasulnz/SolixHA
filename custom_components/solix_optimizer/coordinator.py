@@ -41,15 +41,15 @@ from .backup import (
 from .const import (
     ACTION_IDLE,
     CONF_ALLOW_GRID_EXPORT,
-    CONF_ANKER_CHARGE_NUMBER_ENTITIES,
-    CONF_ANKER_DISCHARGE_NUMBER_ENTITIES,
-    CONF_ANKER_MODE_SELECT_ENTITIES,
-    CONF_ANKER_RESERVE_SOC_ENTITIES,
     CONF_APPLY_VAT_TO_SELL,
     CONF_AWAY_SCALE_FACTOR,
+    CONF_BATTERY_CHARGE_NUMBER_ENTITIES,
     CONF_BATTERY_CHARGE_POWER_ENTITIES,
+    CONF_BATTERY_DISCHARGE_NUMBER_ENTITIES,
     CONF_BATTERY_DISCHARGE_POWER_ENTITIES,
+    CONF_BATTERY_MODE_SELECT_ENTITIES,
     CONF_BATTERY_POWER_ENTITIES,
+    CONF_BATTERY_RESERVE_SOC_ENTITIES,
     CONF_BATTERY_SOC_ENTITIES,
     CONF_BATTERY_TEMPERATURE_ENTITY,
     CONF_BUY_FEE_EX_VAT,
@@ -295,12 +295,18 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
     def _build_controller_config(self) -> ControllerConfig:
         return ControllerConfig(
-            mode_select_entities=list(self._cfg.get(CONF_ANKER_MODE_SELECT_ENTITIES, [])),
-            discharge_number_entities=list(
-                self._cfg.get(CONF_ANKER_DISCHARGE_NUMBER_ENTITIES, [])
+            mode_select_entities=list(
+                self._cfg.get(CONF_BATTERY_MODE_SELECT_ENTITIES, [])
             ),
-            charge_number_entities=list(self._cfg.get(CONF_ANKER_CHARGE_NUMBER_ENTITIES, [])),
-            reserve_soc_entities=list(self._cfg.get(CONF_ANKER_RESERVE_SOC_ENTITIES, [])),
+            discharge_number_entities=list(
+                self._cfg.get(CONF_BATTERY_DISCHARGE_NUMBER_ENTITIES, [])
+            ),
+            charge_number_entities=list(
+                self._cfg.get(CONF_BATTERY_CHARGE_NUMBER_ENTITIES, [])
+            ),
+            reserve_soc_entities=list(
+                self._cfg.get(CONF_BATTERY_RESERVE_SOC_ENTITIES, [])
+            ),
             mode_self_consumption=str(self._cfg.get(CONF_MODE_SELF_CONSUMPTION, "")),
             mode_idle=str(self._cfg.get(CONF_MODE_IDLE, "")),
             mode_charge=str(self._cfg.get(CONF_MODE_CHARGE, "")),
@@ -583,7 +589,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         return total if found else None
 
     def read_battery_temperature_c(self) -> float | None:
-        """Read optional Anker battery temperature sensor in °C (converts °F if needed)."""
+        """Read optional battery temperature sensor in °C (converts °F if needed)."""
         ent_id = self._cfg.get(CONF_BATTERY_TEMPERATURE_ENTITY)
         if not ent_id:
             return None
@@ -626,7 +632,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
         pv_w = self._read_watts(self._cfg.get(CONF_PV_POWER_ENTITY)) or 0.0
 
-        # Anker battery AC power (signed list OR separate charge/discharge lists)
+        # Battery AC power (signed list OR separate charge/discharge lists)
         batt_signed = self._sum_watts(list(self._cfg.get(CONF_BATTERY_POWER_ENTITIES, [])))
         batt_ch = (
             self._sum_watts(list(self._cfg.get(CONF_BATTERY_CHARGE_POWER_ENTITIES, []))) or 0.0

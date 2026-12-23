@@ -49,8 +49,8 @@ async def test_shadow_mode_never_calls_ha_services() -> None:
 
     ctrl = SolixController(
         ControllerConfig(
-            mode_select_entities=["select.anker_mode"],
-            discharge_number_entities=["number.anker_output"],
+            mode_select_entities=["select.battery_mode"],
+            discharge_number_entities=["number.battery_output"],
             mode_discharge_export="Manual Output",
             shadow_mode=True,
         )
@@ -69,7 +69,7 @@ async def test_shadow_mode_never_calls_ha_services() -> None:
 
 
 async def test_dual_group_7000w_splitting_and_3500w_per_unit_clamp() -> None:
-    """Two Anker units on 2 separate connection groups split 6,000 W -> 3,000 W each, clamped <= 3,500 W."""
+    """Two battery units on 2 separate connection groups split 6,000 W -> 3,000 W each, clamped <= 3,500 W."""
     calls: list[tuple[str, str, dict[str, Any]]] = []
 
     async def _svc(domain: str, service: str, data: dict[str, Any]) -> None:
@@ -77,8 +77,8 @@ async def test_dual_group_7000w_splitting_and_3500w_per_unit_clamp() -> None:
 
     ctrl = SolixController(
         ControllerConfig(
-            mode_select_entities=["select.anker_1_mode", "select.anker_2_mode"],
-            discharge_number_entities=["number.anker_1_out", "number.anker_2_out"],
+            mode_select_entities=["select.battery_1_mode", "select.battery_2_mode"],
+            discharge_number_entities=["number.battery_1_out", "number.battery_2_out"],
             mode_discharge_export="Manual Output",
             shadow_mode=False,
         )
@@ -102,8 +102,8 @@ async def test_dual_group_7000w_splitting_and_3500w_per_unit_clamp() -> None:
 
     num_calls = [c for c in calls if c[0] == "number" and c[1] == "set_value"]
     assert len(num_calls) == 2
-    assert num_calls[0][2] == {"entity_id": "number.anker_1_out", "value": 3000}
-    assert num_calls[1][2] == {"entity_id": "number.anker_2_out", "value": 3000}
+    assert num_calls[0][2] == {"entity_id": "number.battery_1_out", "value": 3000}
+    assert num_calls[1][2] == {"entity_id": "number.battery_2_out", "value": 3000}
 
     # Even if 9,000 W were somehow requested, hard guardrail caps to 7,000 W (3,500 W per unit)
     total, per_unit = SolixController.split_and_clamp_power(9000.0, 2, bat, is_charge=False)
@@ -124,8 +124,8 @@ async def test_cooldown_and_manual_override_detection() -> None:
 
     ctrl = SolixController(
         ControllerConfig(
-            mode_select_entities=["select.anker_mode"],
-            discharge_number_entities=["number.anker_out"],
+            mode_select_entities=["select.battery_mode"],
+            discharge_number_entities=["number.battery_out"],
             mode_self_consumption="Self-Consumption",
             mode_idle="Manual Output",
             mode_charge="AC Backup Charge",
@@ -158,7 +158,7 @@ async def test_cooldown_and_manual_override_detection() -> None:
     assert c2.applied is False
     assert c2.reason == "cooldown_active"
 
-    # User manually switches Anker to "Time of Use" -> SolixHA detects override and pauses
+    # User manually switches battery to "Time of Use" -> SolixHA detects override and pauses
     current_mode = "Time of Use"
     c3 = await ctrl.apply_slot(
         _make_slot(ACTION_IDLE),

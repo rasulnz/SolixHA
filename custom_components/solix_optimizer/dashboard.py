@@ -306,7 +306,7 @@ def build_dashboard_config(
                     "### 🛡️ Running in Shadow Mode (Dry-Run)\n"
                     "SolixFlow is observing your meters, learning your 7-day household habits, and "
                     "calculating optimal battery plans — **no control commands are being sent to "
-                    "your Anker SOLIX battery**. Once you've verified the schedules and pricing, "
+                    "your battery system**. Once you've verified the schedules and pricing, "
                     "turn off **Shadow Mode** in the device controls to enable live control."
                 ),
             },
@@ -318,7 +318,7 @@ def build_dashboard_config(
                 "type": "markdown",
                 "content": (
                     "### ⚡ Running in Live Mode (Automated Control Active)\n"
-                    "SolixFlow is actively managing your Anker SOLIX battery across **Charge**, "
+                    "SolixFlow is actively managing your home battery across **Charge**, "
                     "**Self-Consumption**, **Grid Export**, and **Idle** according to the optimal "
                     "LP schedule — protected by your connection-group power guardrails, mode-switch "
                     "cooldowns, and automatic manual-override detection."

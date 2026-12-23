@@ -1,13 +1,13 @@
-"""Decoupled 4-mode supervisory controller for Anker SOLIX entities in Home Assistant.
+"""Decoupled 4-mode supervisory controller for Home Assistant battery entities.
 
 Maps LP actions (self_consumption, idle, charge, discharge_export) to existing HA
-entities from the official Anker SOLIX integration (or any compatible integration).
+`select.*` and `number.*` entities from any compatible home battery integration.
 
 Enforces:
 - Shadow Mode (default ON): computes and logs commands without calling HA services.
 - Hard power guardrails: total <= connection_groups * max_power_per_unit_w, and
   each individual unit <= max_power_per_unit_w (3,500 W default).
-- Multi-unit even wattage splitting when 2+ Anker units are configured.
+- Multi-unit even wattage splitting when 2+ battery units are configured.
 - Mode-switch cooldown & wattage deadband to prevent cloud API spam / relay wear.
 - Manual override detection: pauses live control if user changes mode outside SolixFlow.
 """
@@ -36,14 +36,14 @@ StateReader = Callable[[str], str | None]
 
 @dataclass(slots=True)
 class ControllerConfig:
-    """Entity mapping and safety guardrails for Anker SOLIX control."""
+    """Entity mapping and safety guardrails for home battery control."""
 
     mode_select_entities: list[str] = field(default_factory=list)
     discharge_number_entities: list[str] = field(default_factory=list)
     charge_number_entities: list[str] = field(default_factory=list)
     reserve_soc_entities: list[str] = field(default_factory=list)
 
-    # User-mapped option strings matching the selected Anker select.* entity
+    # User-mapped option strings matching the selected battery select.* entity
     mode_self_consumption: str = ""
     mode_idle: str = ""
     mode_charge: str = ""
@@ -56,7 +56,7 @@ class ControllerConfig:
 
 
 class SolixController:
-    """High-level 4-mode supervisor over Home Assistant Anker SOLIX entities."""
+    """High-level 4-mode supervisor over Home Assistant battery entities."""
 
     def __init__(self, config: ControllerConfig) -> None:
         self.config = config
@@ -98,7 +98,7 @@ class SolixController:
 
         Guarantees:
         - total <= min(configured_max_w, connection_groups * max_power_per_unit_w)
-        - each unit <= max_power_per_unit_w (e.g., 3,500 W per Anker Max AC group)
+        - each unit <= max_power_per_unit_w (e.g., 3,500 W per 16A connection group)
         """
         n_units = max(1, unit_count)
         configured_cap = (
@@ -116,7 +116,7 @@ class SolixController:
     def _check_manual_override(
         self, now: datetime, read_state: StateReader | None
     ) -> bool:
-        """Detect if user manually changed Anker mode outside SolixFlow."""
+        """Detect if user manually changed the battery mode outside SolixFlow."""
         if self._override_until is not None:
             if now < self._override_until:
                 return True
@@ -172,7 +172,7 @@ class SolixController:
             )
             signed_total_w = -eff_total_w
         elif action == ACTION_SELF_CONSUMPTION:
-            # Native Anker Self-Consumption tracks live variable appliances directly
+            # Native battery Self-Consumption tracks live variable appliances directly
             n_units = max(len(self.config.mode_select_entities), battery.connection_groups, 1)
             eff_total_w, per_unit_w = self.split_and_clamp_power(
                 slot.discharge_w, n_units, battery, is_charge=False
@@ -265,7 +265,7 @@ class SolixController:
             self._last_command = cmd
             return cmd
 
-        # Execute live commands across configured Anker entities
+        # Execute live commands across configured battery entities
         if target_mode and self.config.mode_select_entities:
             for ent_id in self.config.mode_select_entities:
                 await call_service(

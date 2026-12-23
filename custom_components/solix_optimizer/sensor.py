@@ -255,7 +255,7 @@ class SolixHabitLoadForecastSensor(_BaseSolixSensor):
 
 
 class SolixReconstructedLoadSensor(_BaseSolixSensor):
-    """Live gross household load (W) with P1 + PV + Anker battery breakdown."""
+    """Live gross household load (W) with P1 + PV + battery breakdown."""
 
     _attr_device_class = SensorDeviceClass.POWER
     _attr_state_class = SensorStateClass.MEASUREMENT
@@ -287,7 +287,7 @@ class SolixReconstructedLoadSensor(_BaseSolixSensor):
 
 
 class SolixLastCommandSensor(_BaseSolixSensor):
-    """Last intended (shadow) or applied command to Anker SOLIX."""
+    """Last intended (shadow) or applied command to the home battery."""
 
     # Exclude `timestamp` so identical commands reuse the same SQLite attributes_id row
     _unrecorded_attributes = frozenset({"timestamp"})

@@ -162,17 +162,21 @@ def test_cold_weather_temperature_derating() -> None:
     assert warm.capacity_kwh == 7.0
     assert warm.max_charge_power_w == 3000.0
 
-    # Chilly outdoor morning (5°C): 45% charge speed, proportional discharge & capacity
+    # Chilly outdoor morning (5°C): 50% charge speed, proportional discharge & capacity
     chilly = apply_temperature_derating(base, 5.0)
-    assert chilly.max_charge_power_w == pytest.approx(1350.0)
+    assert chilly.max_charge_power_w == pytest.approx(1500.0)
     assert chilly.max_discharge_power_w == pytest.approx(2600.0, abs=10.0)
     assert chilly.capacity_kwh == pytest.approx(7.0 * 0.92, abs=0.02)
 
-    # Freezing (-2°C): BMS freeze protection throttles charge to 5%, discharge 70%, capacity 85%
-    freezing = apply_temperature_derating(base, -2.0)
-    assert freezing.max_charge_power_w == pytest.approx(150.0)
-    assert freezing.max_discharge_power_w == pytest.approx(2100.0)
-    assert freezing.capacity_kwh == pytest.approx(7.0 * 0.85, abs=0.01)
+    # Freezing (-5°C): LFP self-heating smooth curve (~18.3% charge, 75% discharge, 86% capacity)
+    freezing = apply_temperature_derating(base, -5.0)
+    assert freezing.max_charge_power_w == pytest.approx(550.0, abs=5.0)
+    assert freezing.max_discharge_power_w == pytest.approx(2250.0, abs=5.0)
+    assert freezing.capacity_kwh == pytest.approx(7.0 * 0.86, abs=0.02)
+
+    # Deep freeze (-15°C): reaches 5% charge floor (150 W)
+    deep_freeze = apply_temperature_derating(base, -15.0)
+    assert deep_freeze.max_charge_power_w == pytest.approx(150.0, abs=5.0)
 
     # Custom user-configured derating curve (e.g. starts at 10°C, 70% charge at 5°C)
     custom_cfg = ColdDeratingConfig(
@@ -525,3 +529,53 @@ def test_anti_chatter_merges_tiny_15min_charge_blip_into_main_block() -> None:
     # Isolated slot 1 charge blip (~€0.00075 gain) is smoothed away; charges continuously in slots 3-7
     assert res.slots[1].action == ACTION_IDLE
     assert any(s.action == ACTION_CHARGE for s in res.slots[3:8])
+
+
+def test_anti_chatter_bridges_tiny_15min_gap_between_export_slots() -> None:
+    """15-min export -> self_consumption -> export gap with tiny price dip merges continuously."""
+    # Slots 0-2: 0.45 export, Slot 3: 0.445 (tiny €0.005 dip!), Slot 4: 0.45 export, Slots 5-7: 0.25
+    buy = [0.48, 0.48, 0.48, 0.475, 0.48, 0.25, 0.25, 0.25]
+    sell = [0.45, 0.45, 0.45, 0.445, 0.45, 0.20, 0.20, 0.20]
+    slots = _make_slots(buy, sell, dt_minutes=15)
+
+    # Start with ~3.0 kWh usable (covers 4 export slots @ 3000 W = 3.0 kWh -> raw skips slot 3!)
+    raw = optimize_schedule(
+        OptimizationInput(
+            battery=BatteryConfig(
+                capacity_kwh=7.0,
+                max_discharge_power_w=3000.0,
+                degradation_cost_eur_kwh=0.04,
+                min_switch_gain_eur=0.0,
+                allow_grid_export=True,
+            ),
+            initial_soc_pct=55.0,  # ~3.15 kWh DC (~2.95 kWh AC -> raw exports slots 0-2 & 4, leaves slot 3 self-consumption)
+            slots=slots,
+            load_forecast_w=[500.0] * 8,
+            solar_forecast_w=[0.0] * 8,
+            terminal_price_eur_kwh=0.20,
+        )
+    )
+    assert raw.slots[2].action == ACTION_DISCHARGE_EXPORT
+    assert raw.slots[3].action == ACTION_SELF_CONSUMPTION
+    assert raw.slots[4].action == ACTION_DISCHARGE_EXPORT
+
+    smoothed = optimize_schedule(
+        OptimizationInput(
+            battery=BatteryConfig(
+                capacity_kwh=7.0,
+                max_discharge_power_w=3000.0,
+                degradation_cost_eur_kwh=0.04,
+                min_switch_gain_eur=0.015,
+                allow_grid_export=True,
+            ),
+            initial_soc_pct=55.0,
+            slots=slots,
+            load_forecast_w=[500.0] * 8,
+            solar_forecast_w=[0.0] * 8,
+            terminal_price_eur_kwh=0.20,
+        )
+    )
+    # The tiny €0.005 dip at slot 3 (~€0.003 diff) is bridged into one continuous export block!
+    assert smoothed.slots[2].action == ACTION_DISCHARGE_EXPORT
+    assert smoothed.slots[3].action == ACTION_DISCHARGE_EXPORT
+    assert all(10.0 - 1e-4 <= s.soc_end_pct <= 100.0 + 1e-4 for s in smoothed.slots)

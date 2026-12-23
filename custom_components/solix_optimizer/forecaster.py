@@ -5,7 +5,7 @@ day of the week (Monday..Sunday, 7 x 96 = 672 slots) with Empirical Bayes shrink
 toward pooled weekday/weekend priors during cold start.
 
 Explicitly reconstructs true gross household load by stripping out live and historical
-Anker battery AC charge/discharge power and AC-coupled PV generation from the P1 meter.
+battery AC charge/discharge power and AC-coupled PV generation from the P1 meter.
 """
 
 from __future__ import annotations
@@ -55,17 +55,17 @@ def reconstruct_gross_load(
     invert_battery_sign: bool = False,
     pv_coupling_mode: str = PV_COUPLING_AC,
 ) -> LoadBreakdown:
-    """Reconstruct true gross household load (W) from P1 + PV + Anker battery telemetry.
+    """Reconstruct true gross household load (W) from P1 + PV + battery telemetry.
 
     Sign conventions:
     - p1_net_w > 0: importing from grid; p1_net_w < 0: exporting to grid.
     - pv_w >= 0: PV production power.
-    - battery_signed_w > 0: AC charging (default Anker convention); < 0: AC discharging.
+    - battery_signed_w > 0: AC charging (default convention); < 0: AC discharging.
       If invert_battery_sign is True, the sign of battery_signed_w is flipped.
     - If battery_signed_w is None, uses separate battery_charge_w - battery_discharge_w.
     - If pv_coupling_mode == 'ac_coupled', PV is added to P1 balance.
-      If pv_coupling_mode == 'dc_coupled_in_anker', DC PV is already reflected in
-      Anker's AC port power so it is NOT double-counted in the P1 balance.
+      If pv_coupling_mode == 'dc_coupled_in_battery', DC PV is already reflected in
+      the battery's AC port power so it is NOT double-counted in the P1 balance.
     """
     pv_clean = max(0.0, float(pv_w))
 

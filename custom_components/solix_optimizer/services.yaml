@@ -4,7 +4,7 @@ reoptimize:
 
 bootstrap_habits:
   name: Bootstrap habit history from Recorder
-  description: Seed the 7-day-of-week household habit model from Home Assistant Long-Term Statistics (accounting for past Anker battery and solar readings).
+  description: Seed the 7-day-of-week household habit model from Home Assistant Long-Term Statistics (accounting for past battery and solar readings).
   fields:
     days:
       name: Lookback days

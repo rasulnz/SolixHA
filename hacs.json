@@ -1,5 +1,5 @@
 {
-  "name": "SolixFlow — Anker SOLIX Battery Optimizer",
+  "name": "SolixFlow — Dynamic Home Battery Optimizer",
   "render_readme": true,
   "homeassistant": "2024.6.0",
   "iot_class": "calculated"

@@ -1,5 +1,5 @@
 # Disposable Home Assistant sandbox configuration for testing SolixFlow on Windows Docker.
-# Provides realistic simulated P1 meter, Anker SOLIX, and Solar entities (pair with HA's built-in Nord Pool NL integration).
+# Provides realistic simulated P1 meter, Home Battery, and Solar entities (pair with HA's built-in Nord Pool NL integration).
 default_config:
 
 homeassistant:
@@ -12,33 +12,41 @@ homeassistant:
   time_zone: Europe/Amsterdam
 
 input_number:
-  mock_anker_soc:
-    name: Mock Anker SoC
+  mock_battery_soc:
+    name: Mock Battery SoC
     min: 0
     max: 100
     step: 1
-    initial: 35
+    initial: 100
     unit_of_measurement: "%"
 
-  mock_anker_discharge_power:
-    name: Mock Anker Manual Output Power
+  mock_battery_discharge_power:
+    name: Mock Battery Manual Output Power
     min: 0
     max: 3500
     step: 100
     initial: 0
     unit_of_measurement: W
 
-  mock_anker_reserve_soc:
-    name: Mock Anker Reserve SoC
+  mock_battery_reserve_soc:
+    name: Mock Battery Reserve SoC
     min: 5
     max: 80
     step: 5
     initial: 10
     unit_of_measurement: "%"
 
+  mock_battery_temperature:
+    name: Mock Battery Temperature
+    min: -20
+    max: 45
+    step: 1
+    initial: 5
+    unit_of_measurement: "°C"
+
 input_select:
-  mock_anker_mode:
-    name: Mock Anker Usage Mode
+  mock_battery_mode:
+    name: Mock Battery Usage Mode
     options:
       - Self-Consumption
       - Manual Output
@@ -60,22 +68,29 @@ template:
           {% elif 11 <= h < 15 %} -450
           {% else %} 380 {% endif %}
 
-      - name: "Mock Anker SoC"
-        unique_id: mock_anker_soc_sensor
+      - name: "Mock Battery SoC"
+        unique_id: mock_battery_soc_sensor
         unit_of_measurement: "%"
         device_class: battery
         state_class: measurement
-        state: "{{ states('input_number.mock_anker_soc') | float(35) }}"
+        state: "{{ states('input_number.mock_battery_soc') | float(100) }}"
 
-      - name: "Mock Anker AC Power"
-        unique_id: mock_anker_ac_power
+      - name: "Mock Battery AC Power"
+        unique_id: mock_battery_ac_power
         unit_of_measurement: "W"
         device_class: power
         state_class: measurement
         state: "0"
 
-      - name: "Mock Anker Solar Power"
-        unique_id: mock_anker_solar_power
+      - name: "Mock Battery Temperature"
+        unique_id: mock_battery_temperature_sensor
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: "{{ states('input_number.mock_battery_temperature') | float(5) }}"
+
+      - name: "Mock Solar Power"
+        unique_id: mock_solar_power
         unit_of_measurement: "W"
         device_class: power
         state_class: measurement

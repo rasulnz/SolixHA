@@ -23,14 +23,14 @@ DEFAULT_SLOT_MINUTES = 15
 SLOTS_PER_DAY_15M = 96
 
 # ---------------------------------------------------------------------------
-# Anker SOLIX Solarbank Max AC Hardware Defaults & Connection-Group Guardrails
+# Home Battery Hardware Defaults & Connection-Group Guardrails
 # ---------------------------------------------------------------------------
 DEFAULT_CAPACITY_KWH = 7.0
 DEFAULT_CONNECTION_GROUPS = 1
 MIN_CONNECTION_GROUPS = 1
 MAX_CONNECTION_GROUPS = 6
 
-# Anker SOLIX Max AC allows up to 3,500 W per independent AC connection group.
+# Standard 16A AC circuit allows up to 3,500 W per independent connection group.
 # With 2 separate batteries on 2 separate connection groups, the guardrail scales to 7,000 W.
 DEFAULT_MAX_POWER_PER_UNIT_W = 3500.0
 DEFAULT_MAX_CHARGE_POWER_W = 3000.0
@@ -72,10 +72,10 @@ DEFAULT_AWAY_SCALE_FACTOR = 0.40  # Scale forecasted load to 40% (baseload) when
 DEFAULT_VACATION_BASELOAD_W = 150.0  # Low flat baseload (fridge, router, HA Pi)
 DEFAULT_VACATION_MIN_DISCHARGE_W = 300.0  # Skip <300W trickle discharge to avoid wear/low-load loss
 
-# Outdoor LFP Cold-Weather Derating Defaults (Anker SOLIX LFP BMS + self-heating specs; adjustable in Step 3)
+# Outdoor LFP Cold-Weather Derating Defaults (LFP BMS + self-heating envelope; adjustable in Step 3)
 DEFAULT_COLD_DERATING_START_C = 15.0  # Temperature (°C) below which BMS throttling/heating starts
-DEFAULT_COLD_CHARGE_FACTOR_5C = 0.45  # Max charge speed multiplier at 5°C (45%, incl. heating film)
-DEFAULT_COLD_CHARGE_FACTOR_0C = 0.10  # Max charge speed multiplier at 0°C (10%, BMS near lockout)
+DEFAULT_COLD_CHARGE_FACTOR_5C = 0.50  # Max charge speed multiplier at 5°C (50%)
+DEFAULT_COLD_CHARGE_FACTOR_0C = 0.25  # Max charge speed multiplier at 0°C (25%, with self-heating film)
 DEFAULT_COLD_DISCHARGE_FACTOR_0C = 0.80  # Max discharge speed multiplier at 0°C (80%, LFP tolerates cold discharge)
 DEFAULT_COLD_CAPACITY_FACTOR_0C = 0.88  # Usable LFP capacity multiplier at 0°C (88% of 25°C nominal)
 
@@ -100,8 +100,8 @@ DEFAULT_SALDERING_ENABLED = True
 
 # PV Coupling Modes
 PV_COUPLING_AC = "ac_coupled"
-PV_COUPLING_DC_ANKER = "dc_coupled_in_anker"
-PV_COUPLING_MODES = (PV_COUPLING_AC, PV_COUPLING_DC_ANKER)
+PV_COUPLING_DC_BATTERY = "dc_coupled_in_battery"
+PV_COUPLING_MODES = (PV_COUPLING_AC, PV_COUPLING_DC_BATTERY)
 
 # Operating Actions (4 Supervisory Modes)
 ACTION_CHARGE = "charge"
@@ -177,10 +177,10 @@ CONF_COLD_DISCHARGE_FACTOR_0C = "cold_discharge_factor_0c"
 CONF_COLD_CAPACITY_FACTOR_0C = "cold_capacity_factor_0c"
 CONF_CUSTOM_LOAD_MODIFIERS = "custom_load_modifiers"
 
-CONF_ANKER_MODE_SELECT_ENTITIES = "anker_mode_select_entities"
-CONF_ANKER_DISCHARGE_NUMBER_ENTITIES = "anker_discharge_number_entities"
-CONF_ANKER_CHARGE_NUMBER_ENTITIES = "anker_charge_number_entities"
-CONF_ANKER_RESERVE_SOC_ENTITIES = "anker_reserve_soc_entities"
+CONF_BATTERY_MODE_SELECT_ENTITIES = "battery_mode_select_entities"
+CONF_BATTERY_DISCHARGE_NUMBER_ENTITIES = "battery_discharge_number_entities"
+CONF_BATTERY_CHARGE_NUMBER_ENTITIES = "battery_charge_number_entities"
+CONF_BATTERY_RESERVE_SOC_ENTITIES = "battery_reserve_soc_entities"
 
 CONF_MODE_SELF_CONSUMPTION = "mode_self_consumption"
 CONF_MODE_IDLE = "mode_idle"

@@ -18,15 +18,15 @@ from homeassistant.helpers import selector
 
 from .const import (
     CONF_ALLOW_GRID_EXPORT,
-    CONF_ANKER_CHARGE_NUMBER_ENTITIES,
-    CONF_ANKER_DISCHARGE_NUMBER_ENTITIES,
-    CONF_ANKER_MODE_SELECT_ENTITIES,
-    CONF_ANKER_RESERVE_SOC_ENTITIES,
     CONF_APPLY_VAT_TO_SELL,
     CONF_AWAY_SCALE_FACTOR,
+    CONF_BATTERY_CHARGE_NUMBER_ENTITIES,
     CONF_BATTERY_CHARGE_POWER_ENTITIES,
+    CONF_BATTERY_DISCHARGE_NUMBER_ENTITIES,
     CONF_BATTERY_DISCHARGE_POWER_ENTITIES,
+    CONF_BATTERY_MODE_SELECT_ENTITIES,
     CONF_BATTERY_POWER_ENTITIES,
+    CONF_BATTERY_RESERVE_SOC_ENTITIES,
     CONF_BATTERY_SOC_ENTITIES,
     CONF_BATTERY_TEMPERATURE_ENTITY,
     CONF_BUY_FEE_EX_VAT,
@@ -153,7 +153,7 @@ def _sensor_selector(multiple: bool = False) -> selector.EntitySelector:
 
 
 def _discover_select_options(hass: HomeAssistant, entity_ids: list[str]) -> list[str]:
-    """Dynamically read available mode option strings from the user's Anker select.* entity."""
+    """Dynamically read available mode option strings from the user's battery select.* entity."""
     options: list[str] = []
     for ent_id in entity_ids:
         st = hass.states.get(ent_id)
@@ -718,7 +718,7 @@ def _step3_schema(defaults: dict[str, Any]) -> vol.Schema:
 
 
 def _step4_schema(hass: HomeAssistant, defaults: dict[str, Any]) -> vol.Schema:
-    selected_selects = list(defaults.get(CONF_ANKER_MODE_SELECT_ENTITIES, []))
+    selected_selects = list(defaults.get(CONF_BATTERY_MODE_SELECT_ENTITIES, []))
     discovered = _discover_select_options(hass, selected_selects)
 
     def _mode_field() -> Any:
@@ -742,26 +742,26 @@ def _step4_schema(hass: HomeAssistant, defaults: dict[str, Any]) -> vol.Schema:
                 vol.Schema(
                     {
                         vol.Optional(
-                            CONF_ANKER_MODE_SELECT_ENTITIES,
+                            CONF_BATTERY_MODE_SELECT_ENTITIES,
                             default=selected_selects,
                         ): selector.EntitySelector(
                             selector.EntitySelectorConfig(domain="select", multiple=True)
                         ),
                         vol.Optional(
-                            CONF_ANKER_DISCHARGE_NUMBER_ENTITIES,
-                            default=defaults.get(CONF_ANKER_DISCHARGE_NUMBER_ENTITIES, []),
+                            CONF_BATTERY_DISCHARGE_NUMBER_ENTITIES,
+                            default=defaults.get(CONF_BATTERY_DISCHARGE_NUMBER_ENTITIES, []),
                         ): selector.EntitySelector(
                             selector.EntitySelectorConfig(domain="number", multiple=True)
                         ),
                         vol.Optional(
-                            CONF_ANKER_CHARGE_NUMBER_ENTITIES,
-                            default=defaults.get(CONF_ANKER_CHARGE_NUMBER_ENTITIES, []),
+                            CONF_BATTERY_CHARGE_NUMBER_ENTITIES,
+                            default=defaults.get(CONF_BATTERY_CHARGE_NUMBER_ENTITIES, []),
                         ): selector.EntitySelector(
                             selector.EntitySelectorConfig(domain="number", multiple=True)
                         ),
                         vol.Optional(
-                            CONF_ANKER_RESERVE_SOC_ENTITIES,
-                            default=defaults.get(CONF_ANKER_RESERVE_SOC_ENTITIES, []),
+                            CONF_BATTERY_RESERVE_SOC_ENTITIES,
+                            default=defaults.get(CONF_BATTERY_RESERVE_SOC_ENTITIES, []),
                         ): selector.EntitySelector(
                             selector.EntitySelectorConfig(domain="number", multiple=True)
                         ),
