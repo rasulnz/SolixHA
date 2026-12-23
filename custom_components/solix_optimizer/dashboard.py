@@ -209,7 +209,10 @@ def _build_apex_chart_pair(
         "apex_config": {
             "chart": {"height": 180},
             "legend": {"position": "top"},
-            "grid": {"borderColor": "rgba(255,255,255,0.08)"},
+            "grid": {
+                "borderColor": "rgba(255,255,255,0.08)",
+                "padding": {"left": 8, "right": 52},
+            },
             "tooltip": {"shared": True, "intersect": False, "x": {"format": "ddd HH:mm"}},
         },
         "yaxis": [
