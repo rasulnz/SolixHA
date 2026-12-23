@@ -179,7 +179,11 @@ def _step1_schema(defaults: dict[str, Any]) -> vol.Schema:
                 default=defaults.get(CONF_ENERGY_TAX_EX_VAT, DEFAULT_ENERGY_TAX_EX_VAT),
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
-                    min=0.0, max=0.5, step=0.0001, unit_of_measurement="€/kWh", mode="box"
+                    min=0.0,
+                    max=0.5,
+                    step="any",
+                    unit_of_measurement="€/kWh",
+                    mode=selector.NumberSelectorMode.BOX,
                 )
             ),
             vol.Optional(
@@ -187,7 +191,11 @@ def _step1_schema(defaults: dict[str, Any]) -> vol.Schema:
                 default=defaults.get(CONF_BUY_FEE_EX_VAT, DEFAULT_BUY_FEE_EX_VAT),
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
-                    min=0.0, max=0.2, step=0.001, unit_of_measurement="€/kWh", mode="box"
+                    min=0.0,
+                    max=0.2,
+                    step="any",
+                    unit_of_measurement="€/kWh",
+                    mode=selector.NumberSelectorMode.BOX,
                 )
             ),
             vol.Optional(
@@ -195,7 +203,11 @@ def _step1_schema(defaults: dict[str, Any]) -> vol.Schema:
                 default=defaults.get(CONF_SELL_FEE_EX_VAT, DEFAULT_SELL_FEE_EX_VAT),
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
-                    min=0.0, max=0.2, step=0.001, unit_of_measurement="€/kWh", mode="box"
+                    min=0.0,
+                    max=0.2,
+                    step="any",
+                    unit_of_measurement="€/kWh",
+                    mode=selector.NumberSelectorMode.BOX,
                 )
             ),
             vol.Optional(
@@ -215,7 +227,11 @@ def _step1_schema(defaults: dict[str, Any]) -> vol.Schema:
                 default=defaults.get(CONF_SELL_SENSOR_EXTRA_FEE, 0.0),
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
-                    min=0.0, max=0.2, step=0.001, unit_of_measurement="€/kWh", mode="box"
+                    min=0.0,
+                    max=0.2,
+                    step="any",
+                    unit_of_measurement="€/kWh",
+                    mode=selector.NumberSelectorMode.BOX,
                 )
             ),
         }
@@ -337,7 +353,11 @@ def _step3_schema(defaults: dict[str, Any]) -> vol.Schema:
                 default=defaults.get(CONF_DEGRADATION_COST, DEFAULT_DEGRADATION_COST_EUR_KWH),
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
-                    min=0.0, max=0.30, step=0.005, unit_of_measurement="€/kWh", mode="box"
+                    min=0.0,
+                    max=0.30,
+                    step="any",
+                    unit_of_measurement="€/kWh",
+                    mode=selector.NumberSelectorMode.BOX,
                 )
             ),
             vol.Optional(
@@ -347,7 +367,11 @@ def _step3_schema(defaults: dict[str, Any]) -> vol.Schema:
                 ),
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
-                    min=0.0, max=0.20, step=0.005, unit_of_measurement="€/kWh", mode="box"
+                    min=0.0,
+                    max=0.20,
+                    step="any",
+                    unit_of_measurement="€/kWh",
+                    mode=selector.NumberSelectorMode.BOX,
                 )
             ),
             vol.Required(

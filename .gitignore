@@ -16,3 +16,4 @@ dev/ha_config/home-assistant_v2.db*
 dev/ha_config/home-assistant.log*
 dev/ha_config/tts/
 dev/ha_config/deps/
+dev/ha_config/www/
