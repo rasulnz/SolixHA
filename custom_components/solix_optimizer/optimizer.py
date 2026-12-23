@@ -271,12 +271,15 @@ def _build_stage_cost_g(
 
 
 def _estimate_terminal_price(opt_input: OptimizationInput) -> float:
-    """Estimate value of stored energy at horizon end to prevent artificial draining."""
+    """Estimate value of stored energy at horizon end to prevent artificial draining or hoarding.
+
+    Uses the duration-weighted mean over the last 24 hours (a full daily cycle, avoiding
+    the upward bias of averaging only the 18:00-24:00 evening peak).
+    """
     if opt_input.terminal_price_eur_kwh is not None:
         return float(opt_input.terminal_price_eur_kwh)
     if not opt_input.slots:
         return 0.0
-    # Use average of last 6 hours (or available tail) midpoint between buy & sell prices
     tail_hours = 0.0
     weighted_sum = 0.0
     for slot in reversed(opt_input.slots):
@@ -286,11 +289,10 @@ def _estimate_terminal_price(opt_input: OptimizationInput) -> float:
         mid = 0.5 * (slot.buy_price + slot.sell_price)
         weighted_sum += mid * dt
         tail_hours += dt
-        if tail_hours >= 6.0:
+        if tail_hours >= 24.0:
             break
     if tail_hours <= 0:
         return 0.0
-    # Never value terminal energy negatively (you wouldn't pay to hold energy at end)
     return max(0.0, weighted_sum / tail_hours)
 
 
@@ -371,12 +373,15 @@ def optimize_schedule(opt_input: OptimizationInput) -> OptimizationResult:
         g_funcs.append(g_t)
         stage_u_bps.append(u_bps)
 
-    # Backward Bellman recursion: V_T(e) = -terminal_price * eta_d * (e - e_min)
+    # Backward Bellman recursion: V_T(e) = -max(0, terminal_price - cycle_cost) * eta_d * (e - e_min)
+    # Subtracting cycle_cost ensures terminal energy at midnight never gets an artificial
+    # degradation-free subsidy over discharging during real evening peak hours.
+    eff_term_unit_val = max(0.0, terminal_price - cycle_cost) * eta_d
     v_funcs: list[_PLFunc] = [None] * (n + 1)  # type: ignore[list-item]
     v_funcs[n] = _PLFunc(
         x0=e_min,
         y0=0.0,
-        segments=[(e_max - e_min, -terminal_price * eta_d)] if e_max > e_min + _EPS else [],
+        segments=[(e_max - e_min, -eff_term_unit_val)] if e_max > e_min + _EPS else [],
     )
 
     for t in range(n - 1, -1, -1):
@@ -516,9 +521,9 @@ def optimize_schedule(opt_input: OptimizationInput) -> OptimizationResult:
         )
         e_curr = e_next
 
-    # Include terminal stored-energy value change when computing expected savings
+    # Include net terminal stored-energy value change when computing expected savings
     e_init = max(e_min, min(e_max, bat.capacity_kwh * (opt_input.initial_soc_pct / 100.0)))
-    terminal_delta_value = terminal_price * eta_d * (e_curr - e_init)
+    terminal_delta_value = eff_term_unit_val * (e_curr - e_init)
     expected_savings = (baseline_total_cost - total_cost) + terminal_delta_value
 
     return OptimizationResult(

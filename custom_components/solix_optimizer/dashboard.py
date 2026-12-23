@@ -58,6 +58,202 @@ def _has_apexcharts_resource(hass: HomeAssistant) -> bool:
         return False
 
 
+def _build_apex_chart_pair(
+    action_ent: str,
+    avg_buy_ent: str,
+    avg_sell_ent: str,
+    axis_limit: int,
+    day_label: str,
+    is_tomorrow: bool,
+) -> list[dict[str, Any]]:
+    """Build a fixed 24h Battery Plan + Dynamic Prices ApexCharts pair for Today or Tomorrow."""
+    span_cfg: dict[str, Any] = {"start": "day", "offset": "+1d"} if is_tomorrow else {"start": "day"}
+    now_cfg: dict[str, Any] = {"show": False} if is_tomorrow else {"show": True, "label": "Now"}
+    price_header_mode = "before_now" if not is_tomorrow else "raw"
+
+    battery_card: dict[str, Any] = {
+        "type": "custom:apexcharts-card",
+        "header": {
+            "show": True,
+            "title": f"SolixHA — {day_label}'s Battery Plan (4 States + SoC)",
+            "show_states": True,
+        },
+        "graph_span": "24h",
+        "span": span_cfg,
+        "now": now_cfg,
+        "apex_config": {
+            "chart": {"height": 300, "stacked": False},
+            "legend": {"position": "top"},
+            "grid": {"borderColor": "rgba(255,255,255,0.08)"},
+            "tooltip": {"shared": True, "x": {"format": "ddd HH:mm"}},
+        },
+        "yaxis": [
+            {
+                "id": "power",
+                "min": -axis_limit,
+                "max": axis_limit,
+                "decimals": 0,
+                "apex_config": {"tickAmount": 7, "title": {"text": "Power (W)"}},
+            },
+            {
+                "id": "soc",
+                "opposite": True,
+                "min": 0,
+                "max": 100,
+                "decimals": 0,
+                "apex_config": {"tickAmount": 5, "title": {"text": "SoC (%)"}},
+            },
+        ],
+        "series": [
+            {
+                "entity": action_ent,
+                "name": "Charge (Grid/PV)",
+                "type": "area",
+                "curve": "stepline",
+                "yaxis_id": "power",
+                "color": "#2ecc71",
+                "opacity": 0.45,
+                "stroke_width": 2,
+                "data_generator": (
+                    "return (entity.attributes.schedule || [])"
+                    ".map(s => [new Date(s.start).getTime(), s.charge_w]);"
+                ),
+            },
+            {
+                "entity": action_ent,
+                "name": "Self-Consumption (Home)",
+                "type": "area",
+                "curve": "stepline",
+                "yaxis_id": "power",
+                "color": "#3498db",
+                "opacity": 0.45,
+                "stroke_width": 2,
+                "data_generator": (
+                    "return (entity.attributes.schedule || [])"
+                    ".map(s => [new Date(s.start).getTime(), s.self_consumption_w]);"
+                ),
+            },
+            {
+                "entity": action_ent,
+                "name": "Grid Export (Sell)",
+                "type": "area",
+                "curve": "stepline",
+                "yaxis_id": "power",
+                "color": "#f39c12",
+                "opacity": 0.50,
+                "stroke_width": 2,
+                "data_generator": (
+                    "return (entity.attributes.schedule || [])"
+                    ".map(s => [new Date(s.start).getTime(), s.export_w]);"
+                ),
+            },
+            {
+                "entity": action_ent,
+                "name": "Grid Consumption (Import)",
+                "type": "line",
+                "curve": "stepline",
+                "yaxis_id": "power",
+                "color": "#ff6b6b",
+                "stroke_width": 1.8,
+                "data_generator": (
+                    "return (entity.attributes.schedule || [])"
+                    ".map(s => [new Date(s.start).getTime(), s.grid_import_w || 0]);"
+                ),
+            },
+            {
+                "entity": action_ent,
+                "name": "Planned SoC (%)",
+                "type": "line",
+                "curve": "smooth",
+                "yaxis_id": "soc",
+                "color": "#e0e0e0",
+                "stroke_width": 2.5,
+                "data_generator": (
+                    "return (entity.attributes.schedule || [])"
+                    ".map(s => [new Date(s.start).getTime(), s.soc_pct]);"
+                ),
+            },
+        ],
+    }
+
+    price_card: dict[str, Any] = {
+        "type": "custom:apexcharts-card",
+        "header": {
+            "show": True,
+            "title": f"{day_label}'s Dynamic Electricity Prices (Buy vs. Sell)",
+            "show_states": True,
+        },
+        "graph_span": "24h",
+        "span": span_cfg,
+        "now": now_cfg,
+        "apex_config": {
+            "chart": {"height": 180},
+            "legend": {"position": "top"},
+            "grid": {"borderColor": "rgba(255,255,255,0.08)"},
+            "tooltip": {"shared": True, "x": {"format": "ddd HH:mm"}},
+        },
+        "yaxis": [
+            {
+                "id": "price",
+                "decimals": 4,
+                "apex_config": {"title": {"text": "€/kWh"}},
+            }
+        ],
+        "series": [
+            {
+                "entity": action_ent,
+                "name": "Current Buy Price (€/kWh)" if not is_tomorrow else "Buy Price (€/kWh)",
+                "type": "area",
+                "curve": "stepline",
+                "yaxis_id": "price",
+                "color": "#e74c3c",
+                "opacity": 0.25,
+                "stroke_width": 2,
+                "float_precision": 5,
+                "show": {"in_header": price_header_mode},
+                "data_generator": (
+                    "return (entity.attributes.schedule || [])"
+                    ".map(s => [new Date(s.start).getTime(), s.buy_price]);"
+                ),
+            },
+            {
+                "entity": action_ent,
+                "name": "Current Sell / Feed-In (€/kWh)"
+                if not is_tomorrow
+                else "Sell / Feed-In (€/kWh)",
+                "type": "line",
+                "curve": "stepline",
+                "yaxis_id": "price",
+                "color": "#1abc9c",
+                "stroke_width": 2,
+                "float_precision": 5,
+                "show": {"in_header": price_header_mode},
+                "data_generator": (
+                    "return (entity.attributes.schedule || [])"
+                    ".map(s => [new Date(s.start).getTime(), s.sell_price]);"
+                ),
+            },
+            {
+                "entity": avg_buy_ent,
+                "name": "Average Buy (€/kWh)",
+                "yaxis_id": "price",
+                "color": "#e67e22",
+                "float_precision": 5,
+                "show": {"in_header": "raw", "in_chart": False, "legend_value": False},
+            },
+            {
+                "entity": avg_sell_ent,
+                "name": "Average Sell (€/kWh)",
+                "yaxis_id": "price",
+                "color": "#16a085",
+                "float_precision": 5,
+                "show": {"in_header": "raw", "in_chart": False, "legend_value": False},
+            },
+        ],
+    }
+    return [battery_card, price_card]
+
+
 def build_dashboard_config(
     entity_map: dict[str, str],
     hard_max_power_w: float = 3500.0,
@@ -65,6 +261,15 @@ def build_dashboard_config(
 ) -> dict[str, Any]:
     """Build a complete Lovelace dashboard config dict for SolixHA."""
     action_ent = entity_map.get("action", "sensor.solixha_battery_optimizer_optimizer_action")
+    avg_buy_ent = entity_map.get(
+        "average_buy_price", "sensor.solixha_battery_optimizer_average_buy_price"
+    )
+    avg_sell_ent = entity_map.get(
+        "average_sell_price", "sensor.solixha_battery_optimizer_average_sell_price"
+    )
+    show_tomorrow_ent = entity_map.get(
+        "show_tomorrow", "switch.solixha_battery_optimizer_show_tomorrow_s_plan"
+    )
     axis_limit = int(max(3500, round(hard_max_power_w / 500.0) * 500))
 
     cards: list[dict[str, Any]] = []
@@ -72,152 +277,37 @@ def build_dashboard_config(
     if use_apexcharts:
         cards.append(
             {
-                "type": "custom:apexcharts-card",
-                "header": {
-                    "show": True,
-                    "title": "SolixHA — Today & Tomorrow Battery Plan (4 States + SoC)",
-                    "show_states": True,
-                },
-                "graph_span": "48h",
-                "span": {"start": "day"},
-                "now": {"show": True, "label": "Now"},
-                "apex_config": {
-                    "chart": {"height": 300, "stacked": False},
-                    "legend": {"position": "top"},
-                    "grid": {"borderColor": "rgba(255,255,255,0.08)"},
-                    "tooltip": {"shared": True, "x": {"format": "ddd HH:mm"}},
-                },
-                "yaxis": [
+                "type": "entities",
+                "entities": [
                     {
-                        "id": "power",
-                        "min": -axis_limit,
-                        "max": axis_limit,
-                        "decimals": 0,
-                        "apex_config": {"tickAmount": 7, "title": {"text": "Power (W)"}},
-                    },
-                    {
-                        "id": "soc",
-                        "opposite": True,
-                        "min": 0,
-                        "max": 100,
-                        "decimals": 0,
-                        "apex_config": {"tickAmount": 5, "title": {"text": "SoC (%)"}},
-                    },
-                ],
-                "series": [
-                    {
-                        "entity": action_ent,
-                        "name": "Charge (Grid/PV)",
-                        "type": "area",
-                        "curve": "stepline",
-                        "yaxis_id": "power",
-                        "color": "#2ecc71",
-                        "opacity": 0.45,
-                        "stroke_width": 2,
-                        "data_generator": (
-                            "return (entity.attributes.schedule || [])"
-                            ".map(s => [new Date(s.start).getTime(), s.charge_w]);"
-                        ),
-                    },
-                    {
-                        "entity": action_ent,
-                        "name": "Self-Consumption (Home)",
-                        "type": "area",
-                        "curve": "stepline",
-                        "yaxis_id": "power",
-                        "color": "#3498db",
-                        "opacity": 0.45,
-                        "stroke_width": 2,
-                        "data_generator": (
-                            "return (entity.attributes.schedule || [])"
-                            ".map(s => [new Date(s.start).getTime(), s.self_consumption_w]);"
-                        ),
-                    },
-                    {
-                        "entity": action_ent,
-                        "name": "Grid Export (Sell)",
-                        "type": "area",
-                        "curve": "stepline",
-                        "yaxis_id": "power",
-                        "color": "#f39c12",
-                        "opacity": 0.50,
-                        "stroke_width": 2,
-                        "data_generator": (
-                            "return (entity.attributes.schedule || [])"
-                            ".map(s => [new Date(s.start).getTime(), s.export_w]);"
-                        ),
-                    },
-                    {
-                        "entity": action_ent,
-                        "name": "Planned SoC (%)",
-                        "type": "line",
-                        "curve": "smooth",
-                        "yaxis_id": "soc",
-                        "color": "#e0e0e0",
-                        "stroke_width": 2.5,
-                        "data_generator": (
-                            "return (entity.attributes.schedule || [])"
-                            ".map(s => [new Date(s.start).getTime(), s.soc_pct]);"
-                        ),
-                    },
+                        "entity": show_tomorrow_ent,
+                        "name": "View Tomorrow (OFF = Today, ON = Tomorrow)",
+                    }
                 ],
             }
         )
         cards.append(
             {
-                "type": "custom:apexcharts-card",
-                "header": {
-                    "show": True,
-                    "title": "Dynamic Electricity Prices (Buy vs. Sell)",
-                    "show_states": True,
+                "type": "conditional",
+                "conditions": [{"condition": "state", "entity": show_tomorrow_ent, "state": "off"}],
+                "card": {
+                    "type": "vertical-stack",
+                    "cards": _build_apex_chart_pair(
+                        action_ent, avg_buy_ent, avg_sell_ent, axis_limit, "Today", False
+                    ),
                 },
-                "graph_span": "48h",
-                "span": {"start": "day"},
-                "now": {"show": True, "label": "Now"},
-                "apex_config": {
-                    "chart": {"height": 180},
-                    "legend": {"position": "top"},
-                    "grid": {"borderColor": "rgba(255,255,255,0.08)"},
-                    "tooltip": {"shared": True, "x": {"format": "ddd HH:mm"}},
+            }
+        )
+        cards.append(
+            {
+                "type": "conditional",
+                "conditions": [{"condition": "state", "entity": show_tomorrow_ent, "state": "on"}],
+                "card": {
+                    "type": "vertical-stack",
+                    "cards": _build_apex_chart_pair(
+                        action_ent, avg_buy_ent, avg_sell_ent, axis_limit, "Tomorrow", True
+                    ),
                 },
-                "yaxis": [
-                    {
-                        "id": "price",
-                        "decimals": 4,
-                        "apex_config": {"title": {"text": "€/kWh"}},
-                    }
-                ],
-                "series": [
-                    {
-                        "entity": action_ent,
-                        "name": "Buy Price (€/kWh)",
-                        "type": "area",
-                        "curve": "stepline",
-                        "yaxis_id": "price",
-                        "color": "#e74c3c",
-                        "opacity": 0.25,
-                        "stroke_width": 2,
-                        "float_precision": 5,
-                        "data_generator": (
-                            "return (entity.attributes.schedule || [])"
-                            ".map(s => [new Date(s.start).getTime(), s.buy_price]);"
-                        ),
-                    },
-                    {
-                        "entity": action_ent,
-                        "name": "Sell / Feed-In (€/kWh)",
-                        "type": "line",
-                        "curve": "stepline",
-                        "yaxis_id": "price",
-                        "color": "#1abc9c",
-                        "stroke_width": 2,
-                        "float_precision": 5,
-                        "data_generator": (
-                            "return (entity.attributes.schedule || [])"
-                            ".map(s => [new Date(s.start).getTime(), s.sell_price]);"
-                        ),
-                    },
-                ],
             }
         )
     else:
@@ -241,24 +331,6 @@ def build_dashboard_config(
             }
         )
 
-    control_keys = (
-        "action",
-        "target_power",
-        "reconstructed_load",
-        "habit_load_forecast",
-        "last_command",
-        "shadow_mode",
-        "allow_grid_export",
-        "no_cooking_tonight",
-        "away_today",
-        "vacation_mode",
-        "max_charge_power",
-        "max_discharge_power",
-        "min_soc",
-        "degradation_cost",
-        "reoptimize",
-        "export_backup",
-    )
     savings_keys = (
         "expected_savings_today",
         "savings_today",
@@ -268,28 +340,15 @@ def build_dashboard_config(
         "savings_total",
     )
 
-    bottom_row: list[dict[str, Any]] = []
-    control_ents = [entity_map[k] for k in control_keys if k in entity_map]
-    if control_ents:
-        bottom_row.append(
-            {
-                "type": "entities",
-                "title": "Controls & Event Toggles",
-                "entities": control_ents,
-            }
-        )
     savings_ents = [entity_map[k] for k in savings_keys if k in entity_map]
     if savings_ents:
-        bottom_row.append(
+        cards.append(
             {
                 "type": "entities",
                 "title": "Euro Savings Summary",
                 "entities": savings_ents,
             }
         )
-
-    if bottom_row:
-        cards.append({"type": "horizontal-stack", "cards": bottom_row})
 
     return {
         "title": DASHBOARD_TITLE,
@@ -298,11 +357,19 @@ def build_dashboard_config(
                 "title": "Battery Plan",
                 "path": "plan",
                 "icon": DASHBOARD_ICON,
-                "panel": True,
-                "cards": [
+                "type": "sections",
+                "max_columns": 3,
+                "sections": [
                     {
-                        "type": "vertical-stack",
-                        "cards": cards,
+                        "type": "grid",
+                        "column_span": 3,
+                        "cards": [
+                            {
+                                "type": "vertical-stack",
+                                "grid_options": {"columns": "full"},
+                                "cards": cards,
+                            }
+                        ],
                     }
                 ],
             }

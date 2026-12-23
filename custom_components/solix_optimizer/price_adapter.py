@@ -1,9 +1,9 @@
-"""Provider-agnostic dynamic electricity price adapter (Frank Energie, Nord Pool, ENTSO-E, etc.).
+"""Provider-agnostic dynamic electricity price adapter (Nord Pool, ENTSO-E, generic HA sensors).
 
-Auto-detects common Home Assistant dynamic tariff sensor attribute schemas, supports
-both 15-minute (quarter-hour) and 60-minute (hourly) intervals, and computes exact
-all-in buy and sell prices including provider fees, Dutch energiebelasting (EB),
-21% BTW (VAT), and saldering / non-saldering feed-in rules.
+Supports Home Assistant's official Nord Pool integration (15-minute quarter-hour
+indices and hourly delivery periods) as well as generic HA dynamic tariff sensor
+attribute schemas, and computes exact all-in buy and sell prices including Energy
+Provider fees, Dutch energiebelasting (EB), 21% BTW (VAT), and saldering rules.
 """
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ def _extract_raw_series(attributes: dict[str, Any]) -> list[tuple[datetime, date
 
     raw_items: list[Any] = []
 
-    # 1. Frank Energie / EnergyZero / generic 'prices'
+    # 1. Generic / EnergyZero 'prices' list
     if isinstance(attributes.get("prices"), list) and attributes["prices"]:
         raw_items.extend(attributes["prices"])
     # 2. Nord Pool 'raw_today' + 'raw_tomorrow'
@@ -199,7 +199,7 @@ def compute_effective_prices(
     # Back out spot price from all-in buy price
     spot_est = (buy_p / vat_mult) - tariff.buy_fee_ex_vat - tariff.energy_tax_ex_vat
     if tariff.saldering_enabled:
-        # Under saldering, feed-in offsets EB + spot, minus Frank Energie's feed-in fee
+        # Under saldering, feed-in offsets EB + spot, minus Energy Provider's feed-in fee
         sell_p = (spot_est - tariff.sell_fee_ex_vat + tariff.energy_tax_ex_vat) * sell_vat_mult
     else:
         # Non-saldering: no EB refund, only spot minus feed-in fee (with configurable VAT)

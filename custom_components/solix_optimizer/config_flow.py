@@ -90,7 +90,7 @@ from .const import (
     MAX_HABIT_WINDOW_WEEKS,
     MIN_CONNECTION_GROUPS,
     MIN_HABIT_WINDOW_WEEKS,
-    PRICING_MODE_BUY_ALL_IN_DERIVED_SELL,
+    PRICING_MODE_SPOT_FORMULA,
     PRICING_MODES,
     PV_COUPLING_AC,
     PV_COUPLING_MODES,
@@ -161,7 +161,7 @@ def _step1_schema(defaults: dict[str, Any]) -> vol.Schema:
             ): _sensor_selector(False),
             vol.Required(
                 CONF_PRICING_MODE,
-                default=defaults.get(CONF_PRICING_MODE, PRICING_MODE_BUY_ALL_IN_DERIVED_SELL),
+                default=defaults.get(CONF_PRICING_MODE, PRICING_MODE_SPOT_FORMULA),
             ): selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=list(PRICING_MODES),

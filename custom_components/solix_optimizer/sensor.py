@@ -41,6 +41,10 @@ async def async_setup_entry(
         [
             SolixActionSensor(coord, entry),
             SolixTargetPowerSensor(coord, entry),
+            SolixCurrentPriceSensor(coord, entry, is_buy=True),
+            SolixCurrentPriceSensor(coord, entry, is_buy=False),
+            SolixAveragePriceSensor(coord, entry, is_buy=True),
+            SolixAveragePriceSensor(coord, entry, is_buy=False),
             SolixExpectedSavingsSensor(coord, entry),
             SolixHabitLoadForecastSensor(coord, entry),
             SolixReconstructedLoadSensor(coord, entry),
@@ -97,7 +101,7 @@ class SolixActionSensor(_BaseSolixSensor):
             "terminal_price_eur_kwh": round(res.terminal_price_eur_kwh, 4),
             "hard_max_power_w": round(self.coordinator.battery.hard_max_power_w),
             "shadow_mode": self.coordinator.controller.config.shadow_mode,
-            "schedule": res.to_schedule_attributes(),
+            "schedule": self.coordinator.get_combined_chart_schedule(),
         }
 
 
@@ -117,6 +121,60 @@ class SolixTargetPowerSensor(_BaseSolixSensor):
         if self.coordinator.data is None:
             return 0.0
         return round(self.coordinator.data.current_target_power_w, 1)
+
+
+class SolixCurrentPriceSensor(_BaseSolixSensor):
+    """Current 15-minute all-in Buy or Sell electricity price (€/kWh, 5 decimals)."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = "€/kWh"
+    _attr_icon = "mdi:currency-eur"
+
+    def __init__(
+        self,
+        coordinator: SolixOptimizerCoordinator,
+        entry: ConfigEntry,
+        is_buy: bool,
+    ) -> None:
+        key = "current_buy_price" if is_buy else "current_sell_price"
+        name = "Current Buy Price" if is_buy else "Current Sell Price"
+        super().__init__(coordinator, entry, key, name)
+        self._is_buy = is_buy
+
+    @property
+    def native_value(self) -> float | None:
+        res = self.coordinator.data
+        if res is None or res.current_slot is None:
+            return None
+        val = res.current_slot.buy_price if self._is_buy else res.current_slot.sell_price
+        return round(val, 5)
+
+
+class SolixAveragePriceSensor(_BaseSolixSensor):
+    """Duration-weighted average all-in Buy or Sell price across the horizon (€/kWh, 5 decimals)."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = "€/kWh"
+    _attr_icon = "mdi:chart-bell-curve"
+
+    def __init__(
+        self,
+        coordinator: SolixOptimizerCoordinator,
+        entry: ConfigEntry,
+        is_buy: bool,
+    ) -> None:
+        key = "average_buy_price" if is_buy else "average_sell_price"
+        name = "Average Buy Price" if is_buy else "Average Sell Price"
+        super().__init__(coordinator, entry, key, name)
+        self._is_buy = is_buy
+
+    @property
+    def native_value(self) -> float | None:
+        res = self.coordinator.data
+        if res is None or not res.slots:
+            return None
+        vals = [s.buy_price if self._is_buy else s.sell_price for s in res.slots]
+        return round(sum(vals) / len(vals), 5)
 
 
 class SolixExpectedSavingsSensor(_BaseSolixSensor):

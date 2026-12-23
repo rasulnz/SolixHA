@@ -40,6 +40,7 @@ async def async_setup_entry(
             SolixNoCookingTonightSwitch(coord, entry),
             SolixAwayTodaySwitch(coord, entry),
             SolixVacationModeSwitch(coord, entry),
+            SolixShowTomorrowSwitch(coord, entry),
         ]
     )
 
@@ -177,3 +178,26 @@ class SolixVacationModeSwitch(_BaseSolixSwitch, RestoreEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.coordinator.async_set_vacation_mode(False)
+
+
+class SolixShowTomorrowSwitch(_BaseSolixSwitch):
+    """Dashboard UI toggle switching Battery Plan & Price charts between Today and Tomorrow (24h)."""
+
+    def __init__(self, coordinator: SolixOptimizerCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(
+            coordinator,
+            entry,
+            "show_tomorrow",
+            "Show Tomorrow's Plan",
+            "mdi:calendar-arrow-right",
+        )
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.show_tomorrow
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        self.coordinator.set_show_tomorrow(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        self.coordinator.set_show_tomorrow(False)

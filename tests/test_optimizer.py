@@ -117,12 +117,13 @@ def _solve_with_highs(opt_input: OptimizationInput) -> float:
         A_eq.append(row_e)
         b_eq.append(e0 if t == 0 else 0.0)
 
-    # Terminal energy valuation: -term_p * eta_d * (e_n - e_min)
-    c[4 * n + (n - 1)] = -term_p * eta_d
+    # Terminal energy valuation: -max(0, term_p - c_eff) * eta_d * (e_n - e_min)
+    eff_term = max(0.0, term_p - c_eff) * eta_d
+    c[4 * n + (n - 1)] = -eff_term
 
     res = linprog(c, A_eq=A_eq, b_eq=b_eq, bounds=bounds, method="highs")
     assert res.success, f"HiGHS failed: {res.message}"
-    return float(res.fun) + term_p * eta_d * bat.min_energy_kwh
+    return float(res.fun) + eff_term * bat.min_energy_kwh
 
 
 def test_battery_config_guardrails_single_and_dual_group() -> None:
@@ -242,6 +243,34 @@ def test_vacation_mode_skips_100w_trickle_and_exports_at_profit_peak() -> None:
     assert res.slots[4].battery_to_grid_w >= 2400.0
 
 
+def test_does_not_hoard_100pct_soc_past_evening_peak() -> None:
+    """Battery charged in cheap morning must discharge during evening peak, not hoard 100% SoC."""
+    # Realistic 24h curve: cheap 01:00-06:00 (0.18), normal day (0.28), peak 17:00-21:00 (0.42)
+    buy = (
+        [0.18] * 6
+        + [0.28] * 11
+        + [0.42] * 4
+        + [0.26] * 3
+    )
+    sell = [p - 0.036 for p in buy]
+    slots = _make_slots(buy, sell, dt_minutes=60)
+    loads = [400.0] * 17 + [1600.0] * 4 + [400.0] * 3
+    res = optimize_schedule(
+        OptimizationInput(
+            battery=BatteryConfig(degradation_cost_eur_kwh=0.04),
+            initial_soc_pct=10.0,
+            slots=slots,
+            load_forecast_w=loads,
+            solar_forecast_w=[0.0] * 24,
+        )
+    )
+    # Charges during cheap morning hours
+    assert any(s.action == ACTION_CHARGE for s in res.slots[:6])
+    # Discharges during evening peak (17:00-21:00) instead of hoarding 100% SoC to midnight
+    assert any(s.discharge_w > 500.0 for s in res.slots[17:21])
+    assert res.terminal_soc_pct < 50.0
+
+
 def test_negative_prices_charges_without_simultaneous_discharge() -> None:
     """Negative EPEX prices should trigger charging and never simultaneous charge+discharge."""
     buy = [-0.15, -0.10, 0.20, 0.45, 0.45, 0.25]
@@ -328,10 +357,9 @@ def test_exact_equivalence_against_scipy_highs(seed: int) -> None:
     ours = optimize_schedule(opt_input)
     highs_obj = _solve_with_highs(opt_input)
 
-    # Compute our objective including terminal energy valuation
+    # Compute our objective including net terminal energy valuation
     e_final = bat.capacity_kwh * (ours.terminal_soc_pct / 100.0)
-    our_obj = ours.total_cost_eur - (opt_input.terminal_price_eur_kwh or 0.0) * bat.eta_discharge * (
-        e_final - bat.min_energy_kwh
-    )
+    eff_term = max(0.0, (opt_input.terminal_price_eur_kwh or 0.0) - bat.effective_cycle_cost_eur_kwh) * bat.eta_discharge
+    our_obj = ours.total_cost_eur - eff_term * (e_final - bat.min_energy_kwh)
 
     assert abs(our_obj - highs_obj) < 1e-5, f"seed={seed}: ours={our_obj} vs highs={highs_obj}"

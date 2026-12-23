@@ -25,16 +25,16 @@ from custom_components.solix_optimizer.solar_adapter import (
 )
 
 
-def test_frank_energie_15min_and_nordpool_and_zonneplan_parsing() -> None:
-    """Auto-detects Frank Energie, Nord Pool, ENTSO-E, and Zonneplan schemas."""
-    # 1. Frank Energie 15-min
-    frank_attrs = {
+def test_generic_15min_and_nordpool_and_zonneplan_parsing() -> None:
+    """Auto-detects generic 15-min, Nord Pool, ENTSO-E, and Zonneplan schemas."""
+    # 1. Generic 15-min prices list
+    generic_attrs = {
         "prices": [
             {"from": "2026-06-15T12:00:00+02:00", "till": "2026-06-15T12:15:00+02:00", "price": 0.22},
             {"from": "2026-06-15T12:15:00+02:00", "till": "2026-06-15T12:30:00+02:00", "price": 0.24},
         ]
     }
-    slots_f = build_price_slots(frank_attrs)
+    slots_f = build_price_slots(generic_attrs)
     assert len(slots_f) == 2
     assert slots_f[0].duration_hours == pytest.approx(0.25)
     assert slots_f[0].buy_price == pytest.approx(0.22)
@@ -98,7 +98,7 @@ def test_official_ha_core_nordpool_service_response_mwh_to_kwh() -> None:
     assert slots[1].buy_price == pytest.approx((-0.05 + 0.015 + 0.10) * 1.21)
 
 
-def test_frank_energie_fees_eb_vat_and_saldering_modes() -> None:
+def test_energy_provider_fees_eb_vat_and_saldering_modes() -> None:
     """Verifies buy/sell fees, 21% BTW, energiebelasting, and saldering vs non-saldering."""
     # Mode 1: Spot formula with saldering ON
     cfg_spot_sald = TariffConfig(

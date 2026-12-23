@@ -1,5 +1,5 @@
 # Disposable Home Assistant sandbox configuration for testing SolixHA on Windows Docker.
-# Provides realistic simulated P1 meter, Anker SOLIX, Frank Energie (48h 15-min), and Solar entities.
+# Provides realistic simulated P1 meter, Anker SOLIX, and Solar entities (pair with HA's built-in Nord Pool NL integration).
 default_config:
 
 homeassistant:
@@ -84,8 +84,8 @@ template:
           {% if 9 <= h < 16 %} {{ (1400 * (1 - ((h - 12.5) | abs / 4.0))) | round(0) }}
           {% else %} 0 {% endif %}
 
-      - name: "Mock Frank Energie Buy Price"
-        unique_id: mock_frank_buy_price
+      - name: "Mock Dynamic Buy Price"
+        unique_id: mock_dynamic_buy_price
         unit_of_measurement: "€/kWh"
         state: "0.24"
         attributes:

@@ -195,10 +195,13 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self.away_today: bool = False
         # Persistent Vacation Mode (stays ON until manually cancelled; survives midnight & reboots)
         self.vacation_mode: bool = False
+        # Dashboard UI toggle: False = Today (24h), True = Tomorrow (24h)
+        self.show_tomorrow: bool = False
 
         # In-RAM 15-min telemetry accumulator (never written to SD card)
         self._bucket_start: datetime | None = None
         self._bucket_samples: list[LoadBreakdown] = []
+        self._today_history: dict[str, dict[str, Any]] = {}
         self._latest_breakdown: LoadBreakdown | None = None
         self._last_published_load_w: float | None = None
         self._last_published_load_at: datetime | None = None
@@ -622,6 +625,35 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             )
             self._schedule_deferred_save()
 
+            # Record completed slot in today's in-RAM chart history (left of Now line)
+            home_need = max(0.0, avg_load - pv_ac_for_savings)
+            batt_to_home = min(avg_dis, home_need)
+            batt_to_grid = max(0.0, avg_dis - batt_to_home)
+            hist_action = (
+                "charge"
+                if avg_ch >= 5.0
+                else "discharge_export"
+                if batt_to_grid >= 5.0
+                else "self_consumption"
+                if avg_dis >= 5.0
+                else "idle"
+            )
+            self._today_history[self._bucket_start.isoformat()] = {
+                "start": self._bucket_start.isoformat(),
+                "end": (self._bucket_start + timedelta(minutes=15)).isoformat(),
+                "action": hist_action,
+                "charge_w": round(avg_ch),
+                "self_consumption_w": round(-batt_to_home) if batt_to_home > 0 else 0,
+                "export_w": round(-batt_to_grid) if batt_to_grid > 0 else 0,
+                "grid_import_w": round(max(0.0, avg_p1)),
+                "target_w": round(avg_ch - avg_dis),
+                "soc_pct": round(self._read_current_soc_pct(), 1),
+                "buy_price": round(self._last_slot_buy_price, 5),
+                "sell_price": round(self._last_slot_sell_price, 5),
+                "load_w": round(avg_load),
+                "solar_w": round(avg_pv),
+            }
+
         self._bucket_samples.clear()
         self._bucket_start = now.replace(
             minute=(now.minute // 15) * 15, second=0, microsecond=0
@@ -630,13 +662,72 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         await self.async_request_refresh()
 
     async def _handle_midnight_reset(self, _now: datetime) -> None:
-        """Auto-reset one-shot daily event toggles at local midnight."""
+        """Auto-reset one-shot daily event toggles and clear previous day's chart history."""
         changed = self.no_cooking_tonight or self.away_today
         self.no_cooking_tonight = False
         self.away_today = False
+        self._today_history.clear()
         if changed:
             _LOGGER.info("Auto-reset daily event toggles at midnight")
             await self.async_request_refresh()
+
+    def _seed_today_past_price_history(
+        self,
+        raw_buy_attrs: dict[str, Any],
+        raw_sell_attrs: dict[str, Any] | None,
+        tariff_cfg: TariffConfig,
+        now: datetime,
+    ) -> None:
+        """Populate today's 00:00 -> Now slots with actual past prices (in RAM)."""
+        all_slots = build_price_slots(
+            buy_attributes=raw_buy_attrs,
+            sell_attributes=raw_sell_attrs,
+            tariff=tariff_cfg,
+            now=None,  # Include past slots from earlier today
+        )
+        today = now.date()
+        # Drop any stale entries from previous days
+        self._today_history = {
+            k: v
+            for k, v in self._today_history.items()
+            if k.startswith(today.isoformat())
+        }
+        curr_soc = round(self._read_current_soc_pct(), 1)
+        for s in all_slots:
+            if s.start.date() != today or s.end > now:
+                continue
+            key = s.start.isoformat()
+            if key not in self._today_history:
+                self._today_history[key] = {
+                    "start": key,
+                    "end": s.end.isoformat(),
+                    "action": "idle",
+                    "charge_w": 0,
+                    "self_consumption_w": 0,
+                    "export_w": 0,
+                    "grid_import_w": 0,
+                    "target_w": 0,
+                    "soc_pct": curr_soc,
+                    "buy_price": round(s.buy_price, 5),
+                    "sell_price": round(s.sell_price, 5),
+                    "load_w": 0,
+                    "solar_w": 0,
+                }
+            else:
+                # Keep actual recorded battery telemetry, refresh exact prices
+                self._today_history[key]["buy_price"] = round(s.buy_price, 5)
+                self._today_history[key]["sell_price"] = round(s.sell_price, 5)
+
+    def get_combined_chart_schedule(self) -> list[dict[str, Any]]:
+        """Return today's past slots (00:00 -> Now) + future LP schedule for charting."""
+        future = self.data.to_schedule_attributes() if self.data is not None else []
+        first_future_start = future[0]["start"] if future else None
+        past = [
+            v
+            for k, v in sorted(self._today_history.items())
+            if first_future_start is None or k < first_future_start
+        ]
+        return past + future
 
     @callback
     def _handle_price_state_change(self, _event: Event) -> None:
@@ -736,16 +827,20 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         sell_state = self.hass.states.get(sell_ent) if sell_ent else None
 
         tariff_cfg = self._build_tariff_config()
+        used_buy_attrs = dict(buy_state.attributes)
+        used_sell_attrs = dict(sell_state.attributes) if sell_state else None
+        used_tariff = tariff_cfg
+
         price_slots = build_price_slots(
-            buy_attributes=dict(buy_state.attributes),
-            sell_attributes=dict(sell_state.attributes) if sell_state else None,
-            tariff=tariff_cfg,
+            buy_attributes=used_buy_attrs,
+            sell_attributes=used_sell_attrs,
+            tariff=used_tariff,
             now=now,
         )
 
         # Fallback for official HA Core Nord Pool integration (uses get_price_indices_for_date / get_prices_for_date)
-        # Official Nord Pool always returns raw wholesale spot prices (ex EB, ex provider fees, ex VAT),
-        # so automatically apply `spot_formula` to include taxes, Frank Energie fees, and VAT.
+        # Official Nord Pool always returns raw wholesale spot prices (ex EB, ex Energy Provider fees, ex VAT),
+        # so automatically apply `spot_formula` to include taxes, Energy Provider fees, and VAT.
         if not price_slots and buy_ent:
             np_attrs = await self._async_fetch_official_nordpool_attributes(buy_ent, now)
             if np_attrs:
@@ -753,17 +848,21 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
                 from .const import PRICING_MODE_SPOT_FORMULA
 
-                np_tariff = replace(tariff_cfg, pricing_mode=PRICING_MODE_SPOT_FORMULA)
+                used_buy_attrs = np_attrs
+                used_sell_attrs = None
+                used_tariff = replace(tariff_cfg, pricing_mode=PRICING_MODE_SPOT_FORMULA)
                 price_slots = build_price_slots(
-                    buy_attributes=np_attrs,
-                    sell_attributes=None,
-                    tariff=np_tariff,
+                    buy_attributes=used_buy_attrs,
+                    sell_attributes=used_sell_attrs,
+                    tariff=used_tariff,
                     now=now,
                 )
 
         if not price_slots:
             _LOGGER.warning("No future price slots parsed from %s", buy_ent)
             return self.data
+
+        self._seed_today_past_price_history(used_buy_attrs, used_sell_attrs, used_tariff, now)
 
         intervals = [(s.start, s.end) for s in price_slots]
 
@@ -1041,6 +1140,10 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
     async def async_set_vacation_mode(self, enabled: bool) -> None:
         self.vacation_mode = bool(enabled)
         await self.async_request_refresh()
+
+    def set_show_tomorrow(self, enabled: bool) -> None:
+        self.show_tomorrow = bool(enabled)
+        self.async_update_listeners()
 
     async def async_set_battery_param(self, **kwargs: Any) -> None:
         """Update runtime battery parameters (clamped to connection-group guardrails)."""

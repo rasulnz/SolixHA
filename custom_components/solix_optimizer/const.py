@@ -72,21 +72,21 @@ DEFAULT_VACATION_BASELOAD_W = 150.0  # Low flat baseload (fridge, router, HA Pi)
 DEFAULT_VACATION_MIN_DISCHARGE_W = 300.0  # Skip <300W trickle discharge to avoid wear/low-load loss
 
 # ---------------------------------------------------------------------------
-# Dynamic Tariff & Dutch Tax / Frank Energie Defaults
+# Dynamic Tariff & Energy Provider / Dutch Tax Defaults
 # ---------------------------------------------------------------------------
 PRICING_MODE_SEPARATE_ALL_IN = "separate_all_in"
 PRICING_MODE_BUY_ALL_IN_DERIVED_SELL = "buy_all_in_derived_sell"
 PRICING_MODE_SPOT_FORMULA = "spot_formula"
 PRICING_MODES = (
-    PRICING_MODE_SEPARATE_ALL_IN,
-    PRICING_MODE_BUY_ALL_IN_DERIVED_SELL,
     PRICING_MODE_SPOT_FORMULA,
+    PRICING_MODE_BUY_ALL_IN_DERIVED_SELL,
+    PRICING_MODE_SEPARATE_ALL_IN,
 )
 
 DEFAULT_VAT_RATE = 0.21  # 21% Dutch BTW
 DEFAULT_ENERGY_TAX_EX_VAT = 0.1088  # Dutch energiebelasting (ex BTW), user-editable annually
-DEFAULT_BUY_FEE_EX_VAT = 0.015  # Typical Frank Energie purchase fee (ex BTW)
-DEFAULT_SELL_FEE_EX_VAT = 0.015  # Typical Frank Energie feed-in fee (ex BTW)
+DEFAULT_BUY_FEE_EX_VAT = 0.015  # Typical Energy Provider purchase fee (ex BTW)
+DEFAULT_SELL_FEE_EX_VAT = 0.015  # Typical Energy Provider feed-in fee (ex BTW)
 DEFAULT_APPLY_VAT_TO_SELL = True
 DEFAULT_SALDERING_ENABLED = True
 

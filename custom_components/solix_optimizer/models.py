@@ -159,6 +159,7 @@ class ScheduleSlot:
             "charge_w": round(self.charge_w),
             "self_consumption_w": round(-self.battery_to_home_w) if self.battery_to_home_w > 0 else 0,
             "export_w": round(-self.battery_to_grid_w) if self.battery_to_grid_w > 0 else 0,
+            "grid_import_w": round(self.grid_import_w),
             "target_w": round(self.target_power_w),
             "soc_pct": round(self.soc_end_pct, 1),
             "buy_price": round(self.buy_price, 5),

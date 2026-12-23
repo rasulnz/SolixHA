@@ -1,6 +1,6 @@
 # SolixHA — Deterministic LP Battery Optimizer & 7-Day Habit Forecaster
 
-A native **Home Assistant Custom Integration (HACS)** for the **Anker SOLIX Solarbank Max AC** (and multi-unit setups) on dynamic electricity contracts (**Frank Energie**, Nord Pool, ENTSO-E, EnergyZero/ANWB, Tibber, Zonneplan) with PV solar integration.
+A native **Home Assistant Custom Integration (HACS)** for the **Anker SOLIX Solarbank Max AC** (and multi-unit setups) on dynamic electricity contracts (**Nord Pool**, ENTSO-E, EnergyZero/ANWB, Tibber, Zonneplan, or any dynamic Energy Provider) with PV solar integration.
 
 ## Highlights
 
@@ -18,15 +18,15 @@ A native **Home Assistant Custom Integration (HACS)** for the **Anker SOLIX Sola
 
 ## Zero-Risk Testing on Windows (Docker Sandbox)
 
-Want to try SolixHA before touching your Raspberry Pi? Run the included disposable Home Assistant sandbox with simulated P1, Anker SOLIX, Frank Energie (48h 15-min prices), and Solar entities:
+Want to try SolixHA before touching your Raspberry Pi? Run the included disposable Home Assistant sandbox with simulated P1, Anker SOLIX, and Solar entities (pair with Home Assistant's built-in **Nord Pool** integration for real live 15-minute prices):
 
 ```powershell
 docker compose -f dev/docker-compose.yml up
 ```
 
 1. Open `http://localhost:8123` and finish HA onboarding.
-2. Go to **Settings → Devices & Services → Add Integration → SolixHA Battery Optimizer**.
-3. Pick the pre-configured `mock_*` sensors (`sensor.mock_p1_net_power`, `sensor.mock_anker_soc`, `sensor.mock_anker_ac_power`, `sensor.mock_anker_solar_power`, `sensor.mock_frank_buy_price`).
+2. Add the official **Nord Pool** integration (*Settings → Devices & Services → + Add Integration → Nord Pool*, area `NL`, currency `EUR`).
+3. Go to **Settings → Devices & Services → + Add Integration → SolixHA Battery Optimizer** and pick `sensor.mock_p1_net_power`, `sensor.mock_anker_soc`, `sensor.mock_anker_ac_power`, `sensor.mock_anker_solar_power`, and `sensor.nord_pool_nl_current_price`.
 4. Explore the Today/Tomorrow schedule, test **No Cooking Tonight**, and test Backup/Restore.
 5. When done, stop and delete the container with `docker compose -f dev/docker-compose.yml down`.
 
@@ -36,7 +36,7 @@ docker compose -f dev/docker-compose.yml up
 
 ### Prerequisites
 - Home Assistant `2024.6.0` or newer.
-- Existing HA entities for your **P1 Meter**, **official Anker SOLIX integration** (SoC, AC charge/discharge power, solar power), and a **dynamic electricity tariff integration** (e.g., Frank Energie).
+- Existing HA entities for your **P1 Meter**, **official Anker SOLIX integration** (SoC, AC charge/discharge power, solar power), and **Nord Pool** (built into HA Core — auto-fetches 15-minute prices!) or another dynamic Energy Provider tariff integration.
 - *(Optional, recommended)* **Forecast.Solar** (built into HA Core — no inverter Modbus needed) or **Solcast**, or any HA `weather.*` entity as fallback.
 - *(Optional, for the Today/Tomorrow 4-state graph)* **ApexCharts Card** installed via HACS Frontend.
 
@@ -54,16 +54,19 @@ docker compose -f dev/docker-compose.yml up
 
 ### Initial Configuration (UI Setup Wizard)
 1. Go to **Settings → Devices & Services → Add Integration** → search **SolixHA Battery Optimizer**.
-2. **Step 1 (Meters & Tariff)**: Select your P1 power sensor, Anker SOLIX SoC & battery AC power sensor(s), and dynamic buy/sell price sensor(s). Set your Frank Energie buy/sell fees, Dutch *energiebelasting* (EB), 21% BTW, and *saldering* mode.
+2. **Step 1 (Meters & Tariff)**: Select your P1 power sensor, Anker SOLIX SoC & battery AC power sensor(s), and Nord Pool NL current price sensor (with `spot_formula` default). Enter your Energy Provider's buy/sell fees, Dutch *energiebelasting* (EB), 21% BTW, and *saldering* mode.
 3. **Step 2 (Solar & Forecast)**: Select your Anker SOLIX solar power sensor (`pv_coupling_mode = ac_coupled` if your roof inverter is on a separate circuit), plus Forecast.Solar / Solcast (or fallback `weather.*` entity + panel kWp).
 4. **Step 3 (Battery, Guardrails & Habit Window)**: Set capacity (`7.0 kWh`), connection groups (`1` = 3,500 W max; `2` = 7,000 W max), max charge/discharge power (`3,000 W`), RTE (`0.88`), min/max SoC (`10–100%`), degradation cost (`€0.04/kWh`), and habit rolling window (`4 weeks` default).
 5. **Step 4 (Control Mapping — Optional during Shadow Mode)**: Leave blank to run purely in Shadow Mode while building history, or map your Anker mode `select.*` and output `number.*` entities. **Shadow Mode starts ON by default.**
 
 ---
 
-## Lovelace Dashboards
+## Built-In Sidebar Dashboard
 
-Ready-to-paste Home Assistant dashboard cards — including the **full-width 2-panel Today & Tomorrow 4-State ApexCharts graph**, **Controls & Event Toggles** (*No Cooking Tonight*, *Away Today*, *Vacation Mode*), **Euro Savings Summary**, and a zero-install Markdown fallback — are in **[DASHBOARDS.md](DASHBOARDS.md)**.
+SolixHA **automatically registers a dedicated `SolixHA` dashboard in your Home Assistant sidebar** (`/solix-optimizer`) — no manual YAML setup required:
+- Auto-resolves your exact entity IDs (even if assigned to an Area) and auto-scales the power axis (`±3,500 W` for 1 group, `±7,000 W` for 2 groups).
+- Includes a **Today / Tomorrow** 24-hour toggle switching both the **Battery Plan** (Charge, Self-Consumption, Grid Export, Grid Consumption, Planned SoC %) and **15-Minute Dynamic Electricity Prices** (Current & Average Buy/Sell to 5 decimals), plus the **Euro Savings Summary**.
+- Install **[ApexCharts Card](https://github.com/RomRider/apexcharts-card)** via HACS Frontend for the interactive charts (falls back cleanly to a built-in Markdown schedule table until installed).
 
 ---
 
