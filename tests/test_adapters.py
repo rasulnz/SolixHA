@@ -177,17 +177,17 @@ def test_solar_forecast_primary_and_weather_fallback() -> None:
     sunny_wx = [{"datetime": (t0 + timedelta(hours=h)).isoformat(), "cloud_coverage": 5} for h in range(4)]
     cloudy_wx = [{"datetime": (t0 + timedelta(hours=h)).isoformat(), "cloud_coverage": 95} for h in range(4)]
 
-    sunny_est = estimate_solar_from_weather(intervals, sunny_wx, 52.37, 4.90, pv_peak_kwp=4.0)
-    cloudy_est = estimate_solar_from_weather(intervals, cloudy_wx, 52.37, 4.90, pv_peak_kwp=4.0)
+    sunny_est = estimate_solar_from_weather(intervals, sunny_wx, 51.9, 4.5, pv_peak_kwp=4.0)
+    cloudy_est = estimate_solar_from_weather(intervals, cloudy_wx, 51.9, 4.5, pv_peak_kwp=4.0)
 
     assert all(s > c * 2.0 for s, c in zip(sunny_est, cloudy_est, strict=True))
     assert max(sunny_est) > 2000.0
 
     # Nighttime in NL -> elevation < 0 -> 0 W
     night_dt = datetime(2026, 6, 21, 1, 0, tzinfo=UTC)
-    assert solar_elevation_deg(night_dt, 52.37, 4.90) < 0.0
+    assert solar_elevation_deg(night_dt, 51.9, 4.5) < 0.0
     night_est = estimate_solar_from_weather(
-        [(night_dt, night_dt + timedelta(hours=1))], sunny_wx, 52.37, 4.90, pv_peak_kwp=4.0
+        [(night_dt, night_dt + timedelta(hours=1))], sunny_wx, 51.9, 4.5, pv_peak_kwp=4.0
     )
     assert night_est == [0.0]
 
@@ -195,9 +195,9 @@ def test_solar_forecast_primary_and_weather_fallback() -> None:
     winter_noon = datetime(2026, 12, 23, 11, 30, tzinfo=UTC)
     w_iv = [(winter_noon, winter_noon + timedelta(hours=1))]
     w_wx = [{"datetime": winter_noon.isoformat(), "cloud_coverage": 10}]
-    south_35 = estimate_solar_from_weather(w_iv, w_wx, 52.40, 5.29, 3.8, pv_tilt_deg=35, pv_azimuth_deg=180)[0]
-    flat_0 = estimate_solar_from_weather(w_iv, w_wx, 52.40, 5.29, 3.8, pv_tilt_deg=0, pv_azimuth_deg=180)[0]
-    north_35 = estimate_solar_from_weather(w_iv, w_wx, 52.40, 5.29, 3.8, pv_tilt_deg=35, pv_azimuth_deg=0)[0]
+    south_35 = estimate_solar_from_weather(w_iv, w_wx, 51.9, 4.5, 3.8, pv_tilt_deg=35, pv_azimuth_deg=180)[0]
+    flat_0 = estimate_solar_from_weather(w_iv, w_wx, 51.9, 4.5, 3.8, pv_tilt_deg=0, pv_azimuth_deg=180)[0]
+    north_35 = estimate_solar_from_weather(w_iv, w_wx, 51.9, 4.5, 3.8, pv_tilt_deg=35, pv_azimuth_deg=0)[0]
     assert south_35 > flat_0 * 1.8
     assert south_35 > north_35 * 3.0
 
