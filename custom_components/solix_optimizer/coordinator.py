@@ -70,6 +70,7 @@ from .const import (
     CONF_MAX_SOC_PCT,
     CONF_MIN_PROFIT_MARGIN,
     CONF_MIN_SOC_PCT,
+    CONF_MIN_SWITCH_GAIN_EUR,
     CONF_MODE_CHARGE,
     CONF_MODE_DISCHARGE_EXPORT,
     CONF_MODE_IDLE,
@@ -120,6 +121,7 @@ from .const import (
     DEFAULT_MAX_SOC_PCT,
     DEFAULT_MIN_PROFIT_MARGIN_EUR_KWH,
     DEFAULT_MIN_SOC_PCT,
+    DEFAULT_MIN_SWITCH_GAIN_EUR,
     DEFAULT_NO_COOKING_END_HOUR,
     DEFAULT_NO_COOKING_REDUCTION_W,
     DEFAULT_NO_COOKING_START_HOUR,
@@ -215,6 +217,9 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self.vacation_mode: bool = False
         # Dashboard UI toggle: False = Today (24h), True = Tomorrow (24h)
         self.show_tomorrow: bool = False
+        # In-RAM Euro Savings browser state (never written to SD card)
+        self.savings_browse_period: str = "day"  # day | week | month | year
+        self.savings_browse_offset: int = 0  # 0 = current, 1 = previous, ...
 
         # In-RAM 15-min telemetry accumulator (never written to SD card)
         self._bucket_start: datetime | None = None
@@ -233,6 +238,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
         self._unsubs: list[CALLBACK_TYPE] = []
         self._load_listeners: list[Callable[[], None]] = []
+        self._savings_browser_listeners: list[Callable[[], None]] = []
 
     def _build_battery_config(self) -> BatteryConfig:
         return BatteryConfig(
@@ -259,6 +265,9 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             ),
             min_profit_margin_eur_kwh=float(
                 self._cfg.get(CONF_MIN_PROFIT_MARGIN, DEFAULT_MIN_PROFIT_MARGIN_EUR_KWH)
+            ),
+            min_switch_gain_eur=float(
+                self._cfg.get(CONF_MIN_SWITCH_GAIN_EUR, DEFAULT_MIN_SWITCH_GAIN_EUR)
             ),
             allow_grid_export=bool(self._cfg.get(CONF_ALLOW_GRID_EXPORT, True)),
         )
@@ -393,6 +402,43 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 self._load_listeners.remove(cb)
 
         return _unsub
+
+    def register_savings_browser_listener(self, cb: Callable[[], None]) -> CALLBACK_TYPE:
+        """Subscribe to instant in-RAM Euro Savings browser navigation updates."""
+        self._savings_browser_listeners.append(cb)
+
+        def _unsub() -> None:
+            if cb in self._savings_browser_listeners:
+                self._savings_browser_listeners.remove(cb)
+
+        return _unsub
+
+    def _notify_savings_browser(self) -> None:
+        for cb in list(self._savings_browser_listeners):
+            cb()
+
+    def set_savings_browse_period(self, period: str) -> None:
+        """Switch Euro Savings browser granularity (day/week/month/year) and reset to current."""
+        if period in ("day", "week", "month", "year"):
+            self.savings_browse_period = period
+            self.savings_browse_offset = 0
+            self._notify_savings_browser()
+
+    def step_savings_browse_offset(self, delta: int) -> None:
+        """Step Euro Savings browser backward (+1) or forward (-1) in RAM, clamped to recorded data."""
+        max_off = self.savings.max_browse_offset(
+            dt_util.now().date(), self.savings_browse_period
+        )
+        new_off = max(0, min(max_off, self.savings_browse_offset + int(delta)))
+        if new_off != self.savings_browse_offset:
+            self.savings_browse_offset = new_off
+            self._notify_savings_browser()
+
+    def reset_savings_browse_offset(self) -> None:
+        """Jump Euro Savings browser back to Today / This Week / This Month / This Year."""
+        if self.savings_browse_offset != 0:
+            self.savings_browse_offset = 0
+            self._notify_savings_browser()
 
     async def async_initialize(self) -> None:
         """Load persisted .storage/ data, bootstrap if cold start, and register timers."""

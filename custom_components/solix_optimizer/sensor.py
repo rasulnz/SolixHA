@@ -54,6 +54,7 @@ async def async_setup_entry(
             SolixPeriodSavingsSensor(coord, entry, "month", "Savings This Month"),
             SolixPeriodSavingsSensor(coord, entry, "year", "Savings This Year"),
             SolixPeriodSavingsSensor(coord, entry, "total", "Savings Total", is_total=True),
+            SolixSavingsBrowserSensor(coord, entry),
         ]
     )
 
@@ -357,3 +358,64 @@ class SolixPeriodSavingsSensor(_BaseSolixSensor):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         return self._get_summary().to_attributes()
+
+
+class SolixSavingsBrowserSensor(_BaseSolixSensor):
+    """Interactive RAM-only Euro Savings browser (Day/Week/Month/Year + Prev/Next)."""
+
+    # Exclude all interactive browse attributes from HA Recorder SQLite so clicking
+    # Previous/Next or switching Day/Week/Month/Year causes ZERO SD-card attribute writes.
+    _unrecorded_attributes = frozenset(
+        {
+            "summary_md",
+            "period_label",
+            "period",
+            "offset",
+            "gross_savings_eur",
+            "degradation_cost_eur",
+            "shadow_simulated_eur",
+            "battery_charged_kwh",
+            "battery_discharged_kwh",
+        }
+    )
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_native_unit_of_measurement = "EUR"
+    _attr_icon = "mdi:calendar-search"
+
+    def __init__(self, coordinator: SolixOptimizerCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry, "savings_browser", "Savings Browser")
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.coordinator.register_savings_browser_listener(self._handle_browser_update)
+        )
+
+    @callback
+    def _handle_browser_update(self) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def native_value(self) -> float:
+        data = self.coordinator.savings.browse_period(
+            dt_util.now().date(),
+            period=self.coordinator.savings_browse_period,
+            offset=self.coordinator.savings_browse_offset,
+        )
+        return round(data["summary"].net_eur, 2)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        today = dt_util.now().date()
+        period = self.coordinator.savings_browse_period
+        offset = self.coordinator.savings_browse_offset
+        shadow = self.coordinator.controller.config.shadow_mode
+        data = self.coordinator.savings.browse_period(today, period=period, offset=offset)
+        attrs = data["summary"].to_attributes()
+        attrs["period"] = data["period"]
+        attrs["offset"] = data["offset"]
+        attrs["period_label"] = data["label"]
+        attrs["summary_md"] = self.coordinator.savings.format_browse_markdown(
+            today, period=period, offset=offset, shadow_mode=shadow
+        )
+        return attrs

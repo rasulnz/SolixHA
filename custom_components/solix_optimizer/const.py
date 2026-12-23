@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "solix_optimizer"
-PLATFORMS: tuple[str, ...] = ("sensor", "switch", "number", "button")
+PLATFORMS: tuple[str, ...] = ("sensor", "switch", "number", "button", "select")
 
 # Storage keys (saved under /config/.storage/ via HA Store with deferred 3h writes for SD safety)
 STORAGE_VERSION = 1
@@ -41,6 +41,7 @@ DEFAULT_MIN_SOC_PCT = 10.0
 DEFAULT_MAX_SOC_PCT = 100.0
 DEFAULT_DEGRADATION_COST_EUR_KWH = 0.04
 DEFAULT_MIN_PROFIT_MARGIN_EUR_KWH = 0.0
+DEFAULT_MIN_SWITCH_GAIN_EUR = 0.015  # Suppress 15-min relay/mode blips worth < 1.5 cents
 
 # ---------------------------------------------------------------------------
 # Rolling Habit Forecaster Defaults
@@ -160,6 +161,7 @@ CONF_MIN_SOC_PCT = "min_soc_pct"
 CONF_MAX_SOC_PCT = "max_soc_pct"
 CONF_DEGRADATION_COST = "degradation_cost_eur_kwh"
 CONF_MIN_PROFIT_MARGIN = "min_profit_margin_eur_kwh"
+CONF_MIN_SWITCH_GAIN_EUR = "min_switch_gain_eur"
 CONF_HABIT_WINDOW_WEEKS = "habit_window_weeks"
 
 CONF_NO_COOKING_START_HOUR = "no_cooking_start_hour"

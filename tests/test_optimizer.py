@@ -378,6 +378,7 @@ def test_exact_equivalence_against_scipy_highs(seed: int) -> None:
         max_soc_pct=rng.choice([90.0, 100.0]),
         degradation_cost_eur_kwh=rng.choice([0.02, 0.04, 0.06]),
         min_profit_margin_eur_kwh=0.0,
+        min_switch_gain_eur=0.0,  # Pure LP equivalence (anti-chatter smoothing disabled)
         allow_grid_export=rng.choice([True, False]),
     )
     opt_input = OptimizationInput(
@@ -398,3 +399,129 @@ def test_exact_equivalence_against_scipy_highs(seed: int) -> None:
     our_obj = ours.total_cost_eur - eff_term * (e_final - bat.min_energy_kwh)
 
     assert abs(our_obj - highs_obj) < 1e-5, f"seed={seed}: ours={our_obj} vs highs={highs_obj}"
+
+
+def test_anti_chatter_suppresses_tiny_15min_self_consumption_blip() -> None:
+    """Isolated 15-min Idle->Self-Consumption->Idle blip worth < €0.015 is smoothed away."""
+    # 12 x 15-min slots (3 hours):
+    # Slots 0-1: 0.25 (idle), Slot 2: 0.305 (tiny €0.005 blip!), Slot 3: 0.300 (idle),
+    # Slots 4-11: 0.32..0.40 (continuous evening discharge).
+    buy = [0.25, 0.25, 0.305, 0.300, 0.32, 0.34, 0.36, 0.38, 0.40, 0.38, 0.36, 0.34]
+    sell = [p - 0.05 for p in buy]
+    slots = _make_slots(buy, sell, dt_minutes=15)
+    loads = [500.0] * 12  # 0.125 kWh per 15-min slot -> €0.005 spread is only €0.000625!
+    solars = [0.0] * 12
+
+    # Start with enough energy to cover 9 slots (~1.2 kWh usable) so slot 2 beats slot 3 in pure LP
+    raw = optimize_schedule(
+        OptimizationInput(
+            battery=BatteryConfig(
+                capacity_kwh=7.0,
+                min_soc_pct=10.0,
+                degradation_cost_eur_kwh=0.04,
+                min_switch_gain_eur=0.0,
+                allow_grid_export=False,
+            ),
+            initial_soc_pct=27.1,  # ~1.20 kWh usable above 10% (~9 slots: covers 4..11 + slot 2, leaving slot 3 idle)
+            slots=slots,
+            load_forecast_w=loads,
+            solar_forecast_w=solars,
+            terminal_price_eur_kwh=0.22,
+        )
+    )
+    assert raw.slots[1].action == ACTION_IDLE
+    assert raw.slots[2].action == ACTION_SELF_CONSUMPTION
+    assert raw.slots[3].action == ACTION_IDLE
+
+    smoothed = optimize_schedule(
+        OptimizationInput(
+            battery=BatteryConfig(
+                capacity_kwh=7.0,
+                min_soc_pct=10.0,
+                degradation_cost_eur_kwh=0.04,
+                min_switch_gain_eur=0.015,
+                allow_grid_export=False,
+            ),
+            initial_soc_pct=27.1,
+            slots=slots,
+            load_forecast_w=loads,
+            solar_forecast_w=solars,
+            terminal_price_eur_kwh=0.22,
+        )
+    )
+    # Slot 2 micro-blip is eliminated; energy shifts cleanly into the continuous block starting at slot 3
+    assert smoothed.slots[2].action == ACTION_IDLE
+    assert smoothed.slots[3].action == ACTION_SELF_CONSUMPTION
+    assert all(10.0 - 1e-4 <= s.soc_end_pct <= 100.0 + 1e-4 for s in smoothed.slots)
+
+
+def test_anti_chatter_preserves_high_value_15min_spike() -> None:
+    """High-value 15-min price spike (worth > €0.015) must NOT be suppressed."""
+    # Slot 2 has a massive negative price (-€0.20/kWh) surrounded by normal €0.25 slots
+    buy = [0.25, 0.25, -0.20, 0.25, 0.25, 0.45, 0.45, 0.45]
+    sell = [p - 0.05 for p in buy]
+    slots = _make_slots(buy, sell, dt_minutes=15)
+
+    res = optimize_schedule(
+        OptimizationInput(
+            battery=BatteryConfig(
+                capacity_kwh=7.0,
+                max_charge_power_w=3000.0,
+                degradation_cost_eur_kwh=0.04,
+                min_switch_gain_eur=0.015,
+            ),
+            initial_soc_pct=20.0,
+            slots=slots,
+            load_forecast_w=[400.0] * 8,
+            solar_forecast_w=[0.0] * 8,
+            terminal_price_eur_kwh=0.25,
+        )
+    )
+    # 3000 W x 0.25h = 0.75 kWh at -0.20 vs +0.25 -> ~€0.30+ gain >> €0.015 -> kept!
+    assert res.slots[2].action == ACTION_CHARGE
+    assert res.slots[2].charge_w > 2500.0
+
+
+def test_anti_chatter_merges_tiny_15min_charge_blip_into_main_block() -> None:
+    """Isolated 15-min charge blip with tiny price advantage merges into the continuous charge block."""
+    # Slot 1 is €0.149 (tiny €0.001 cheaper than slots 3-7 at €0.150); slot 2 is €0.22
+    buy = [0.22, 0.149, 0.22, 0.150, 0.150, 0.150, 0.150, 0.150, 0.45, 0.45, 0.45, 0.45]
+    sell = [p - 0.04 for p in buy]
+    slots = _make_slots(buy, sell, dt_minutes=15)
+
+    raw = optimize_schedule(
+        OptimizationInput(
+            battery=BatteryConfig(
+                capacity_kwh=7.0,
+                max_charge_power_w=3000.0,
+                degradation_cost_eur_kwh=0.04,
+                min_switch_gain_eur=0.0,
+            ),
+            initial_soc_pct=20.0,  # Needs ~2.5 kWh (~4 slots) to cover peak export in slots 8-11
+            slots=slots,
+            load_forecast_w=[400.0] * 12,
+            solar_forecast_w=[0.0] * 12,
+            terminal_price_eur_kwh=0.18,
+        )
+    )
+    assert raw.slots[1].action == ACTION_CHARGE
+    assert raw.slots[2].action == ACTION_IDLE
+
+    res = optimize_schedule(
+        OptimizationInput(
+            battery=BatteryConfig(
+                capacity_kwh=7.0,
+                max_charge_power_w=3000.0,
+                degradation_cost_eur_kwh=0.04,
+                min_switch_gain_eur=0.015,
+            ),
+            initial_soc_pct=20.0,
+            slots=slots,
+            load_forecast_w=[400.0] * 12,
+            solar_forecast_w=[0.0] * 12,
+            terminal_price_eur_kwh=0.18,
+        )
+    )
+    # Isolated slot 1 charge blip (~€0.00075 gain) is smoothed away; charges continuously in slots 3-7
+    assert res.slots[1].action == ACTION_IDLE
+    assert any(s.action == ACTION_CHARGE for s in res.slots[3:8])

@@ -414,24 +414,19 @@ def optimize_schedule(opt_input: OptimizationInput) -> OptimizationResult:
         conv = _infimal_convolution(v_funcs[t + 1], g_funcs[t])
         v_funcs[t] = conv.restrict(e_min, e_max)
 
-    # Forward optimal dispatch extraction
-    e_curr = max(e_min, min(e_max, bat.capacity_kwh * (opt_input.initial_soc_pct / 100.0)))
-    schedule: list[ScheduleSlot] = []
-    total_cost = 0.0
-    baseline_total_cost = 0.0
+    # Forward optimal dispatch extraction (with optional Bellman-guided anti-chatter smoothing)
+    e_init = max(e_min, min(e_max, bat.capacity_kwh * (opt_input.initial_soc_pct / 100.0)))
 
-    for t in range(n):
+    def _pick_optimal_u(t: int, e_curr_val: float) -> float:
         dt = dt_list[t]
         net_load_kwh = net_load_kwh_list[t]
         buy_p = buy_list[t]
         sell_p = sell_list[t]
         u_min, u_max = u_bounds[t]
 
-        # Feasible u range keeping e_{t+1} in [e_min, e_max]
-        feas_min = max(u_min, e_min - e_curr)
-        feas_max = min(u_max, e_max - e_curr)
+        feas_min = max(u_min, e_min - e_curr_val)
+        feas_max = min(u_max, e_max - e_curr_val)
 
-        # Candidate u breakpoints: stage breakpoints + V_{t+1} breakpoints shifted by -e_curr
         cand_u: list[float] = [feas_min, feas_max]
         if feas_min <= 0.0 <= feas_max:
             cand_u.append(0.0)
@@ -439,11 +434,10 @@ def optimize_schedule(opt_input: OptimizationInput) -> OptimizationResult:
             if feas_min <= u_bp <= feas_max:
                 cand_u.append(u_bp)
         for e_next_bp in v_funcs[t + 1].breakpoints():
-            u_bp = e_next_bp - e_curr
+            u_bp = e_next_bp - e_curr_val
             if feas_min - _EPS <= u_bp <= feas_max + _EPS:
                 cand_u.append(min(feas_max, max(feas_min, u_bp)))
 
-        # Pick u minimizing exact stage cost + V_{t+1}(e_curr + u), tie-breaking toward u=0
         ignore_trickle = ignore_trickle_list[t]
         best_u = 0.0 if feas_min <= 0.0 <= feas_max else feas_min
         best_val = float("inf")
@@ -461,14 +455,129 @@ def optimize_schedule(opt_input: OptimizationInput) -> OptimizationResult:
                 eta_d,
                 cycle_cost,
                 ignore_trickle_self_consumption=ignore_trickle,
-            ) + v_funcs[t + 1].evaluate(e_curr + u)
+            ) + v_funcs[t + 1].evaluate(e_curr_val + u)
             if val < best_val - 1e-11 or (
                 abs(val - best_val) <= 1e-11 and abs(u) < abs(best_u)
             ):
                 best_val = val
                 best_u = u
+        return best_u
 
-        e_next = max(e_min, min(e_max, e_curr + best_u))
+    def _run_forward(
+        start_idx: int,
+        e_start: float,
+        u_plan: list[float],
+        e_before: list[float],
+        locked: dict[int, float],
+    ) -> None:
+        e_c = e_start
+        for idx in range(start_idx, n):
+            e_before[idx] = e_c
+            u_min, u_max = u_bounds[idx]
+            feas_min = max(u_min, e_min - e_c)
+            feas_max = min(u_max, e_max - e_c)
+            if idx in locked:
+                u_choice = min(feas_max, max(feas_min, locked[idx]))
+            else:
+                u_choice = _pick_optimal_u(idx, e_c)
+            e_n = max(e_min, min(e_max, e_c + u_choice))
+            u_plan[idx] = e_n - e_c
+            e_c = e_n
+
+    def _coarse_mode(u_kwh: float, dt: float) -> str:
+        if u_kwh > _EPS and (u_kwh / (eta_c * dt)) * 1000.0 >= _POWER_EPS_W:
+            return "charge"
+        if u_kwh < -_EPS and (-u_kwh * eta_d / dt) * 1000.0 >= _POWER_EPS_W:
+            return "discharge"
+        return "idle"
+
+    u_plan = [0.0] * n
+    e_before = [e_init] * n
+    locked: dict[int, float] = {}
+    _run_forward(0, e_init, u_plan, e_before, locked)
+
+    # Anti-chatter smoothing for short (<= 30 min) isolated 1-slot mode blips:
+    # Eliminates 15-min Idle->Active->Idle or Active->Idle->Active relay flips whose
+    # exact Bellman-evaluated profit gain is below min_switch_gain_eur, while preserving
+    # high-value 15-min price spikes and guaranteeing 100% SoC/power feasibility.
+    min_switch_gain = max(0.0, float(bat.min_switch_gain_eur))
+    if min_switch_gain > 0.0 and n >= 3:
+        for _pass in range(2):
+            changed = False
+            for t in range(1, n - 1):
+                if t in locked or dt_list[t] > 0.5 + 1e-9:
+                    continue
+                m_prev = _coarse_mode(u_plan[t - 1], dt_list[t - 1])
+                m_curr = _coarse_mode(u_plan[t], dt_list[t])
+                m_next = _coarse_mode(u_plan[t + 1], dt_list[t + 1])
+                if m_prev != m_next or m_curr == m_prev:
+                    continue
+
+                e_c = e_before[t]
+                u_min, u_max = u_bounds[t]
+                feas_min = max(u_min, e_min - e_c)
+                feas_max = min(u_max, e_max - e_c)
+
+                u_alt: float | None = None
+                if m_prev == "idle":
+                    # Isolated 15-min charge or discharge blip -> test staying Idle
+                    if feas_min <= 0.0 <= feas_max:
+                        u_alt = 0.0
+                elif m_prev == "discharge":
+                    # Isolated 15-min idle gap inside continuous discharge -> test covering home load
+                    if net_load_kwh_list[t] > 0.0 and not ignore_trickle_list[t]:
+                        cand = max(feas_min, min(0.0, -net_load_kwh_list[t] / eta_d))
+                        cand_w = (-cand * eta_d / dt_list[t]) * 1000.0
+                        if cand_w >= max(_POWER_EPS_W, min_dis_w):
+                            u_alt = cand
+                elif m_prev == "charge":
+                    # Isolated 15-min idle gap inside continuous charge -> test continuing charge
+                    avg_u = 0.5 * (u_plan[t - 1] + u_plan[t + 1])
+                    cand = min(feas_max, max(0.0, avg_u))
+                    if _coarse_mode(cand, dt_list[t]) == "charge":
+                        u_alt = cand
+
+                if u_alt is None:
+                    continue
+
+                cost_curr = _stage_cost_value(
+                    u_plan[t],
+                    net_load_kwh_list[t],
+                    buy_list[t],
+                    sell_list[t],
+                    eta_c,
+                    eta_d,
+                    cycle_cost,
+                    ignore_trickle_self_consumption=ignore_trickle_list[t],
+                ) + v_funcs[t + 1].evaluate(e_c + u_plan[t])
+                cost_alt = _stage_cost_value(
+                    u_alt,
+                    net_load_kwh_list[t],
+                    buy_list[t],
+                    sell_list[t],
+                    eta_c,
+                    eta_d,
+                    cycle_cost,
+                    ignore_trickle_self_consumption=ignore_trickle_list[t],
+                ) + v_funcs[t + 1].evaluate(e_c + u_alt)
+
+                if (cost_alt - cost_curr) < min_switch_gain:
+                    locked[t] = u_alt
+                    _run_forward(t, e_c, u_plan, e_before, locked)
+                    changed = True
+            if not changed:
+                break
+
+    e_curr = e_init
+    schedule: list[ScheduleSlot] = []
+    total_cost = 0.0
+    baseline_total_cost = 0.0
+
+    for t in range(n):
+        dt = dt_list[t]
+        buy_p = buy_list[t]
+        sell_p = sell_list[t]
+        e_next = max(e_min, min(e_max, e_curr + u_plan[t]))
         actual_u = e_next - e_curr
 
         if actual_u > _EPS:

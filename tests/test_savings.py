@@ -105,14 +105,78 @@ def test_savings_multi_year_compaction_keeps_total_exact() -> None:
             degradation_cost_eur_kwh=0.04,
         )
     # 450 days * 0.20 € net/day = 90.0 € total, while active daily dict was compacted <= 430 days
+    # and older days were rolled into compact YYYY-MM monthly buckets so past months/years stay browsable.
     assert tracker.summary_total().net_eur == pytest.approx(450 * 0.20, abs=1e-4)
     serialized = tracker.to_dict()
     assert len(serialized["daily"]) <= 431
-    assert "archived" in serialized
+    assert "monthly" in serialized
+    assert "2024-01" in serialized["monthly"]
 
     restored = SavingsTracker()
     restored.load_dict(serialized)
     assert restored.summary_total().net_eur == pytest.approx(450 * 0.20, abs=1e-4)
+    # Past compacted month (Jan 2024 = 31 days * 0.20 = 6.20 €) and year (2024 = 366 days * 0.20) remain exact!
+    jan_2024 = restored.browse_period(date(2025, 3, 25), period="month", offset=14)
+    assert jan_2024["summary"].net_eur == pytest.approx(31 * 0.20, abs=1e-4)
+    yr_2024 = restored.browse_period(date(2025, 3, 25), period="year", offset=1)
+    assert yr_2024["summary"].net_eur == pytest.approx(366 * 0.20, abs=1e-4)
+
+
+def test_savings_browse_day_week_month_year_and_markdown() -> None:
+    """Verifies browsing Today/Yesterday/2 days ago and Week/Month/Year + markdown formatting."""
+    tracker = SavingsTracker()
+    # Record 3 distinct days: Dec 21 (0.40), Dec 22 (0.80), Dec 23 (1.20)
+    for day_num, load_w in ((21, 1000.0), (22, 2000.0), (23, 3000.0)):
+        tracker.record_interval(
+            slot_start=datetime(2026, 12, day_num, 18, 0, tzinfo=UTC),
+            duration_hours=1.0,
+            p1_net_w=0.0,
+            reconstructed_load_w=load_w,
+            pv_ac_w=0.0,
+            battery_charge_w=0.0,
+            battery_discharge_w=load_w,
+            buy_price=0.44,
+            sell_price=0.30,
+            degradation_cost_eur_kwh=0.04,
+        )
+    ref = date(2026, 12, 23)
+    d0 = tracker.browse_period(ref, "day", 0)
+    d1 = tracker.browse_period(ref, "day", 1)
+    d2 = tracker.browse_period(ref, "day", 2)
+    d_clamped = tracker.browse_period(ref, "day", 10)  # Cannot go earlier than Dec 21 (offset 2)
+    assert d0["label"].startswith("Today")
+    assert d0["summary"].net_eur == pytest.approx(1.20)
+    assert d1["label"].startswith("Yesterday")
+    assert d1["summary"].net_eur == pytest.approx(0.80)
+    assert d2["summary"].net_eur == pytest.approx(0.40)
+    assert d_clamped["offset"] == 2
+    assert d_clamped["max_offset"] == 2
+    assert len(d0["recent"]) == 3  # Only shows the 3 days with data, not empty days before install
+
+    w0 = tracker.browse_period(ref, "week", 0)
+    assert w0["label"].startswith("This Week")
+    assert w0["summary"].net_eur == pytest.approx(2.40)
+    # All 3 days are in the current week -> cannot step back to Last Week (clamped at 0)
+    w1 = tracker.browse_period(ref, "week", 1)
+    assert w1["offset"] == 0
+    assert w1["label"].startswith("This Week")
+
+    # Empty tracker cannot step back at all
+    empty = SavingsTracker()
+    assert empty.max_browse_offset(ref, "day") == 0
+    assert empty.browse_period(ref, "day", 5)["offset"] == 0
+
+    m0 = tracker.browse_period(ref, "month", 0)
+    assert "December 2026" in m0["label"]
+    assert m0["summary"].net_eur == pytest.approx(2.40)
+
+    y0 = tracker.browse_period(ref, "year", 0)
+    assert "2026" in y0["label"]
+    assert y0["summary"].net_eur == pytest.approx(2.40)
+
+    md = tracker.format_browse_markdown(ref, "day", 1)
+    assert "Yesterday" in md
+    assert "€0.80" in md
 
 
 def test_backup_and_restore_roundtrip_and_diagnostics_unwrap() -> None:

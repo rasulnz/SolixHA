@@ -33,6 +33,15 @@ async def async_setup_entry(
         [
             SolixReoptimizeButton(coord, entry),
             SolixExportBackupButton(coord, entry),
+            SolixSavingsNavButton(
+                coord, entry, "savings_prev", "Savings Previous", "mdi:chevron-left", delta=1
+            ),
+            SolixSavingsNavButton(
+                coord, entry, "savings_current", "Savings Current", "mdi:calendar-today", delta=0
+            ),
+            SolixSavingsNavButton(
+                coord, entry, "savings_next", "Savings Next", "mdi:chevron-right", delta=-1
+            ),
         ]
     )
 
@@ -79,3 +88,25 @@ class SolixExportBackupButton(_BaseSolixButton):
 
     async def async_press(self) -> None:
         await self.coordinator.async_export_backup()
+
+
+class SolixSavingsNavButton(_BaseSolixButton):
+    """RAM-only Previous / Current / Next navigation button for Euro Savings browser."""
+
+    def __init__(
+        self,
+        coordinator: SolixOptimizerCoordinator,
+        entry: ConfigEntry,
+        key: str,
+        name: str,
+        icon: str,
+        delta: int,
+    ) -> None:
+        super().__init__(coordinator, entry, key, name, icon)
+        self._delta = delta
+
+    async def async_press(self) -> None:
+        if self._delta == 0:
+            self.coordinator.reset_savings_browse_offset()
+        else:
+            self.coordinator.step_savings_browse_offset(self._delta)

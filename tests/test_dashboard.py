@@ -14,6 +14,11 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
         "away_today": "switch.attic_SolixFlow_battery_optimizer_away_low_usage_today",
         "vacation_mode": "switch.attic_SolixFlow_battery_optimizer_vacation_mode_profit_arbitrage",
         "savings_today": "sensor.attic_SolixFlow_battery_optimizer_savings_today",
+        "savings_browser": "sensor.solixflow_savings_browser",
+        "savings_browse_period": "select.solixflow_savings_browse_period",
+        "savings_prev": "button.solixflow_savings_previous",
+        "savings_current": "button.solixflow_savings_current",
+        "savings_next": "button.solixflow_savings_next",
     }
     cfg = build_dashboard_config(ent_map, hard_max_power_w=7000.0, use_apexcharts=True)
 
@@ -51,18 +56,27 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     assert tmr_charts[0]["span"]["offset"] == "+1d"
     assert tmr_charts[1]["span"]["offset"] == "+1d"
 
-    # Quick Toggles (2x2 button grid) + Euro Savings side-by-side (each half width = 18 of 36)
-    toggles_card = view["sections"][0]["cards"][1]
-    assert toggles_card["type"] == "grid"
-    assert toggles_card["title"] == "Quick Toggles"
-    assert toggles_card["columns"] == 2
-    assert toggles_card["grid_options"]["columns"] == 18
-    assert all(c["type"] == "button" for c in toggles_card["cards"])
+    # Quick Toggles (titled card + 2x2 button grid) + Euro Savings side-by-side (each half width = 18 of 36)
+    toggles_stack = view["sections"][0]["cards"][1]
+    assert toggles_stack["type"] == "vertical-stack"
+    assert toggles_stack["grid_options"]["columns"] == 18
+    assert toggles_stack["cards"][0]["title"] == "Quick Toggles"
+    toggles_grid = toggles_stack["cards"][1]
+    assert toggles_grid["type"] == "grid"
+    assert toggles_grid["columns"] == 2
+    assert all(c["type"] == "button" for c in toggles_grid["cards"])
 
-    savings_card = view["sections"][0]["cards"][2]
-    assert savings_card["type"] == "entities"
-    assert savings_card["title"] == "Euro Savings Summary"
-    assert savings_card["grid_options"]["columns"] == 18
+    savings_stack = view["sections"][0]["cards"][2]
+    assert savings_stack["type"] == "vertical-stack"
+    assert savings_stack["grid_options"]["columns"] == 18
+    # Contains Period selector, compact Prev/Current/Next buttons, and Markdown browser (no duplicate summary below)
+    assert len(savings_stack["cards"]) == 3
+    assert savings_stack["cards"][0]["title"] == "Euro Savings"
+    assert savings_stack["cards"][1]["type"] == "horizontal-stack"
+    assert len(savings_stack["cards"][1]["cards"]) == 3
+    assert all(b["icon_height"] == "14px" for b in savings_stack["cards"][1]["cards"])
+    assert savings_stack["cards"][2]["type"] == "markdown"
+    assert ent_map["savings_browser"] in savings_stack["cards"][2]["content"]
 
 
 def test_dashboard_config_fallback_without_apexcharts() -> None:

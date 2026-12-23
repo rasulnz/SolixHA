@@ -389,15 +389,6 @@ def build_dashboard_config(
             }
         )
 
-    savings_keys = (
-        "expected_savings_today",
-        "savings_today",
-        "savings_week",
-        "savings_month",
-        "savings_year",
-        "savings_total",
-    )
-
     toggle_buttons: list[dict[str, Any]] = []
     toggle_specs = (
         ("no_cooking_tonight", "No Cooking Tonight\n(Resets at midnight)", "mdi:food-takeout-box"),
@@ -424,7 +415,6 @@ def build_dashboard_config(
                 }
             )
 
-    savings_ents = [entity_map[k] for k in savings_keys if k in entity_map]
     section_cards: list[dict[str, Any]] = [
         {
             "type": "vertical-stack",
@@ -435,21 +425,85 @@ def build_dashboard_config(
     if toggle_buttons:
         section_cards.append(
             {
-                "type": "grid",
-                "title": "Quick Toggles",
-                "columns": 2,
-                "square": False,
+                "type": "vertical-stack",
                 "grid_options": {"columns": 18},
-                "cards": toggle_buttons,
+                "cards": [
+                    {
+                        "type": "markdown",
+                        "title": "Quick Toggles",
+                        "content": "Select one active override (mutually exclusive) or re-optimize immediately.",
+                    },
+                    {
+                        "type": "grid",
+                        "columns": 2,
+                        "square": False,
+                        "cards": toggle_buttons,
+                    },
+                ],
             }
         )
-    if savings_ents:
-        section_cards.append(
+    savings_browser_ent = entity_map.get("savings_browser")
+    savings_period_ent = entity_map.get("savings_browse_period")
+    savings_prev_ent = entity_map.get("savings_prev")
+    savings_curr_ent = entity_map.get("savings_current")
+    savings_next_ent = entity_map.get("savings_next")
+
+    if savings_browser_ent and savings_period_ent:
+        savings_stack: list[dict[str, Any]] = [
             {
                 "type": "entities",
-                "title": "Euro Savings Summary",
+                "title": "Euro Savings",
+                "entities": [
+                    {
+                        "entity": savings_period_ent,
+                        "name": "Browse By",
+                    }
+                ],
+            }
+        ]
+        nav_buttons: list[dict[str, Any]] = []
+        for ent_id, label, icon in (
+            (savings_prev_ent, "Previous", "mdi:chevron-left"),
+            (savings_curr_ent, "Current", "mdi:calendar-today"),
+            (savings_next_ent, "Next", "mdi:chevron-right"),
+        ):
+            if ent_id:
+                nav_buttons.append(
+                    {
+                        "type": "button",
+                        "entity": ent_id,
+                        "name": label,
+                        "icon": icon,
+                        "icon_height": "14px",
+                        "show_state": False,
+                        "tap_action": {
+                            "action": "call-service",
+                            "service": "button.press",
+                            "target": {"entity_id": ent_id},
+                        },
+                    }
+                )
+        if nav_buttons:
+            savings_stack.append(
+                {
+                    "type": "horizontal-stack",
+                    "cards": nav_buttons,
+                }
+            )
+        savings_stack.append(
+            {
+                "type": "markdown",
+                "content": (
+                    f"{{{{ state_attr('{savings_browser_ent}', 'summary_md') "
+                    "or 'Loading savings history...' }}"
+                ),
+            }
+        )
+        section_cards.append(
+            {
+                "type": "vertical-stack",
                 "grid_options": {"columns": 18},
-                "entities": savings_ents,
+                "cards": savings_stack,
             }
         )
 

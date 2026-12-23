@@ -17,7 +17,7 @@ It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. 
    - Any large array (`schedule`, `forecast_24h`) **or** per-tick transient attribute (`status_note`, `solve_time_ms`, `total_observations`, `timestamp`) **MUST** stay in `_unrecorded_attributes = frozenset(...)`.
    - Lovelace / ApexCharts reads `extra_state_attributes` live from RAM, while HA Recorder skips writing new `state_attributes` rows to `home-assistant_v2.db` on the SD card.
 2. **Deferred `.storage/` Writes (`coordinator.py`, `const.py`)**:
-   - `_habit_store` (~45 KB) and `_savings_store` (~15 KB, auto-compacted > 400 days) **MUST** flush via `Store.async_delay_save(..., STORAGE_SAVE_DELAY_SECONDS)` (`10800`s = 3 hours) plus `EVENT_HOMEASSISTANT_STOP` shutdown flush. Never call `async_save` on 1-minute or 15-minute ticks.
+   - `_habit_store` (~45 KB) and `_savings_store` (~45 KB for 400 daily buckets + ~1.3 KB/year for permanent `"YYYY-MM"` monthly rollups) **MUST** flush via `Store.async_delay_save(..., STORAGE_SAVE_DELAY_SECONDS)` (`10800`s = 3 hours) plus `EVENT_HOMEASSISTANT_STOP` shutdown flush. Never call `async_save` on 1-minute or 15-minute ticks.
 3. **In-RAM Telemetry & Throttled State Pushes (`coordinator.py`)**:
    - 60-second telemetry (`_bucket_samples`) and intraday chart history (`_today_history`) live strictly in RAM.
    - `Reconstructed Household Load` only writes state updates when smoothed load shifts by `>= 25 W` AND `>= 300 s` have elapsed.
@@ -32,6 +32,7 @@ It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. 
 - `optimizer.py` solves the deterministic multi-period battery LP to exact global optimality (~2–5 ms for 192 slots) via **Exact Convex Piecewise-Linear Dynamic Programming** (infimal convolution of convex Bellman value functions $V_t(e)$ over 1D SoC state $e \in [E_{\min}, E_{\max}]$).
 - **Backward/Forward Consistency**: Any stage-cost rule (such as `ignore_trickle_self_consumption` in Vacation Mode when `net_load_w < min_useful_discharge_w`) **MUST** be applied identically in both `_build_stage_cost_g` (backward pass) and the forward greedy extraction pass — mismatches cause 15-minute pulsing chatter.
 - **Terminal Valuation**: Terminal stored energy at horizon end $T$ is valued using the **last-24h mean price minus `cycle_cost`** (`max(0, terminal_price - cycle_cost) * eta_d`) so midnight energy never receives an artificial degradation-free subsidy over evening peak discharge.
+- **Anti-Chatter Smoothing (`min_switch_gain_eur`, default `€0.015`)**: After exact forward extraction, isolated 1-slot short intervals (`<= 30 min`, e.g., `idle → active → idle` or `active → idle → active` in coarse relay mode where `self_consumption` and `discharge_export` share `"discharge"`) are evaluated via the exact Bellman continuation $V_{t+1}(e)$. If eliminating the blip costs `< min_switch_gain_eur`, the slot is locked and forward extraction re-runs from $t$ onward so SoC/power bounds remain 100% feasible while preventing unprofitable 15-minute relay/inverter wake-up chatter. Set `min_switch_gain_eur=0.0` for pure LP equivalence (e.g., SciPy HiGHS cross-checks).
 
 ### E. Battery- & PV-Aware Habit Learning (`forecaster.py`, `coordinator.py`)
 - P1 smart meters measure **net grid exchange**, not household consumption. Always reconstruct gross household load via `reconstruct_gross_load`:
@@ -53,12 +54,12 @@ It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. 
 | `price_adapter.py` | Nord Pool (15-min `get_price_indices_for_date` EUR/MWh→EUR/kWh) & generic provider tariff/EB/BTW/saldering math | Pure Python |
 | `solar_adapter.py` | Forecast.Solar / Solcast alignment, 3D tilted/azimuth `weather.*` fallback, live solar nowcast | Pure Python |
 | `controller.py` | 4-mode Anker supervisor (`self_consumption`, `idle`, `charge`, `discharge_export`), multi-unit clamping, cooldowns, override detection | Pure Python |
-| `savings.py` | Realized vs counterfactual euro savings (`today`, `week`, `month`, `year`, `total`) + >400d compaction | Pure Python |
+| `savings.py` | Realized vs counterfactual euro savings (`today`, `week`, `month`, `year`, `total`), 400-day daily + permanent `"YYYY-MM"` monthly compaction, & Day/Week/Month/Year browser | Pure Python |
 | `backup.py` | Versioned JSON export & atomic restore (also unwraps HA Diagnostics downloads) | Pure Python |
 | `dashboard.py` | Auto-registered `/solix-optimizer` sidebar Lovelace dashboard (`build_dashboard_config` is pure Python) | Hybrid |
 | `coordinator.py` | `DataUpdateCoordinator`, timers, fast `<15ms` toggle re-solve cache, Nord Pool & Recorder bridges, `build_status_note` | HA Core |
 | `config_flow.py` | 4-step Config Flow + Options Flow (`settings` + `FileSelector` `restore_backup`). Remember to mirror `strings.json` → `translations/en.json`! | HA Core |
-| `sensor.py`, `switch.py`, `number.py`, `button.py`, `diagnostics.py`, `__init__.py` | HA entity platforms, services, and one-click Diagnostics download | HA Core |
+| `sensor.py`, `switch.py`, `number.py`, `button.py`, `select.py`, `diagnostics.py`, `__init__.py` | HA entity platforms, services, and one-click Diagnostics download | HA Core |
 
 ---
 

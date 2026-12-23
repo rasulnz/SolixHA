@@ -69,15 +69,19 @@ class PeriodSummary:
 class SavingsTracker:
     """Tracks realized vs. counterfactual no-battery euro savings across periods.
 
-    Automatically compacts daily buckets older than 400 days into `_archived` so the
-    `.storage/` JSON file stays bounded (~15 KB) forever on Raspberry Pi SD cards
-    while keeping `summary_total()` 100% exact across multi-year operation.
+    SD-card friendly retention:
+    - Keeps exact daily buckets for the last 400 days (~45 KB JSON) so users can browse
+      any individual day or week over the past year+.
+    - Automatically compacts daily buckets older than 400 days into compact `"YYYY-MM"`
+      monthly buckets (~110 bytes/month = ~13 KB per 10 years!) so historical months,
+      years, and lifetime totals stay 100% browsable and exact forever on Raspberry Pi SD cards.
     """
 
     _RETENTION_DAYS = 400
 
     def __init__(self) -> None:
         self._daily: dict[str, DailySavingsBucket] = {}
+        self._monthly: dict[str, DailySavingsBucket] = {}
         self._archived: DailySavingsBucket = DailySavingsBucket()
         self._dirty: bool = False
 
@@ -88,8 +92,19 @@ class SavingsTracker:
     def mark_saved(self) -> None:
         self._dirty = False
 
+    @staticmethod
+    def _add_bucket(target: DailySavingsBucket | PeriodSummary, src: DailySavingsBucket) -> None:
+        target.net_eur += src.net_eur
+        target.gross_eur += src.gross_eur
+        target.degradation_eur += src.degradation_eur
+        target.shadow_simulated_eur += src.shadow_simulated_eur
+        target.charge_kwh += src.charge_kwh
+        target.discharge_kwh += src.discharge_kwh
+        if isinstance(target, DailySavingsBucket):
+            target.intervals += src.intervals
+
     def _compact_old_days(self, ref_date: date) -> None:
-        """Roll daily buckets from prior years (> 400 days old) into `_archived`."""
+        """Roll daily buckets older than 400 days into compact YYYY-MM monthly buckets."""
         cutoff = ref_date - timedelta(days=self._RETENTION_DAYS)
         jan1_this_year = date(ref_date.year, 1, 1)
         safe_cutoff = min(cutoff, jan1_this_year - timedelta(days=1))
@@ -100,13 +115,9 @@ class SavingsTracker:
             except ValueError:
                 continue
             if d <= safe_cutoff:
-                self._archived.net_eur += bucket.net_eur
-                self._archived.gross_eur += bucket.gross_eur
-                self._archived.degradation_eur += bucket.degradation_eur
-                self._archived.shadow_simulated_eur += bucket.shadow_simulated_eur
-                self._archived.charge_kwh += bucket.charge_kwh
-                self._archived.discharge_kwh += bucket.discharge_kwh
-                self._archived.intervals += bucket.intervals
+                month_key = f"{d.year:04d}-{d.month:02d}"
+                m_bucket = self._monthly.setdefault(month_key, DailySavingsBucket())
+                self._add_bucket(m_bucket, bucket)
                 to_archive.append(day_str)
         for k in to_archive:
             del self._daily[k]
@@ -182,12 +193,9 @@ class SavingsTracker:
     ) -> PeriodSummary:
         summary = PeriodSummary()
         if include_archived:
-            summary.net_eur += self._archived.net_eur
-            summary.gross_eur += self._archived.gross_eur
-            summary.degradation_eur += self._archived.degradation_eur
-            summary.shadow_simulated_eur += self._archived.shadow_simulated_eur
-            summary.charge_kwh += self._archived.charge_kwh
-            summary.discharge_kwh += self._archived.discharge_kwh
+            self._add_bucket(summary, self._archived)
+            for m_bucket in self._monthly.values():
+                self._add_bucket(summary, m_bucket)
         for day_str, bucket in self._daily.items():
             try:
                 d = date.fromisoformat(day_str)
@@ -197,12 +205,30 @@ class SavingsTracker:
                 continue
             if end_date is not None and d > end_date:
                 continue
-            summary.net_eur += bucket.net_eur
-            summary.gross_eur += bucket.gross_eur
-            summary.degradation_eur += bucket.degradation_eur
-            summary.shadow_simulated_eur += bucket.shadow_simulated_eur
-            summary.charge_kwh += bucket.charge_kwh
-            summary.discharge_kwh += bucket.discharge_kwh
+            self._add_bucket(summary, bucket)
+        return summary
+
+    def _aggregate_month(self, year: int, month: int) -> PeriodSummary:
+        """Aggregate a specific calendar month across both daily and compacted monthly buckets."""
+        summary = PeriodSummary()
+        month_key = f"{year:04d}-{month:02d}"
+        if month_key in self._monthly:
+            self._add_bucket(summary, self._monthly[month_key])
+        for day_str, bucket in self._daily.items():
+            if day_str.startswith(month_key):
+                self._add_bucket(summary, bucket)
+        return summary
+
+    def _aggregate_year(self, year: int) -> PeriodSummary:
+        """Aggregate a specific calendar year across both daily and compacted monthly buckets."""
+        summary = PeriodSummary()
+        prefix = f"{year:04d}-"
+        for m_key, m_bucket in self._monthly.items():
+            if m_key.startswith(prefix):
+                self._add_bucket(summary, m_bucket)
+        for day_str, bucket in self._daily.items():
+            if day_str.startswith(prefix):
+                self._add_bucket(summary, bucket)
         return summary
 
     def summary_today(self, ref_date: date) -> PeriodSummary:
@@ -215,20 +241,199 @@ class SavingsTracker:
         return self._aggregate_range(monday, sunday)
 
     def summary_month(self, ref_date: date) -> PeriodSummary:
-        first_day = ref_date.replace(day=1)
-        return self._aggregate_range(first_day, ref_date)
+        return self._aggregate_month(ref_date.year, ref_date.month)
 
     def summary_year(self, ref_date: date) -> PeriodSummary:
-        jan1 = date(ref_date.year, 1, 1)
-        return self._aggregate_range(jan1, ref_date)
+        return self._aggregate_year(ref_date.year)
 
     def summary_total(self) -> PeriodSummary:
         return self._aggregate_range(None, None, include_archived=True)
+
+    def earliest_date(self) -> date | None:
+        """Return the earliest calendar date with recorded savings data, or None if empty."""
+        earliest: date | None = None
+        for day_str, bucket in self._daily.items():
+            if bucket.intervals <= 0 and bucket.net_eur == 0.0 and bucket.shadow_simulated_eur == 0.0:
+                continue
+            try:
+                d = date.fromisoformat(day_str)
+            except ValueError:
+                continue
+            if earliest is None or d < earliest:
+                earliest = d
+        for month_str, bucket in self._monthly.items():
+            if bucket.intervals <= 0 and bucket.net_eur == 0.0 and bucket.shadow_simulated_eur == 0.0:
+                continue
+            try:
+                d = date.fromisoformat(f"{month_str}-01")
+            except ValueError:
+                continue
+            if earliest is None or d < earliest:
+                earliest = d
+        return earliest
+
+    def max_browse_offset(self, ref_date: date, period: str = "day") -> int:
+        """Maximum allowed backward offset so users cannot browse before recorded data."""
+        earliest = self.earliest_date()
+        if earliest is None or earliest >= ref_date:
+            return 0
+        p = period.lower()
+        if p == "day":
+            return min(self._RETENTION_DAYS, max(0, (ref_date - earliest).days))
+        if p == "week":
+            cur_mon = ref_date - timedelta(days=ref_date.weekday())
+            ear_mon = earliest - timedelta(days=earliest.weekday())
+            return min(57, max(0, (cur_mon - ear_mon).days // 7))
+        if p == "month":
+            cur_m = ref_date.year * 12 + (ref_date.month - 1)
+            ear_m = earliest.year * 12 + (earliest.month - 1)
+            return max(0, cur_m - ear_m)
+        if p == "year":
+            return max(0, ref_date.year - earliest.year)
+        return 0
+
+    def browse_period(
+        self,
+        ref_date: date,
+        period: str = "day",
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Return browsable savings summary & recent breakdown for Day/Week/Month/Year + offset."""
+        p = period.lower() if period.lower() in ("day", "week", "month", "year") else "day"
+        max_off = self.max_browse_offset(ref_date, p)
+        off = max(0, min(int(offset), max_off))
+        earliest = self.earliest_date()
+        recent: list[dict[str, Any]] = []
+
+        if p == "day":
+            target = ref_date - timedelta(days=off)
+            if off == 0:
+                label = f"Today ({target.strftime('%a %d %b %Y')})"
+            elif off == 1:
+                label = f"Yesterday ({target.strftime('%a %d %b %Y')})"
+            else:
+                label = target.strftime("%a %d %b %Y")
+            summary = self._aggregate_range(target, target)
+            for k in range(7):
+                d = target - timedelta(days=k)
+                if k > 0 and (earliest is None or d < earliest):
+                    break
+                s = self._aggregate_range(d, d)
+                r_lbl = (
+                    "Today"
+                    if d == ref_date
+                    else ("Yesterday" if d == ref_date - timedelta(days=1) else d.strftime("%a %d %b"))
+                )
+                recent.append({"label": r_lbl, "summary": s})
+        elif p == "week":
+            cur_mon = ref_date - timedelta(days=ref_date.weekday())
+            ear_mon = (earliest - timedelta(days=earliest.weekday())) if earliest else None
+            mon = cur_mon - timedelta(weeks=off)
+            sun = mon + timedelta(days=6)
+            iso_w = mon.isocalendar()[1]
+            span = f"W{iso_w:02d} · {mon.strftime('%d %b')}–{sun.strftime('%d %b %Y')}"
+            label = f"This Week ({span})" if off == 0 else (f"Last Week ({span})" if off == 1 else span)
+            summary = self._aggregate_range(mon, sun)
+            for k in range(4):
+                w_mon = mon - timedelta(weeks=k)
+                if k > 0 and (ear_mon is None or w_mon < ear_mon):
+                    break
+                w_sun = w_mon + timedelta(days=6)
+                w_num = w_mon.isocalendar()[1]
+                s = self._aggregate_range(w_mon, w_sun)
+                recent.append(
+                    {"label": f"W{w_num:02d} ({w_mon.strftime('%d %b')}–{w_sun.strftime('%d %b')})", "summary": s}
+                )
+        elif p == "month":
+            total_m = (ref_date.year * 12 + (ref_date.month - 1)) - off
+            ear_m = (earliest.year * 12 + (earliest.month - 1)) if earliest else None
+            y, m0 = divmod(total_m, 12)
+            m = m0 + 1
+            m_name = date(y, m, 1).strftime("%B %Y")
+            label = f"This Month ({m_name})" if off == 0 else (f"Last Month ({m_name})" if off == 1 else m_name)
+            summary = self._aggregate_month(y, m)
+            for k in range(6):
+                tm = total_m - k
+                if k > 0 and (ear_m is None or tm < ear_m):
+                    break
+                ry, rm0 = divmod(tm, 12)
+                rm = rm0 + 1
+                s = self._aggregate_month(ry, rm)
+                recent.append({"label": date(ry, rm, 1).strftime("%b %Y"), "summary": s})
+        else:  # year
+            y = ref_date.year - off
+            label = f"This Year ({y})" if off == 0 else (f"Last Year ({y})" if off == 1 else str(y))
+            summary = self._aggregate_year(y)
+            for k in range(5):
+                ry = y - k
+                if k > 0 and (earliest is None or ry < earliest.year):
+                    break
+                s = self._aggregate_year(ry)
+                recent.append({"label": str(ry), "summary": s})
+
+        return {
+            "period": p,
+            "offset": off,
+            "max_offset": max_off,
+            "label": label,
+            "summary": summary,
+            "recent": recent,
+        }
+
+    def format_browse_markdown(
+        self,
+        ref_date: date,
+        period: str = "day",
+        offset: int = 0,
+        shadow_mode: bool = False,
+    ) -> str:
+        """Format a compact Lovelace Markdown summary + recent history table (stored in RAM only)."""
+        data = self.browse_period(ref_date, period=period, offset=offset)
+        s: PeriodSummary = data["summary"]
+        show_shadow = shadow_mode or s.shadow_simulated_eur > 0.005 or any(
+            r["summary"].shadow_simulated_eur > 0.005 for r in data["recent"]
+        )
+
+        lines = [
+            f"### {data['label']}",
+            (
+                f"**Net Savings:** `€{s.net_eur:.2f}` · "
+                f"Gross: `€{s.gross_eur:.2f}` · "
+                f"Degradation: `€{s.degradation_eur:.2f}`"
+            ),
+            (
+                f"**Battery Cycled:** Charged `{s.charge_kwh:.2f} kWh` · "
+                f"Discharged `{s.discharge_kwh:.2f} kWh`"
+                + (f" · Shadow Sim: `€{s.shadow_simulated_eur:.2f}`" if show_shadow else "")
+            ),
+            "",
+        ]
+        if show_shadow:
+            lines.append("| Period | Net € | Shadow € | Cycled kWh |")
+            lines.append("| :--- | ---: | ---: | ---: |")
+            for row in data["recent"]:
+                rs: PeriodSummary = row["summary"]
+                cycled = rs.charge_kwh + rs.discharge_kwh
+                lines.append(
+                    f"| {row['label']} | €{rs.net_eur:.2f} | €{rs.shadow_simulated_eur:.2f} | {cycled:.1f} |"
+                )
+        else:
+            lines.append("| Period | Net € | Gross € | Cycled kWh |")
+            lines.append("| :--- | ---: | ---: | ---: |")
+            for row in data["recent"]:
+                rs = row["summary"]
+                cycled = rs.charge_kwh + rs.discharge_kwh
+                lines.append(
+                    f"| {row['label']} | €{rs.net_eur:.2f} | €{rs.gross_eur:.2f} | {cycled:.1f} |"
+                )
+        return "\n".join(lines)
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
             "daily": {k: v.to_dict() for k, v in sorted(self._daily.items())},
         }
+        if self._monthly:
+            out["monthly"] = {k: v.to_dict() for k, v in sorted(self._monthly.items())}
         if self._archived.intervals > 0:
             out["archived"] = self._archived.to_dict()
         return out
@@ -239,11 +444,19 @@ class SavingsTracker:
         daily_raw = data.get("daily", {})
         if not isinstance(daily_raw, dict):
             raise ValueError("Savings 'daily' must be a dict")
-        parsed: dict[str, DailySavingsBucket] = {}
+        parsed_daily: dict[str, DailySavingsBucket] = {}
         for day_str, bucket_raw in daily_raw.items():
-            # Validate ISO date key
             date.fromisoformat(str(day_str))
-            parsed[str(day_str)] = DailySavingsBucket.from_dict(bucket_raw)
-        self._daily = parsed
+            parsed_daily[str(day_str)] = DailySavingsBucket.from_dict(bucket_raw)
+
+        parsed_monthly: dict[str, DailySavingsBucket] = {}
+        monthly_raw = data.get("monthly", {})
+        if isinstance(monthly_raw, dict):
+            for month_str, bucket_raw in monthly_raw.items():
+                date.fromisoformat(f"{month_str}-01")
+                parsed_monthly[str(month_str)] = DailySavingsBucket.from_dict(bucket_raw)
+
+        self._daily = parsed_daily
+        self._monthly = parsed_monthly
         self._archived = DailySavingsBucket.from_dict(data.get("archived", {}))
         self._dirty = False

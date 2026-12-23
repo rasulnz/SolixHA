@@ -26,6 +26,7 @@ from .const import (
     DEFAULT_MAX_SOC_PCT,
     DEFAULT_MIN_PROFIT_MARGIN_EUR_KWH,
     DEFAULT_MIN_SOC_PCT,
+    DEFAULT_MIN_SWITCH_GAIN_EUR,
     DEFAULT_ROUND_TRIP_EFFICIENCY,
 )
 
@@ -49,6 +50,7 @@ class BatteryConfig:
     max_soc_pct: float = DEFAULT_MAX_SOC_PCT
     degradation_cost_eur_kwh: float = DEFAULT_DEGRADATION_COST_EUR_KWH
     min_profit_margin_eur_kwh: float = DEFAULT_MIN_PROFIT_MARGIN_EUR_KWH
+    min_switch_gain_eur: float = DEFAULT_MIN_SWITCH_GAIN_EUR
     allow_grid_export: bool = True
     min_useful_discharge_w: float = 0.0  # >0 in Vacation Mode to skip tiny trickle self-consumption
 
@@ -67,6 +69,8 @@ class BatteryConfig:
             raise ValueError("degradation_cost_eur_kwh must be >= 0")
         if self.min_profit_margin_eur_kwh < 0:
             raise ValueError("min_profit_margin_eur_kwh must be >= 0")
+        if self.min_switch_gain_eur < 0:
+            raise ValueError("min_switch_gain_eur must be >= 0")
 
         # Clamp charge/discharge power to hardware connection-group guardrail
         hard_limit = self.hard_max_power_w
@@ -159,6 +163,7 @@ def apply_temperature_derating(
         max_soc_pct=battery.max_soc_pct,
         degradation_cost_eur_kwh=battery.degradation_cost_eur_kwh,
         min_profit_margin_eur_kwh=battery.min_profit_margin_eur_kwh,
+        min_switch_gain_eur=battery.min_switch_gain_eur,
         allow_grid_export=battery.allow_grid_export,
         min_useful_discharge_w=battery.min_useful_discharge_w,
     )

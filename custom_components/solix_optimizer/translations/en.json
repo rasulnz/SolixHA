@@ -3,157 +3,207 @@
     "step": {
       "user": {
         "title": "Step 1 of 4: Meters, Anker Battery & Electricity Prices",
-        "description": "Connect your smart meter (P1), official Anker SOLIX sensors, and dynamic electricity prices (Nord Pool NL or any Energy Provider sensor). Optional fields can be left blank.",
+        "description": "Select your 4 core sensors below. Energy Provider fees/taxes and optional extra sensors are neatly tucked into the collapsed sections below.",
         "data": {
           "p1_net_power_entity": "P1 Meter Net Grid Power Sensor",
-          "p1_import_power_entity": "P1 Meter Import Power Sensor (optional)",
-          "p1_export_power_entity": "P1 Meter Export Power Sensor (optional)",
           "battery_soc_entities": "Anker Battery SoC Sensor(s) (%)",
           "battery_power_entities": "Anker Battery AC Power Sensor(s)",
-          "battery_charge_power_entities": "Anker Separate AC Charge Power Sensor(s) (optional)",
-          "battery_discharge_power_entities": "Anker Separate AC Discharge Power Sensor(s) (optional)",
-          "battery_temperature_entity": "Anker Battery Temperature Sensor (optional, outdoor use)",
-          "invert_battery_power_sign": "Invert Anker battery power sign",
-          "price_buy_entity": "Electricity Price Sensor (Nord Pool / Energy Provider)",
-          "price_sell_entity": "Separate Feed-In / Sell Price Sensor (optional)",
-          "pricing_mode": "How to calculate all-in Buy & Sell prices",
-          "vat_rate": "VAT / BTW Rate",
-          "energy_tax_ex_vat": "Dutch Energiebelasting (ex BTW)",
-          "buy_fee_ex_vat": "Energy Provider Buy Markup Fee (ex BTW)",
-          "sell_fee_ex_vat": "Energy Provider Feed-In / Sell Fee (ex BTW)",
-          "apply_vat_to_sell": "Apply VAT / BTW to feed-in price",
-          "saldering_enabled": "Net-metering (Saldering) enabled",
-          "sell_sensor_is_ex_vat": "Sell sensor reports ex-BTW prices (only for separate_all_in)",
-          "sell_sensor_extra_fee": "Extra sell fee to subtract (only for separate_all_in)"
+          "price_buy_entity": "Electricity Price Sensor (Nord Pool / Energy Provider)"
         },
         "data_description": {
-          "p1_net_power_entity": "Your smart meter net power in W/kW (e.g. HomeWizard P1 or DSMR). Positive = importing from grid, negative = exporting.",
-          "p1_import_power_entity": "Leave blank if you selected a single Net Grid Power sensor above. Only needed if your P1 meter splits import and export into two sensors.",
-          "p1_export_power_entity": "Leave blank if you selected a single Net Grid Power sensor above.",
-          "battery_soc_entities": "Select your Anker SOLIX State of Charge (%) sensor. Add 2+ sensors if you expand to multiple Anker batteries later.",
-          "battery_power_entities": "Anker AC power sensor (+ when charging, - when discharging). Used to separate battery cycles from your true household habit load.",
-          "battery_charge_power_entities": "Leave blank if you selected a signed Anker AC Power sensor above. Use only if your integration splits AC charge and discharge.",
-          "battery_discharge_power_entities": "Leave blank if you selected a signed Anker AC Power sensor above.",
-          "battery_temperature_entity": "Optional: for outdoor batteries in Dutch winters. Automatically derates cold-weather LFP charge speed and usable capacity below 15°C.",
-          "invert_battery_power_sign": "Turn ON only if your battery power sensor reports positive values when discharging (default OFF matches official Anker SOLIX).",
-          "price_buy_entity": "Pick Nord Pool NL Current Price (auto-fetches 15-min prices!) or any dynamic Energy Provider price sensor (ENTSO-E, ANWB, Tibber, Zonneplan).",
-          "price_sell_entity": "Leave blank when using Nord Pool. Only needed if your Energy Provider gives a separate feed-in price sensor.",
-          "pricing_mode": "Use 'spot_formula' for Nord Pool (adds Dutch EB + Energy Provider fees + 21% BTW). Use 'buy_all_in_derived_sell' if your sensor is already all-in.",
-          "vat_rate": "Dutch BTW as a decimal: 0.21 = 21%.",
-          "energy_tax_ex_vat": "Dutch Energiebelasting per kWh BEFORE BTW (check your annual energy contract, e.g. 0.1088 €/kWh).",
-          "buy_fee_ex_vat": "Your Energy Provider's purchase markup (inkoopvergoeding) per kWh BEFORE BTW (e.g. ~0.015–0.0182 €/kWh).",
-          "sell_fee_ex_vat": "Your Energy Provider's feed-in fee (terugleverkosten) per kWh BEFORE BTW (e.g. ~0.015 €/kWh, or 0 if waived).",
-          "apply_vat_to_sell": "Keep ON if your contract applies 21% BTW on feed-in prices.",
-          "saldering_enabled": "Keep ON while Dutch net-metering (saldering) applies to your contract; turn OFF if you are a net annual exporter or post-saldering.",
-          "sell_sensor_is_ex_vat": "Ignore when using Nord Pool. Only applies if you selected a separate Sell Price sensor that excludes 21% BTW.",
-          "sell_sensor_extra_fee": "Ignore when using Nord Pool. Only applies if you selected a separate Sell Price sensor that hasn't deducted provider fees."
+          "p1_net_power_entity": "Smart meter net power in W/kW (e.g. HomeWizard P1 / DSMR). Positive = importing, negative = exporting.",
+          "battery_soc_entities": "Anker SOLIX State of Charge (%) sensor. Add 2+ sensors if you expand to multiple batteries.",
+          "battery_power_entities": "Anker AC power sensor (+ charging, - discharging) so battery cycles don't distort your household habit baseline.",
+          "price_buy_entity": "Pick Nord Pool NL Current Price (auto-fetches 15-min prices!) or any dynamic Energy Provider price sensor."
+        },
+        "sections": {
+          "tariff_options": {
+            "name": "Energy Provider Fees, Taxes & VAT (Dutch Defaults Pre-Filled)",
+            "description": "Adjust Energy Provider fees, annual Dutch Energiebelasting, 21% BTW, and Saldering.",
+            "data": {
+              "pricing_mode": "How to calculate all-in Buy & Sell prices",
+              "vat_rate": "VAT / BTW Rate",
+              "energy_tax_ex_vat": "Dutch Energiebelasting (ex BTW)",
+              "buy_fee_ex_vat": "Energy Provider Buy Markup Fee (ex BTW)",
+              "sell_fee_ex_vat": "Energy Provider Feed-In / Sell Fee (ex BTW)",
+              "apply_vat_to_sell": "Apply VAT / BTW to feed-in price",
+              "saldering_enabled": "Net-metering (Saldering) enabled"
+            },
+            "data_description": {
+              "pricing_mode": "Use 'spot_formula' for Nord Pool (adds Dutch EB + Energy Provider fees + 21% BTW).",
+              "vat_rate": "Dutch BTW as a decimal: 0.21 = 21%.",
+              "energy_tax_ex_vat": "Dutch Energiebelasting per kWh BEFORE BTW (e.g. 0.1088 €/kWh).",
+              "buy_fee_ex_vat": "Energy Provider purchase markup (inkoopvergoeding) BEFORE BTW (e.g. 0.015 €/kWh).",
+              "sell_fee_ex_vat": "Energy Provider feed-in fee (terugleverkosten) BEFORE BTW (e.g. 0.015 €/kWh, or 0 if waived).",
+              "apply_vat_to_sell": "Keep ON if 21% BTW applies to feed-in prices.",
+              "saldering_enabled": "Keep ON while Dutch net-metering (saldering) applies; turn OFF if net annual exporter or post-saldering."
+            }
+          },
+          "advanced_sensors": {
+            "name": "Advanced Sensor Options (Split P1, Outdoor Temperature, Separate Sell)",
+            "description": "Only needed if your P1 or Anker splits import/export into separate sensors, or if your battery is outdoors.",
+            "data": {
+              "p1_import_power_entity": "P1 Import Power Sensor (optional)",
+              "p1_export_power_entity": "P1 Export Power Sensor (optional)",
+              "battery_charge_power_entities": "Anker Separate AC Charge Power Sensor(s)",
+              "battery_discharge_power_entities": "Anker Separate AC Discharge Power Sensor(s)",
+              "battery_temperature_entity": "Anker Battery Temperature Sensor (outdoor use)",
+              "invert_battery_power_sign": "Invert Anker battery power sign",
+              "price_sell_entity": "Separate Feed-In / Sell Price Sensor",
+              "sell_sensor_is_ex_vat": "Sell sensor reports ex-BTW prices",
+              "sell_sensor_extra_fee": "Extra sell fee to subtract"
+            },
+            "data_description": {
+              "p1_import_power_entity": "Leave blank if you selected a single Net Grid Power sensor above.",
+              "p1_export_power_entity": "Leave blank if you selected a single Net Grid Power sensor above.",
+              "battery_charge_power_entities": "Leave blank if you selected a signed Anker AC Power sensor above.",
+              "battery_discharge_power_entities": "Leave blank if you selected a signed Anker AC Power sensor above.",
+              "battery_temperature_entity": "Optional: for outdoor batteries in Dutch winters. Automatically derates LFP charge speed and capacity below 15°C.",
+              "invert_battery_power_sign": "Turn ON only if your battery sensor is positive when discharging (default OFF for official Anker SOLIX).",
+              "price_sell_entity": "Leave blank when using Nord Pool.",
+              "sell_sensor_is_ex_vat": "Only applies to 'separate_all_in' mode.",
+              "sell_sensor_extra_fee": "Only applies to 'separate_all_in' mode."
+            }
+          }
         }
       },
       "solar": {
-        "title": "Step 2 of 4: Solar Production & Sunlight Forecast",
-        "description": "Connect your Anker SOLIX solar power sensor and a solar/weather forecast so the optimizer leaves battery room for free sunshine.",
+        "title": "Step 2 of 4: Solar Production & Forecast",
+        "description": "Optional: connect your Anker solar power sensor and Forecast.Solar / Solcast, or expand the Weather Fallback section below.",
         "data": {
           "pv_power_entity": "Live Solar Production Power Sensor (optional)",
-          "pv_coupling_mode": "How Solar Panels Are Wired",
-          "solar_forecast_entity": "Solar Forecast Sensor — Forecast.Solar / Solcast (optional)",
-          "weather_fallback_entity": "Fallback Weather Entity (optional)",
-          "pv_peak_kwp": "Solar Panel Total Peak Power (kWp)",
-          "pv_tilt_deg": "Roof / Panel Tilt Angle (°)",
-          "pv_azimuth_deg": "Panel Orientation / Azimuth (°)"
+          "solar_forecast_entity": "Solar Forecast Sensor — Forecast.Solar / Solcast (optional)"
         },
         "data_description": {
-          "pv_power_entity": "Select your Anker SOLIX solar power sensor (no inverter Modbus needed). Used to keep household habit load accurate on sunny days.",
-          "pv_coupling_mode": "Choose 'ac_coupled' if your roof solar inverter is on its own circuit (separate from Anker). Choose 'dc_coupled_in_anker' only if panels plug directly into the Solarbank.",
-          "solar_forecast_entity": "Recommended: HA's built-in Forecast.Solar or Solcast sensor for accurate 48h PV watt predictions.",
-          "weather_fallback_entity": "Used automatically if no Solar Forecast sensor is selected above (estimates solar from hourly cloud coverage + sun elevation).",
-          "pv_peak_kwp": "Your roof solar array size in kWp (e.g. 4.0 for ten 400 W panels). Used by the weather fallback.",
-          "pv_tilt_deg": "Roof pitch angle in degrees (default 35° for typical Dutch pitched roof; 0° = flat).",
-          "pv_azimuth_deg": "Compass direction panels face: 180° = due South (default, highest yield), 90° = East, 270° = West."
+          "pv_power_entity": "Your Anker SOLIX solar power sensor (no inverter Modbus needed).",
+          "solar_forecast_entity": "Recommended: HA's built-in Forecast.Solar or Solcast sensor for 48h PV predictions."
+        },
+        "sections": {
+          "weather_fallback": {
+            "name": "Weather Fallback & Roof Geometry (Optional)",
+            "description": "Used automatically if no Forecast.Solar / Solcast sensor is configured above.",
+            "data": {
+              "weather_fallback_entity": "Fallback Weather Entity",
+              "pv_peak_kwp": "Solar Panel Total Peak Power (kWp)",
+              "pv_tilt_deg": "Roof / Panel Tilt Angle (°)",
+              "pv_azimuth_deg": "Panel Orientation / Azimuth (°)",
+              "pv_coupling_mode": "How Solar Panels Are Wired"
+            },
+            "data_description": {
+              "weather_fallback_entity": "Estimates solar from hourly cloud coverage + sun position.",
+              "pv_peak_kwp": "Roof array peak size in kWp (e.g. 3.8 kWp).",
+              "pv_tilt_deg": "Roof pitch angle in degrees (default 35° for Dutch pitched roof).",
+              "pv_azimuth_deg": "Compass direction panels face: 180° = due South (default), 90° = East, 270° = West.",
+              "pv_coupling_mode": "'ac_coupled' for a separate roof solar inverter (default); 'dc_coupled_in_anker' only if panels plug into the Solarbank."
+            }
+          }
         }
       },
       "battery": {
-        "title": "Step 3 of 4: Battery Limits, Guardrails & Habit Learning",
-        "description": "Configure your Anker SOLIX capacity, circuit power guardrails (3,500 W per independent connection group), economics, and habit learning window.",
+        "title": "Step 3 of 4: Battery Capacity & Power Limits",
+        "description": "Set your battery capacity, independent Anker connection groups (1 = max 3,500 W; 2 = max 7,000 W), and power limits. Fine-tuning economics, toggles, and cold derating are tucked below.",
         "data": {
           "capacity_kwh": "Total Usable Battery Capacity (kWh)",
           "connection_groups": "Independent Anker Connection Groups",
-          "max_power_per_unit_w": "Hardware Guardrail per Connection Group (W)",
           "max_charge_power_w": "Max AC Charge Power (W)",
           "max_discharge_power_w": "Max AC Discharge Power (W)",
-          "round_trip_efficiency": "AC-to-AC Round-Trip Efficiency",
           "min_soc_pct": "Minimum Reserve SoC (%)",
-          "max_soc_pct": "Maximum Charge SoC (%)",
-          "degradation_cost_eur_kwh": "Battery Cycle Degradation Cost (€/kWh)",
-          "min_profit_margin_eur_kwh": "Extra Minimum Profit Margin (€/kWh)",
-          "habit_window_weeks": "Habit Learning Rolling Window (weeks)",
-          "no_cooking_start_hour": "'No Cooking Tonight' Start Hour (0–23)",
-          "no_cooking_end_hour": "'No Cooking Tonight' End Hour (0–23)",
-          "no_cooking_reduction_w": "'No Cooking Tonight' Load Reduction (W)",
-          "away_scale_factor": "'Away Today' Load Scale Factor",
-          "vacation_baseload_w": "'Vacation Mode' Flat Baseload (W)",
-          "vacation_min_discharge_w": "'Vacation Mode' Min Useful Discharge (W)",
-          "cold_derating_start_c": "Cold Derating Start Temperature (°C)",
-          "cold_charge_factor_5c": "Cold Charge Speed Factor at 5°C",
-          "cold_charge_factor_0c": "Cold Charge Speed Factor at 0°C",
-          "cold_discharge_factor_0c": "Cold Discharge Speed Factor at 0°C",
-          "cold_capacity_factor_0c": "Cold Usable Capacity Factor at 0°C",
           "allow_grid_export": "Allow Profitable Grid Export Arbitrage (Sell to Grid)"
         },
         "data_description": {
-          "capacity_kwh": "7.0 kWh for one Anker SOLIX Max AC (change to 14.0 kWh if you add a 2nd unit later).",
-          "connection_groups": "Number of Anker batteries on separate 16A AC circuits: 1 = max 3,500 W; 2 = max 7,000 W.",
-          "max_power_per_unit_w": "Safety ceiling per single Anker SOLIX Max AC circuit (default 3,500 W). SolixFlow will never command a unit above this limit.",
-          "max_charge_power_w": "Your preferred max AC charging speed (can also be adjusted live from the dashboard slider).",
-          "max_discharge_power_w": "Your preferred max AC discharging speed (can also be adjusted live from the dashboard slider).",
-          "round_trip_efficiency": "Typical AC-to-AC efficiency is 0.88 (88%). Higher losses require larger price spreads before charging.",
-          "min_soc_pct": "Battery will never intentionally discharge below this reserve % (protects LFP battery health).",
-          "max_soc_pct": "Maximum charge target (usually 100% for LFP batteries).",
-          "degradation_cost_eur_kwh": "Wear cost per kWh cycled (default €0.04/kWh). Prevents cycling the battery for tiny 1–2 cent spreads.",
-          "min_profit_margin_eur_kwh": "Optional extra profit hurdle on top of efficiency loss and degradation (default €0.00).",
-          "habit_window_weeks": "Default 4 weeks (28 days): ~60% weight from the last 4 occurrences of each weekday — smooths weekly noise while adapting to Dutch seasons.",
-          "no_cooking_start_hour": "Evening window start when you toggle 'No Cooking Tonight (Takeout)' (default 17 = 17:00).",
-          "no_cooking_end_hour": "Evening window end for 'No Cooking Tonight' (default 20 = 20:00).",
-          "no_cooking_reduction_w": "Average watts subtracted during the cooking window (500 W × 3 h = 1.5 kWh).",
-          "away_scale_factor": "Multiplier applied to today's forecast when 'Away Today' is toggled ON (0.40 = 40% of normal usage).",
-          "vacation_baseload_w": "Expected constant standby load (fridge, router, Pi) while Vacation Mode is ON (default 150 W).",
-          "vacation_min_discharge_w": "In Vacation Mode, skips trickle discharges below this wattage (default 300 W) to avoid low-load inverter losses and wear.",
-          "cold_derating_start_c": "Outdoor battery temperature below which cold derating starts (default 15°C).",
-          "cold_charge_factor_5c": "Fraction of max charge power available at 5°C (default 0.45 = 45%).",
-          "cold_charge_factor_0c": "Fraction of max charge power available at 0°C (default 0.10 = 10%).",
-          "cold_discharge_factor_0c": "Fraction of max discharge power available at 0°C (default 0.80 = 80%).",
-          "cold_capacity_factor_0c": "Fraction of usable battery capacity available at 0°C (default 0.88 = 88%).",
-          "allow_grid_export": "When ON, sells surplus battery energy back to the grid at peak prices whenever net profit beats RTE + degradation."
+          "capacity_kwh": "7.0 kWh for one Anker SOLIX Max AC (14.0 kWh for two).",
+          "connection_groups": "Anker units on separate 16A circuits: 1 = 3,500 W max; 2 = 7,000 W max.",
+          "max_charge_power_w": "Max AC charging speed (W) — also adjustable live from device controls.",
+          "max_discharge_power_w": "Max AC discharging speed (W) — also adjustable live from device controls.",
+          "min_soc_pct": "Battery will never intentionally discharge below this reserve %.",
+          "allow_grid_export": "When ON, sells surplus battery energy to the grid at peak prices when net profit beats RTE + degradation."
+        },
+        "sections": {
+          "advanced_battery": {
+            "name": "Advanced Economics, Habit Window, Toggles & Outdoor Cold Derating",
+            "description": "Pre-tuned for Anker SOLIX Max AC LFP cells and Dutch seasons — expand only if you want to customize.",
+            "data": {
+              "max_power_per_unit_w": "Hardware Guardrail per Connection Group (W)",
+              "round_trip_efficiency": "AC-to-AC Round-Trip Efficiency",
+              "max_soc_pct": "Maximum Charge SoC (%)",
+              "degradation_cost_eur_kwh": "Battery Cycle Degradation Cost (€/kWh)",
+              "min_profit_margin_eur_kwh": "Extra Minimum Profit Margin (€/kWh)",
+              "min_switch_gain_eur": "Anti-Chatter Min Gain for 15-Min Blips (€)",
+              "habit_window_weeks": "Habit Learning Rolling Window (weeks)",
+              "no_cooking_start_hour": "'No Cooking Tonight' Start Hour (0–23)",
+              "no_cooking_end_hour": "'No Cooking Tonight' End Hour (0–23)",
+              "no_cooking_reduction_w": "'No Cooking Tonight' Load Reduction (W)",
+              "away_scale_factor": "'Away Today' Load Scale Factor",
+              "vacation_baseload_w": "'Vacation Mode' Flat Baseload (W)",
+              "vacation_min_discharge_w": "'Vacation Mode' Min Useful Discharge (W)",
+              "cold_derating_start_c": "Cold Derating Start Temperature (°C)",
+              "cold_charge_factor_5c": "Cold Charge Speed Factor at 5°C",
+              "cold_charge_factor_0c": "Cold Charge Speed Factor at 0°C",
+              "cold_discharge_factor_0c": "Cold Discharge Speed Factor at 0°C",
+              "cold_capacity_factor_0c": "Cold Usable Capacity Factor at 0°C"
+            },
+            "data_description": {
+              "max_power_per_unit_w": "Safety ceiling per single Anker Max AC circuit (default 3,500 W).",
+              "round_trip_efficiency": "Typical AC-to-AC efficiency is 0.88 (88%).",
+              "max_soc_pct": "Maximum charge target (default 100%).",
+              "degradation_cost_eur_kwh": "Wear cost per kWh cycled (default €0.04/kWh). Prevents cycling for tiny spreads.",
+              "min_profit_margin_eur_kwh": "Optional extra arbitrage margin hurdle (€/kWh).",
+              "min_switch_gain_eur": "Suppresses isolated 15-minute Idle↔Active mode flips worth less than this amount (default €0.015) to reduce inverter relay wear and wake-up losses. Set 0 to disable.",
+              "habit_window_weeks": "Default 4 weeks (28 days): ~60% weight from the last 4 occurrences of each weekday — smooths weekly noise while adapting to Dutch seasons.",
+              "no_cooking_start_hour": "Start hour (default 17 = 17:00).",
+              "no_cooking_end_hour": "End hour (default 20 = 20:00).",
+              "no_cooking_reduction_w": "Watts subtracted during cooking window (default 500 W).",
+              "away_scale_factor": "Load multiplier for 'Away Today' (default 0.40 = 40%).",
+              "vacation_baseload_w": "Flat standby load in Vacation Mode (default 150 W).",
+              "vacation_min_discharge_w": "Skips trickle discharges below this wattage in Vacation Mode (default 300 W).",
+              "cold_derating_start_c": "Temperature below which Anker LFP cold derating begins (default 15°C).",
+              "cold_charge_factor_5c": "Charge power multiplier at 5°C (default 0.45 = 45%).",
+              "cold_charge_factor_0c": "Charge power multiplier at 0°C (default 0.10 = 10%).",
+              "cold_discharge_factor_0c": "Discharge power multiplier at 0°C (default 0.80 = 80%).",
+              "cold_capacity_factor_0c": "Usable capacity multiplier at 0°C (default 0.88 = 88%)."
+            }
+          }
         }
       },
       "control": {
-        "title": "Step 4 of 4: Anker Battery Control (Optional in Shadow Mode)",
-        "description": "Shadow Mode defaults to ON so SolixFlow can safely learn your habits and show schedules without sending any commands. Leave the entity fields blank until you're ready for live control.",
+        "title": "Step 4 of 4: Shadow Mode & Anker Control",
+        "description": "Keep Shadow Mode ON to safely verify schedules and learn your 7-day habits first. Expand Live Hardware Control only when you're ready to link Anker control entities.",
         "data": {
-          "shadow_mode": "Shadow / Dry-Run Mode (No hardware commands)",
-          "anker_mode_select_entities": "Anker Usage Mode Select Entity(s) (optional)",
-          "anker_discharge_number_entities": "Anker Manual Output / Discharge Power Entity(s) (optional)",
-          "anker_charge_number_entities": "Anker AC Charge Power Entity(s) (optional)",
-          "anker_reserve_soc_entities": "Anker Reserve SoC Entity(s) (optional)",
-          "mode_self_consumption": "Mode Name: Self-Consumption (variable home load)",
-          "mode_idle": "Mode Name: Idle / Hold SoC (0 W output)",
-          "mode_charge": "Mode Name: AC Grid Charging",
-          "mode_discharge_export": "Mode Name: Manual Grid Export / Sell"
+          "shadow_mode": "Shadow / Dry-Run Mode (Recommended: ON)"
         },
         "data_description": {
-          "shadow_mode": "Keep ON while verifying schedules and building habit history. Flip OFF on your dashboard when ready for live control.",
-          "anker_mode_select_entities": "Select your official Anker SOLIX mode select entity (or 2 entities for 2 units).",
-          "anker_discharge_number_entities": "Used during 'Grid Export' and 'Idle (0 W)'. With 2 units, total wattage is split evenly and clamped <= 3,500 W each.",
-          "anker_charge_number_entities": "Optional: only if your Anker integration exposes an adjustable AC charge wattage slider.",
-          "anker_reserve_soc_entities": "Optional: keeps Anker's hardware reserve SoC synced with SolixFlow's Minimum Reserve SoC.",
-          "mode_self_consumption": "Exact option string from your Anker select entity for normal smart-meter self-consumption.",
-          "mode_idle": "Exact option string for holding battery SoC without discharging (e.g. Manual mode at 0 W).",
-          "mode_charge": "Exact option string for AC grid charging (e.g. Backup / AC Charge / Time of Use).",
-          "mode_discharge_export": "Exact option string for forcing manual output wattage to export to the grid."
+          "shadow_mode": "When ON, zero commands are sent to your Anker SOLIX battery."
+        },
+        "sections": {
+          "live_control": {
+            "name": "Live Hardware Control Entities & Mode Names (Optional)",
+            "description": "Map your official Anker SOLIX select/number entities when ready for automated control.",
+            "data": {
+              "anker_mode_select_entities": "Anker Usage Mode Select Entity(s)",
+              "anker_discharge_number_entities": "Anker Manual Output / Discharge Power Entity(s)",
+              "anker_charge_number_entities": "Anker AC Charge Power Entity(s)",
+              "anker_reserve_soc_entities": "Anker Reserve SoC Entity(s)",
+              "mode_self_consumption": "Mode Name: Self-Consumption (variable home load)",
+              "mode_idle": "Mode Name: Idle / Hold SoC (0 W output)",
+              "mode_charge": "Mode Name: AC Grid Charging",
+              "mode_discharge_export": "Mode Name: Manual Grid Export / Sell"
+            },
+            "data_description": {
+              "anker_mode_select_entities": "Your Anker SOLIX mode select entity (add 2+ for multi-unit).",
+              "anker_discharge_number_entities": "Manual output wattage entity (split evenly across units and clamped <= 3,500 W each).",
+              "anker_charge_number_entities": "Optional AC charge wattage entity.",
+              "anker_reserve_soc_entities": "Optional reserve SoC entity.",
+              "mode_self_consumption": "Exact option string for smart-meter self-consumption.",
+              "mode_idle": "Exact option string for holding SoC (0 W output).",
+              "mode_charge": "Exact option string for AC grid charging.",
+              "mode_discharge_export": "Exact option string for manual grid export."
+            }
+          }
         }
       }
     },
     "error": {
-      "p1_sensor_required": "Please select a P1 Net Grid Power sensor (or a P1 Import Power sensor).",
+      "p1_sensor_required": "Please select a P1 Net Grid Power sensor (or a P1 Import Power sensor under Advanced Sensor Options).",
       "exceeds_group_guardrail": "Power exceeds connection_groups × max_power_per_unit_w hardware guardrail.",
       "invalid_soc_range": "Minimum SoC must be strictly lower than Maximum SoC."
     }
@@ -180,160 +230,142 @@
       },
       "settings": {
         "title": "Step 1 of 4: Meters, Anker Battery & Electricity Prices",
-        "description": "Update sensors, add a 2nd Anker battery's telemetry, adjust Energy Provider fees/taxes, or switch Energy Providers — your learned habits and euro savings are preserved.",
+        "description": "Update sensors, add a 2nd Anker battery, or expand the collapsed sections below to adjust Energy Provider fees/taxes or advanced sensors.",
         "data": {
           "p1_net_power_entity": "P1 Meter Net Grid Power Sensor",
-          "p1_import_power_entity": "P1 Meter Import Power Sensor (optional)",
-          "p1_export_power_entity": "P1 Meter Export Power Sensor (optional)",
           "battery_soc_entities": "Anker Battery SoC Sensor(s) (%)",
           "battery_power_entities": "Anker Battery AC Power Sensor(s)",
-          "battery_charge_power_entities": "Anker Separate AC Charge Power Sensor(s) (optional)",
-          "battery_discharge_power_entities": "Anker Separate AC Discharge Power Sensor(s) (optional)",
-          "battery_temperature_entity": "Anker Battery Temperature Sensor (optional, outdoor use)",
-          "invert_battery_power_sign": "Invert Anker battery power sign",
-          "price_buy_entity": "Electricity Price Sensor (Nord Pool / Energy Provider)",
-          "price_sell_entity": "Separate Feed-In / Sell Price Sensor (optional)",
-          "pricing_mode": "How to calculate all-in Buy & Sell prices",
-          "vat_rate": "VAT / BTW Rate",
-          "energy_tax_ex_vat": "Dutch Energiebelasting (ex BTW)",
-          "buy_fee_ex_vat": "Energy Provider Buy Markup Fee (ex BTW)",
-          "sell_fee_ex_vat": "Energy Provider Feed-In / Sell Fee (ex BTW)",
-          "apply_vat_to_sell": "Apply VAT / BTW to feed-in price",
-          "saldering_enabled": "Net-metering (Saldering) enabled",
-          "sell_sensor_is_ex_vat": "Sell sensor reports ex-BTW prices (only for separate_all_in)",
-          "sell_sensor_extra_fee": "Extra sell fee to subtract (only for separate_all_in)"
+          "price_buy_entity": "Electricity Price Sensor (Nord Pool / Energy Provider)"
         },
         "data_description": {
-          "p1_net_power_entity": "Your smart meter net power in W/kW (e.g. HomeWizard P1 or DSMR). Positive = importing from grid, negative = exporting.",
-          "p1_import_power_entity": "Leave blank if you selected a single Net Grid Power sensor above.",
-          "p1_export_power_entity": "Leave blank if you selected a single Net Grid Power sensor above.",
-          "battery_soc_entities": "Your Anker SOLIX State of Charge (%) sensor(s). Add a 2nd sensor here when expanding to 2 batteries.",
-          "battery_power_entities": "Anker AC power sensor (+ charging, - discharging) so battery cycles don't distort household habit learning.",
-          "battery_charge_power_entities": "Leave blank if using a signed Anker AC Power sensor above.",
-          "battery_discharge_power_entities": "Leave blank if using a signed Anker AC Power sensor above.",
-          "battery_temperature_entity": "Optional: for outdoor batteries. Automatically derates LFP charge power and capacity below 15°C.",
-          "invert_battery_power_sign": "Turn ON only if your battery sensor is positive when discharging (default OFF for official Anker SOLIX).",
-          "price_buy_entity": "Pick Nord Pool NL Current Price (auto-fetches 15-min prices!) or any dynamic provider price sensor.",
-          "price_sell_entity": "Leave blank when using Nord Pool.",
-          "pricing_mode": "Use 'spot_formula' for Nord Pool (auto-applied for official Nord Pool). Adds Dutch EB + provider fees + 21% BTW.",
-          "vat_rate": "Dutch BTW as a decimal: 0.21 = 21%.",
-          "energy_tax_ex_vat": "Dutch Energiebelasting per kWh BEFORE BTW (update each January from your contract, e.g. 0.1088).",
-          "buy_fee_ex_vat": "Energy Provider purchase fee (inkoopvergoeding) per kWh BEFORE BTW (e.g. 0.015–0.0182).",
-          "sell_fee_ex_vat": "Energy Provider feed-in fee (terugleverkosten) per kWh BEFORE BTW (e.g. 0.015, or 0 if waived).",
-          "apply_vat_to_sell": "Keep ON if 21% BTW applies to your feed-in price.",
-          "saldering_enabled": "ON while net-metering (saldering) applies; OFF if net annual exporter or post-saldering.",
-          "sell_sensor_is_ex_vat": "Only applies to 'separate_all_in' mode.",
-          "sell_sensor_extra_fee": "Only applies to 'separate_all_in' mode."
+          "p1_net_power_entity": "Smart meter net power in W/kW (positive = importing, negative = exporting).",
+          "battery_soc_entities": "Anker SOLIX State of Charge (%) sensor(s).",
+          "battery_power_entities": "Anker AC power sensor (+ charging, - discharging).",
+          "price_buy_entity": "Nord Pool NL Current Price or any dynamic Energy Provider price sensor."
+        },
+        "sections": {
+          "tariff_options": {
+            "name": "Energy Provider Fees, Taxes & VAT",
+            "data": {
+              "pricing_mode": "How to calculate all-in Buy & Sell prices",
+              "vat_rate": "VAT / BTW Rate",
+              "energy_tax_ex_vat": "Dutch Energiebelasting (ex BTW)",
+              "buy_fee_ex_vat": "Energy Provider Buy Markup Fee (ex BTW)",
+              "sell_fee_ex_vat": "Energy Provider Feed-In / Sell Fee (ex BTW)",
+              "apply_vat_to_sell": "Apply VAT / BTW to feed-in price",
+              "saldering_enabled": "Net-metering (Saldering) enabled"
+            },
+            "data_description": {
+              "pricing_mode": "Use 'spot_formula' for Nord Pool.",
+              "vat_rate": "Dutch BTW as a decimal: 0.21 = 21%.",
+              "energy_tax_ex_vat": "Dutch Energiebelasting per kWh BEFORE BTW (update each January).",
+              "buy_fee_ex_vat": "Energy Provider purchase fee (inkoopvergoeding) BEFORE BTW.",
+              "sell_fee_ex_vat": "Energy Provider feed-in fee (terugleverkosten) BEFORE BTW.",
+              "apply_vat_to_sell": "Keep ON if 21% BTW applies to feed-in prices.",
+              "saldering_enabled": "ON while net-metering applies; OFF if net exporter or post-saldering."
+            }
+          },
+          "advanced_sensors": {
+            "name": "Advanced Sensor Options (Split P1, Outdoor Temperature, Separate Sell)",
+            "data": {
+              "p1_import_power_entity": "P1 Import Power Sensor",
+              "p1_export_power_entity": "P1 Export Power Sensor",
+              "battery_charge_power_entities": "Anker Separate AC Charge Power Sensor(s)",
+              "battery_discharge_power_entities": "Anker Separate AC Discharge Power Sensor(s)",
+              "battery_temperature_entity": "Anker Battery Temperature Sensor (outdoor use)",
+              "invert_battery_power_sign": "Invert Anker battery power sign",
+              "price_sell_entity": "Separate Feed-In / Sell Price Sensor",
+              "sell_sensor_is_ex_vat": "Sell sensor reports ex-BTW prices",
+              "sell_sensor_extra_fee": "Extra sell fee to subtract"
+            },
+            "data_description": {
+              "battery_temperature_entity": "Optional: derates outdoor LFP charge speed and capacity below 15°C."
+            }
+          }
         }
       },
       "solar": {
-        "title": "Step 2 of 4: Solar Production & Sunlight Forecast",
-        "description": "Connect your Anker SOLIX solar power sensor and Forecast.Solar / Solcast (or a fallback weather entity).",
+        "title": "Step 2 of 4: Solar Production & Forecast",
         "data": {
           "pv_power_entity": "Live Solar Production Power Sensor (optional)",
-          "pv_coupling_mode": "How Solar Panels Are Wired",
-          "solar_forecast_entity": "Solar Forecast Sensor — Forecast.Solar / Solcast (optional)",
-          "weather_fallback_entity": "Fallback Weather Entity (optional)",
-          "pv_peak_kwp": "Solar Panel Total Peak Power (kWp)",
-          "pv_tilt_deg": "Roof / Panel Tilt Angle (°)",
-          "pv_azimuth_deg": "Panel Orientation / Azimuth (°)"
+          "solar_forecast_entity": "Solar Forecast Sensor — Forecast.Solar / Solcast (optional)"
         },
-        "data_description": {
-          "pv_power_entity": "Your Anker SOLIX solar power sensor (no inverter Modbus needed).",
-          "pv_coupling_mode": "'ac_coupled' for a separate roof solar inverter; 'dc_coupled_in_anker' only if panels plug directly into the Solarbank.",
-          "solar_forecast_entity": "Forecast.Solar or Solcast sensor for 48h PV predictions.",
-          "weather_fallback_entity": "Used automatically if no Solar Forecast sensor is selected above.",
-          "pv_peak_kwp": "Roof solar array size in kWp (used by the weather fallback).",
-          "pv_tilt_deg": "Roof pitch angle in degrees (default 35° for Dutch pitched roof; 0° = flat).",
-          "pv_azimuth_deg": "Compass direction panels face: 180° = due South (default), 90° = East, 270° = West."
+        "sections": {
+          "weather_fallback": {
+            "name": "Weather Fallback & Roof Geometry (Optional)",
+            "data": {
+              "weather_fallback_entity": "Fallback Weather Entity",
+              "pv_peak_kwp": "Solar Panel Total Peak Power (kWp)",
+              "pv_tilt_deg": "Roof / Panel Tilt Angle (°)",
+              "pv_azimuth_deg": "Panel Orientation / Azimuth (°)",
+              "pv_coupling_mode": "How Solar Panels Are Wired"
+            }
+          }
         }
       },
       "battery": {
-        "title": "Step 3 of 4: Battery Limits, Guardrails & Habit Learning",
-        "description": "Adjust capacity, connection groups (1 = 3,500 W max; 2 = 7,000 W max), max charge/discharge limits, vacation thresholds, or the rolling habit window.",
+        "title": "Step 3 of 4: Battery Capacity & Power Limits",
         "data": {
           "capacity_kwh": "Total Usable Battery Capacity (kWh)",
           "connection_groups": "Independent Anker Connection Groups",
-          "max_power_per_unit_w": "Hardware Guardrail per Connection Group (W)",
           "max_charge_power_w": "Max AC Charge Power (W)",
           "max_discharge_power_w": "Max AC Discharge Power (W)",
-          "round_trip_efficiency": "AC-to-AC Round-Trip Efficiency",
           "min_soc_pct": "Minimum Reserve SoC (%)",
-          "max_soc_pct": "Maximum Charge SoC (%)",
-          "degradation_cost_eur_kwh": "Battery Cycle Degradation Cost (€/kWh)",
-          "min_profit_margin_eur_kwh": "Extra Minimum Profit Margin (€/kWh)",
-          "habit_window_weeks": "Habit Learning Rolling Window (weeks)",
-          "no_cooking_start_hour": "'No Cooking Tonight' Start Hour (0–23)",
-          "no_cooking_end_hour": "'No Cooking Tonight' End Hour (0–23)",
-          "no_cooking_reduction_w": "'No Cooking Tonight' Load Reduction (W)",
-          "away_scale_factor": "'Away Today' Load Scale Factor",
-          "vacation_baseload_w": "'Vacation Mode' Flat Baseload (W)",
-          "vacation_min_discharge_w": "'Vacation Mode' Min Useful Discharge (W)",
-          "cold_derating_start_c": "Cold Derating Start Temperature (°C)",
-          "cold_charge_factor_5c": "Cold Charge Speed Factor at 5°C",
-          "cold_charge_factor_0c": "Cold Charge Speed Factor at 0°C",
-          "cold_discharge_factor_0c": "Cold Discharge Speed Factor at 0°C",
-          "cold_capacity_factor_0c": "Cold Usable Capacity Factor at 0°C",
           "allow_grid_export": "Allow Profitable Grid Export Arbitrage (Sell to Grid)"
         },
-        "data_description": {
-          "capacity_kwh": "7.0 kWh for one Anker SOLIX Max AC (14.0 kWh for two).",
-          "connection_groups": "Number of Anker batteries on separate 16A AC groups: 1 = max 3,500 W; 2 = max 7,000 W.",
-          "max_power_per_unit_w": "Hard safety limit per single connection group (default 3,500 W).",
-          "max_charge_power_w": "Max AC charging speed (W), capped by connection_groups × guardrail.",
-          "max_discharge_power_w": "Max AC discharging speed (W), capped by connection_groups × guardrail.",
-          "round_trip_efficiency": "AC-to-AC round-trip efficiency (default 0.88 = 88%).",
-          "min_soc_pct": "Minimum battery reserve %.",
-          "max_soc_pct": "Maximum charge target %.",
-          "degradation_cost_eur_kwh": "Cycle wear cost per kWh (default €0.04/kWh).",
-          "min_profit_margin_eur_kwh": "Optional extra arbitrage margin hurdle (€/kWh).",
-          "habit_window_weeks": "Default 4 weeks (28 days) balances weekly stability with seasonal adaptation.",
-          "no_cooking_start_hour": "Start hour (0–23) for 'No Cooking Tonight' (default 17).",
-          "no_cooking_end_hour": "End hour (0–23) for 'No Cooking Tonight' (default 20).",
-          "no_cooking_reduction_w": "Watts subtracted during cooking window (default 500 W).",
-          "away_scale_factor": "Load multiplier for 'Away Today' (default 0.40 = 40%).",
-          "vacation_baseload_w": "Flat standby load forecast in Vacation Mode (default 150 W).",
-          "vacation_min_discharge_w": "Skips trickle discharges below this wattage in Vacation Mode (default 300 W).",
-          "cold_derating_start_c": "Temperature below which cold derating begins (default 15°C).",
-          "cold_charge_factor_5c": "Charge power multiplier at 5°C (default 0.45 = 45%).",
-          "cold_charge_factor_0c": "Charge power multiplier at 0°C (default 0.10 = 10%).",
-          "cold_discharge_factor_0c": "Discharge power multiplier at 0°C (default 0.80 = 80%).",
-          "cold_capacity_factor_0c": "Usable capacity multiplier at 0°C (default 0.88 = 88%).",
-          "allow_grid_export": "Allows selling surplus energy to the grid when feed-in margin is profitable."
+        "sections": {
+          "advanced_battery": {
+            "name": "Advanced Economics, Habit Window, Toggles & Outdoor Cold Derating",
+            "data": {
+              "max_power_per_unit_w": "Hardware Guardrail per Connection Group (W)",
+              "round_trip_efficiency": "AC-to-AC Round-Trip Efficiency",
+              "max_soc_pct": "Maximum Charge SoC (%)",
+              "degradation_cost_eur_kwh": "Battery Cycle Degradation Cost (€/kWh)",
+              "min_profit_margin_eur_kwh": "Extra Minimum Profit Margin (€/kWh)",
+              "min_switch_gain_eur": "Anti-Chatter Min Gain for 15-Min Blips (€)",
+              "habit_window_weeks": "Habit Learning Rolling Window (weeks)",
+              "no_cooking_start_hour": "'No Cooking Tonight' Start Hour (0–23)",
+              "no_cooking_end_hour": "'No Cooking Tonight' End Hour (0–23)",
+              "no_cooking_reduction_w": "'No Cooking Tonight' Load Reduction (W)",
+              "away_scale_factor": "'Away Today' Load Scale Factor",
+              "vacation_baseload_w": "'Vacation Mode' Flat Baseload (W)",
+              "vacation_min_discharge_w": "'Vacation Mode' Min Useful Discharge (W)",
+              "cold_derating_start_c": "Cold Derating Start Temperature (°C)",
+              "cold_charge_factor_5c": "Cold Charge Speed Factor at 5°C",
+              "cold_charge_factor_0c": "Cold Charge Speed Factor at 0°C",
+              "cold_discharge_factor_0c": "Cold Discharge Speed Factor at 0°C",
+              "cold_capacity_factor_0c": "Cold Usable Capacity Factor at 0°C"
+            }
+          }
         }
       },
       "control": {
-        "title": "Step 4 of 4: Anker Battery Control",
-        "description": "Map your Anker SOLIX control entities for live mode, or keep Shadow Mode ON to stay in dry-run.",
+        "title": "Step 4 of 4: Shadow Mode & Anker Control",
         "data": {
-          "shadow_mode": "Shadow / Dry-Run Mode (No hardware commands)",
-          "anker_mode_select_entities": "Anker Usage Mode Select Entity(s) (optional)",
-          "anker_discharge_number_entities": "Anker Manual Output / Discharge Power Entity(s) (optional)",
-          "anker_charge_number_entities": "Anker AC Charge Power Entity(s) (optional)",
-          "anker_reserve_soc_entities": "Anker Reserve SoC Entity(s) (optional)",
-          "mode_self_consumption": "Mode Name: Self-Consumption (variable home load)",
-          "mode_idle": "Mode Name: Idle / Hold SoC (0 W output)",
-          "mode_charge": "Mode Name: AC Grid Charging",
-          "mode_discharge_export": "Mode Name: Manual Grid Export / Sell"
+          "shadow_mode": "Shadow / Dry-Run Mode (No hardware commands)"
         },
-        "data_description": {
-          "shadow_mode": "Keep ON to prevent any hardware commands while testing.",
-          "anker_mode_select_entities": "Your Anker SOLIX mode select entity (supports 2+ entities for multi-unit).",
-          "anker_discharge_number_entities": "Anker manual output wattage entity (split evenly across units and clamped <= 3,500 W each).",
-          "anker_charge_number_entities": "Optional Anker AC charge power entity.",
-          "anker_reserve_soc_entities": "Optional Anker reserve SoC entity.",
-          "mode_self_consumption": "Option name for smart-meter self-consumption.",
-          "mode_idle": "Option name for holding SoC (0 W output).",
-          "mode_charge": "Option name for AC grid charging.",
-          "mode_discharge_export": "Option name for manual grid export."
+        "sections": {
+          "live_control": {
+            "name": "Live Hardware Control Entities & Mode Names (Optional)",
+            "data": {
+              "anker_mode_select_entities": "Anker Usage Mode Select Entity(s)",
+              "anker_discharge_number_entities": "Anker Manual Output / Discharge Power Entity(s)",
+              "anker_charge_number_entities": "Anker AC Charge Power Entity(s)",
+              "anker_reserve_soc_entities": "Anker Reserve SoC Entity(s)",
+              "mode_self_consumption": "Mode Name: Self-Consumption",
+              "mode_idle": "Mode Name: Idle / Hold SoC",
+              "mode_charge": "Mode Name: AC Grid Charging",
+              "mode_discharge_export": "Mode Name: Manual Grid Export"
+            }
+          }
         }
       }
     },
     "error": {
-      "p1_sensor_required": "Please select a P1 Net Grid Power sensor (or a P1 Import Power sensor).",
+      "p1_sensor_required": "Please select a P1 Net Grid Power sensor (or a P1 Import Power sensor under Advanced Sensor Options).",
       "exceeds_group_guardrail": "Power exceeds connection_groups × max_power_per_unit_w hardware guardrail.",
       "invalid_soc_range": "Minimum SoC must be strictly lower than Maximum SoC.",
-      "invalid_backup_json": "Invalid backup JSON or unsupported schema version. Paste the full JSON file downloaded from SolixFlow Diagnostics or Export Backup.",
+      "invalid_backup_json": "Invalid backup JSON or unsupported schema version. Upload a .json file downloaded from SolixFlow Diagnostics or Export Backup.",
       "integration_not_loaded": "SolixFlow is not currently loaded; please reload the integration and try again."
     }
   }
