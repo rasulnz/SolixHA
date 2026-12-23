@@ -579,3 +579,29 @@ def test_anti_chatter_bridges_tiny_15min_gap_between_export_slots() -> None:
     assert smoothed.slots[2].action == ACTION_DISCHARGE_EXPORT
     assert smoothed.slots[3].action == ACTION_DISCHARGE_EXPORT
     assert all(10.0 - 1e-4 <= s.soc_end_pct <= 100.0 + 1e-4 for s in smoothed.slots)
+
+
+def test_empty_horizon_and_mismatched_lengths() -> None:
+    """Handles empty slot list gracefully and rejects mismatched forecast lengths."""
+    empty_res = optimize_schedule(
+        OptimizationInput(
+            battery=BatteryConfig(),
+            initial_soc_pct=42.0,
+            slots=[],
+            load_forecast_w=[],
+            solar_forecast_w=[],
+        )
+    )
+    assert empty_res.slots == []
+    assert empty_res.terminal_soc_pct == 42.0
+
+    with pytest.raises(ValueError, match="must match len"):
+        optimize_schedule(
+            OptimizationInput(
+                battery=BatteryConfig(),
+                initial_soc_pct=50.0,
+                slots=_make_slots([0.25, 0.30]),
+                load_forecast_w=[400.0],
+                solar_forecast_w=[0.0, 0.0],
+            )
+        )

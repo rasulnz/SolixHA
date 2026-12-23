@@ -14,13 +14,14 @@ It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. 
 
 ### B. Raspberry Pi 4 & SD-Card Wear Prevention
 1. **`_unrecorded_attributes` on Sensors (`sensor.py`)**:
-   - Any large array (`schedule`, `forecast_24h`) **or** per-tick transient attribute (`status_note`, `solve_time_ms`, `total_observations`, `timestamp`) **MUST** stay in `_unrecorded_attributes = frozenset(...)`.
-   - Lovelace / ApexCharts reads `extra_state_attributes` live from RAM, while HA Recorder skips writing new `state_attributes` rows to `home-assistant_v2.db` on the SD card.
+   - Any large array (`schedule`, `forecast_24h`), per-tick transient attribute (`status_note`, `solve_time_ms`, `battery_temperature_c`, `terminal_soc_pct`, `terminal_price_eur_kwh`, `total_observations`, `timestamp`), **or** secondary breakdown dict (`SolixReconstructedLoadSensor`, `SolixExpectedSavingsSensor`, `SolixPeriodSavingsSensor`, `SolixSavingsBrowserSensor`) **MUST** stay in `_unrecorded_attributes = frozenset(...)`.
+   - Lovelace / ApexCharts reads `extra_state_attributes` live from RAM, while HA Recorder skips writing new `state_attributes` JSON rows to `home-assistant_v2.db` on the SD card.
 2. **Deferred `.storage/` Writes (`coordinator.py`, `const.py`)**:
    - `_habit_store` (~45 KB) and `_savings_store` (~45 KB for 400 daily buckets + ~1.3 KB/year for permanent `"YYYY-MM"` monthly rollups) **MUST** flush via `Store.async_delay_save(..., STORAGE_SAVE_DELAY_SECONDS)` (`10800`s = 3 hours) plus `EVENT_HOMEASSISTANT_STOP` shutdown flush. Never call `async_save` on 1-minute or 15-minute ticks.
-3. **In-RAM Telemetry & Throttled State Pushes (`coordinator.py`)**:
-   - 60-second telemetry (`_bucket_samples`) and intraday chart history (`_today_history`) live strictly in RAM.
-   - `Reconstructed Household Load` only writes state updates when smoothed load shifts by `>= 25 W` AND `>= 300 s` have elapsed.
+3. **In-RAM Telemetry & Throttled State Pushes (`coordinator.py`, `sensor.py`, `switch.py`)**:
+   - 60-second telemetry (`_bucket_samples`), intraday chart history (`_today_history`), and Euro Savings browser navigation state (`savings_browse_period`, `savings_browse_offset`) live strictly in RAM.
+   - `SolixReconstructedLoadSensor` overrides `_handle_coordinator_update` as a no-op so 15-minute solves & UI toggles never bypass its `>= 25 W` AND `>= 300 s` state-write throttle.
+   - UI-only toggles (`SolixShowTomorrowSwitch`) update only their own entity state (`O(1)`) without broadcasting `async_update_listeners()` to all 25+ entities.
 
 ### C. Hardware Power Guardrails (`models.py`, `controller.py`, `config_flow.py`)
 - A single 16A AC battery circuit allows at most **`3,500 W`** (`max_power_per_unit_w`, user-configurable).
@@ -41,6 +42,11 @@ It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. 
 - If `pv_coupling_mode == "dc_coupled_in_battery"`, omit $P_{\text{pv}}$ from the P1 equation because DC solar going to the home is already included in the battery's AC port power.
 - One-shot overrides (`no_cooking_tonight`, `away_today` — auto-reset at midnight; `vacation_mode` — persistent via `RestoreEntity` until cancelled) are **mutually exclusive** and pause EWMA habit updates (`pause_habit_learning=True`) so overrides never corrupt the 7-day (`Monday`–`Sunday` × 96 slots) baseline.
 
+### F. Config Flow, HACS & Hassfest Hygiene (`config_flow.py`, `manifest.json`, `hacs.json`)
+- Optional/advanced setup fields in `config_flow.py` live inside collapsed `homeassistant.data_entry_flow.section(..., {"collapsed": True})` blocks (`tariff_options`, `advanced_sensors`, `weather_fallback`, `advanced_battery`, `live_control`) and are flattened via `_flatten_input()` into flat `entry.data` / `entry.options` keys.
+- **Translation Parity**: Whenever editing `strings.json` (including section keys under `step.<id>.sections.<section_key>`), **always** copy `strings.json` verbatim to `translations/en.json`.
+- **Manifest & HACS**: Keep `manifest.json` keys in strict Hassfest order (`domain`, `name`, then alphabetical) with `"requirements": []`, and keep `hacs.json` limited to valid HACS keys (`name`, `render_readme`, `homeassistant`).
+
 ---
 
 ## 2. Module Map
@@ -57,8 +63,8 @@ It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. 
 | `savings.py` | Realized vs counterfactual euro savings (`today`, `week`, `month`, `year`, `total`), 400-day daily + permanent `"YYYY-MM"` monthly compaction, & Day/Week/Month/Year browser | Pure Python |
 | `backup.py` | Versioned JSON export & atomic restore (also unwraps HA Diagnostics downloads) | Pure Python |
 | `dashboard.py` | Auto-registered `/solix-optimizer` sidebar Lovelace dashboard (`build_dashboard_config` is pure Python) | Hybrid |
-| `coordinator.py` | `DataUpdateCoordinator`, timers, fast `<15ms` toggle re-solve cache, Nord Pool & Recorder bridges, `build_status_note` | HA Core |
-| `config_flow.py` | 4-step Config Flow + Options Flow (`settings` + `FileSelector` `restore_backup`). Remember to mirror `strings.json` → `translations/en.json`! | HA Core |
+| `coordinator.py` | `DataUpdateCoordinator`, `build_device_info`, timers, fast `<15ms` toggle re-solve cache, Nord Pool & Recorder bridges, `build_status_note` | HA Core |
+| `config_flow.py` | 4-step Config Flow + Options Flow with collapsed `section()` blocks & `FileSelector` `restore_backup` (`strings.json` == `translations/en.json`) | HA Core |
 | `sensor.py`, `switch.py`, `number.py`, `button.py`, `select.py`, `diagnostics.py`, `__init__.py` | HA entity platforms, services, and one-click Diagnostics download | HA Core |
 
 ---

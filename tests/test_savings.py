@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 from custom_components.solix_optimizer.backup import (
     create_backup_payload,
+    read_backup_file,
     validate_and_restore_backup,
+    write_backup_file,
 )
 from custom_components.solix_optimizer.forecaster import HabitForecaster
 from custom_components.solix_optimizer.savings import SavingsTracker
@@ -219,7 +222,36 @@ def test_backup_and_restore_roundtrip_and_diagnostics_unwrap() -> None:
     assert stats2["habit_observations"] == 1
     assert sv_diag.summary_total().net_eur == pytest.approx(0.72)
 
-    # Reject invalid schema version without mutating target instances
-    bad_backup = dict(backup, schema_version=999)
+
+def test_backup_atomic_file_io_and_corrupt_rollback(tmp_path: Path) -> None:
+    """Verifies atomic disk write/read and ensures corrupt payloads never partially overwrite RAM."""
+    fc = HabitForecaster()
+    dt = datetime(2026, 6, 15, 18, 0, tzinfo=UTC)
+    fc.observe(dt, 1200.0)
+    sv = SavingsTracker()
+    payload = create_backup_payload(fc, sv)
+
+    target = tmp_path / "nested" / "backup.json"
+    write_backup_file(target, payload)
+    assert target.exists()
+    assert not target.with_suffix(".json.tmp").exists()
+
+    loaded = read_backup_file(target)
+    assert loaded["schema_version"] == payload["schema_version"]
+
+    with pytest.raises(FileNotFoundError):
+        read_backup_file(tmp_path / "missing.json")
+
     with pytest.raises(ValueError, match="Unsupported backup schema_version"):
-        validate_and_restore_backup(bad_backup, fc_diag, sv_diag)
+        validate_and_restore_backup({**payload, "schema_version": 999}, fc, sv)
+
+    # Atomic rollback: valid habits + corrupt savings date key must NOT overwrite existing fc
+    corrupt = {
+        **payload,
+        "habits": HabitForecaster(habit_window_weeks=8).to_dict(),
+        "savings": {"daily": {"not-a-date": {}}},
+    }
+    with pytest.raises(ValueError):
+        validate_and_restore_backup(corrupt, fc, sv)
+    assert fc.habit_window_weeks == 4
+    assert fc.total_observations == 1

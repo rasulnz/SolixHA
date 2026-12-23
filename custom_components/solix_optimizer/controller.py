@@ -76,6 +76,8 @@ class SolixController:
 
     def clear_manual_override(self) -> None:
         self._override_until = None
+        self._last_applied_mode = None
+        self._last_applied_w = None
 
     def _mode_for_action(self, action: str) -> str | None:
         mapping = {
@@ -120,7 +122,12 @@ class SolixController:
         if self._override_until is not None:
             if now < self._override_until:
                 return True
+            # Override pause expired: clear last_applied state so live control resumes cleanly
+            # and re-sends the scheduled mode instead of re-triggering on the user's manual mode.
             self._override_until = None
+            self._last_applied_mode = None
+            self._last_applied_w = None
+            return False
 
         if (
             read_state is None

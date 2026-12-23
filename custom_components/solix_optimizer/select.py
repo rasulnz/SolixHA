@@ -5,23 +5,13 @@ from __future__ import annotations
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import SolixOptimizerCoordinator
+from .coordinator import SolixOptimizerCoordinator, build_device_info
 
 _PERIOD_OPTIONS = ["Day", "Week", "Month", "Year"]
-
-
-def _device_info(entry: ConfigEntry) -> DeviceInfo:
-    return DeviceInfo(
-        identifiers={(DOMAIN, entry.entry_id)},
-        name="SolixFlow",
-        manufacturer="SolixFlow",
-        model="Deterministic LP Optimizer",
-    )
 
 
 async def async_setup_entry(
@@ -45,7 +35,7 @@ class SolixSavingsPeriodSelect(CoordinatorEntity[SolixOptimizerCoordinator], Sel
         super().__init__(coordinator)
         self._attr_unique_id = f"{entry.entry_id}_savings_browse_period"
         self._attr_name = "Savings Browse Period"
-        self._attr_device_info = _device_info(entry)
+        self._attr_device_info = build_device_info(entry)
 
     @property
     def current_option(self) -> str:

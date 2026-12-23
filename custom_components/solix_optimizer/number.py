@@ -6,21 +6,11 @@ from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, UnitOfPower
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import SolixOptimizerCoordinator
-
-
-def _device_info(entry: ConfigEntry) -> DeviceInfo:
-    return DeviceInfo(
-        identifiers={(DOMAIN, entry.entry_id)},
-        name="SolixFlow",
-        manufacturer="SolixFlow",
-        model="Deterministic LP Optimizer",
-    )
+from .coordinator import SolixOptimizerCoordinator, build_device_info
 
 
 async def async_setup_entry(
@@ -57,7 +47,7 @@ class _BaseSolixNumber(CoordinatorEntity[SolixOptimizerCoordinator], NumberEntit
         self._attr_unique_id = f"{entry.entry_id}_{key}"
         self._attr_name = name
         self._attr_icon = icon
-        self._attr_device_info = _device_info(entry)
+        self._attr_device_info = build_device_info(entry)
 
 
 class SolixMaxChargePowerNumber(_BaseSolixNumber):

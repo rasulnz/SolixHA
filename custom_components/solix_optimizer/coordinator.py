@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_change,
@@ -166,6 +168,16 @@ from .savings import SavingsTracker
 from .solar_adapter import apply_live_solar_nowcast, build_solar_forecast
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def build_device_info(entry: ConfigEntry) -> DeviceInfo:
+    """Shared Home Assistant DeviceInfo across all SolixFlow entity platforms."""
+    return DeviceInfo(
+        identifiers={(DOMAIN, entry.entry_id)},
+        name="SolixFlow",
+        manufacturer="SolixFlow",
+        model="Deterministic LP Optimizer",
+    )
 
 
 def _to_watts(state_val: str, unit: str | None) -> float | None:
@@ -664,6 +676,8 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 minute=(now.minute // 15) * 15, second=0, microsecond=0
             )
         self._bucket_samples.append(breakdown)
+        if len(self._bucket_samples) > 60:
+            del self._bucket_samples[:-60]
 
         # Only push HA state update if load changed >= 25 W AND >= 5 min elapsed (or first sample)
         should_publish = self._last_published_load_w is None or (
@@ -1077,8 +1091,6 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         if not price_slots and buy_ent:
             np_attrs = await self._async_fetch_official_nordpool_attributes(buy_ent, now)
             if np_attrs:
-                from dataclasses import replace
-
                 from .const import PRICING_MODE_SPOT_FORMULA
 
                 used_buy_attrs = np_attrs
@@ -1158,17 +1170,8 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         # In Vacation Mode, focus on profit arbitrage & skip low-wattage trickle self-consumption
         opt_battery = self.battery
         if self.vacation_mode:
-            opt_battery = BatteryConfig(
-                capacity_kwh=self.battery.capacity_kwh,
-                connection_groups=self.battery.connection_groups,
-                max_power_per_unit_w=self.battery.max_power_per_unit_w,
-                max_charge_power_w=self.battery.max_charge_power_w,
-                max_discharge_power_w=self.battery.max_discharge_power_w,
-                round_trip_efficiency=self.battery.round_trip_efficiency,
-                min_soc_pct=self.battery.min_soc_pct,
-                max_soc_pct=self.battery.max_soc_pct,
-                degradation_cost_eur_kwh=self.battery.degradation_cost_eur_kwh,
-                min_profit_margin_eur_kwh=self.battery.min_profit_margin_eur_kwh,
+            opt_battery = replace(
+                self.battery,
                 allow_grid_export=True,
                 min_useful_discharge_w=float(
                     self._cfg.get(
@@ -1218,16 +1221,24 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
     async def _async_fast_reoptimize(self) -> None:
         """Instant (< 15 ms) re-solve using cached Nord Pool & solar data for UI toggles."""
-        self.async_update_listeners()
+        now = dt_util.now()
         if self._cached_price_slots and len(self._cached_solar_forecast_w) == len(
             self._cached_price_slots
         ):
-            result = await self._async_solve_and_dispatch(
-                self._cached_price_slots, self._cached_solar_forecast_w, dt_util.now()
-            )
-            self.async_set_updated_data(result)
-        else:
-            await self.async_request_refresh()
+            live_pairs = [
+                (slot, solar_w)
+                for slot, solar_w in zip(
+                    self._cached_price_slots, self._cached_solar_forecast_w, strict=False
+                )
+                if slot.end > now
+            ]
+            if live_pairs:
+                slots_live = [p[0] for p in live_pairs]
+                solar_live = [p[1] for p in live_pairs]
+                result = await self._async_solve_and_dispatch(slots_live, solar_live, now)
+                self.async_set_updated_data(result)
+                return
+        await self.async_request_refresh()
 
     # ------------------------------------------------------------------
     # Cold-Start Battery-Aware Recorder Bootstrap
@@ -1361,7 +1372,10 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
     async def async_export_backup(self, filename: str | None = None) -> tuple[str, dict[str, Any]]:
         payload = self.build_backup_dict()
         target_name = filename or DEFAULT_BACKUP_FILENAME
-        target_path = Path(self.hass.config.path(target_name))
+        cfg_root = Path(self.hass.config.config_dir).resolve()
+        target_path = Path(self.hass.config.path(target_name)).resolve()
+        if not target_path.is_relative_to(cfg_root):
+            raise ValueError("Export backup path must stay inside the Home Assistant /config/ directory")
         await self.hass.async_add_executor_job(write_backup_file, target_path, payload)
         return str(target_path), payload
 
@@ -1417,7 +1431,6 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
     def set_show_tomorrow(self, enabled: bool) -> None:
         self.show_tomorrow = bool(enabled)
-        self.async_update_listeners()
 
     async def async_set_battery_param(self, **kwargs: Any) -> None:
         """Update runtime battery parameters (clamped to connection-group guardrails)."""

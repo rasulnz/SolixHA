@@ -12,22 +12,12 @@ from homeassistant.components.sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfPower
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import ACTION_IDLE, DOMAIN
-from .coordinator import SolixOptimizerCoordinator
-
-
-def _device_info(entry: ConfigEntry) -> DeviceInfo:
-    return DeviceInfo(
-        identifiers={(DOMAIN, entry.entry_id)},
-        name="SolixFlow",
-        manufacturer="SolixFlow",
-        model="Deterministic LP Optimizer",
-    )
+from .coordinator import SolixOptimizerCoordinator, build_device_info
 
 
 async def async_setup_entry(
@@ -72,7 +62,7 @@ class _BaseSolixSensor(CoordinatorEntity[SolixOptimizerCoordinator], SensorEntit
         super().__init__(coordinator)
         self._attr_unique_id = f"{entry.entry_id}_{key}"
         self._attr_name = name
-        self._attr_device_info = _device_info(entry)
+        self._attr_device_info = build_device_info(entry)
 
 
 class SolixActionSensor(_BaseSolixSensor):
@@ -83,7 +73,16 @@ class SolixActionSensor(_BaseSolixSensor):
     # (`status_note`, `solve_time_ms`) from HA Recorder SQLite so `state_attributes`
     # rows are NOT rewritten every 15 minutes when the discrete action hasn't changed.
     # Lovelace UI / ApexCharts still read 100% of these attributes live from RAM.
-    _unrecorded_attributes = frozenset({"schedule", "status_note", "solve_time_ms"})
+    _unrecorded_attributes = frozenset(
+        {
+            "schedule",
+            "status_note",
+            "solve_time_ms",
+            "battery_temperature_c",
+            "terminal_soc_pct",
+            "terminal_price_eur_kwh",
+        }
+    )
     _attr_icon = "mdi:battery-sync"
 
     def __init__(self, coordinator: SolixOptimizerCoordinator, entry: ConfigEntry) -> None:
@@ -188,6 +187,7 @@ class SolixAveragePriceSensor(_BaseSolixSensor):
 class SolixExpectedSavingsSensor(_BaseSolixSensor):
     """LP projected savings (€) over the current price horizon."""
 
+    _unrecorded_attributes = frozenset({"optimized_cost_eur", "baseline_cost_eur"})
     _attr_device_class = SensorDeviceClass.MONETARY
     _attr_native_unit_of_measurement = "EUR"
     _attr_icon = "mdi:piggy-bank"
@@ -257,6 +257,18 @@ class SolixHabitLoadForecastSensor(_BaseSolixSensor):
 class SolixReconstructedLoadSensor(_BaseSolixSensor):
     """Live gross household load (W) with P1 + PV + battery breakdown."""
 
+    # Exclude detailed breakdown dict from SQLite attribute table; state itself is already
+    # throttled to >= 25 W AND >= 5 min via register_load_listener.
+    _unrecorded_attributes = frozenset(
+        {
+            "p1_net_w",
+            "pv_w",
+            "battery_charge_w",
+            "battery_discharge_w",
+            "reconstructed_load_w",
+            "pv_included_in_balance",
+        }
+    )
     _attr_device_class = SensorDeviceClass.POWER
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = UnitOfPower.WATT
@@ -270,6 +282,10 @@ class SolixReconstructedLoadSensor(_BaseSolixSensor):
         self.async_on_remove(
             self.coordinator.register_load_listener(self._handle_throttled_load)
         )
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Skip 15-min/toggle coordinator broadcasts so >=25 W & >=300s throttle stays strict."""
 
     @callback
     def _handle_throttled_load(self) -> None:
@@ -321,6 +337,17 @@ class SolixLastCommandSensor(_BaseSolixSensor):
 class SolixPeriodSavingsSensor(_BaseSolixSensor):
     """Persisted realized euro savings over today, week, month, year, or lifetime total."""
 
+    # Exclude secondary breakdown attributes so Shadow Mode 15-min ticks don't write
+    # 5 x 96 = 480 JSON attribute rows/day to SQLite when net_eur hasn't changed.
+    _unrecorded_attributes = frozenset(
+        {
+            "gross_savings_eur",
+            "degradation_cost_eur",
+            "shadow_simulated_eur",
+            "battery_charged_kwh",
+            "battery_discharged_kwh",
+        }
+    )
     _attr_device_class = SensorDeviceClass.MONETARY
     _attr_native_unit_of_measurement = "EUR"
     _attr_icon = "mdi:currency-eur"

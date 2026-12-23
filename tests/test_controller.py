@@ -170,3 +170,50 @@ async def test_cooldown_and_manual_override_detection() -> None:
     assert c3.applied is False
     assert c3.reason == "manual_override_paused"
     assert ctrl.is_manual_override_active is True
+
+    # After 65 minutes (> 60 min override_pause_minutes), automated control resumes automatically
+    c4 = await ctrl.apply_slot(
+        _make_slot(ACTION_IDLE),
+        bat,
+        t0 + timedelta(minutes=66),
+        call_service=_svc,
+        read_state=lambda _e: current_mode,
+    )
+    assert c4.applied is True
+    assert ctrl.is_manual_override_active is False
+
+
+async def test_wattage_deadband_skips_minor_power_jitter() -> None:
+    """Skips redundant HA service calls when same mode changes power by < wattage_deadband_w."""
+    calls: list[tuple[str, str, dict[str, Any]]] = []
+
+    async def _svc(domain: str, service: str, data: dict[str, Any]) -> None:
+        calls.append((domain, service, data))
+
+    ctrl = SolixController(
+        ControllerConfig(
+            mode_select_entities=["select.battery_mode"],
+            discharge_number_entities=["number.battery_out"],
+            mode_discharge_export="Manual Output",
+            shadow_mode=False,
+            wattage_deadband_w=100.0,
+        )
+    )
+    bat = BatteryConfig()
+    t0 = datetime(2026, 6, 15, 18, 0, tzinfo=UTC)
+
+    c1 = await ctrl.apply_slot(
+        _make_slot(ACTION_DISCHARGE_EXPORT, discharge_w=2000.0), bat, t0, call_service=_svc
+    )
+    assert c1.applied is True
+    calls.clear()
+
+    # +40 W shift (< 100 W deadband) in same mode -> skipped to protect cloud API / flash
+    c2 = await ctrl.apply_slot(
+        _make_slot(ACTION_DISCHARGE_EXPORT, discharge_w=2040.0),
+        bat,
+        t0 + timedelta(minutes=15),
+        call_service=_svc,
+    )
+    assert c2.applied is False
+    assert len(calls) == 0
