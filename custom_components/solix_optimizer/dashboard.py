@@ -211,7 +211,7 @@ def _build_apex_chart_pair(
             "legend": {"position": "top"},
             "grid": {
                 "borderColor": "rgba(255,255,255,0.08)",
-                "padding": {"left": 8, "right": 52},
+                "padding": {"left": 31, "right": 78},
             },
             "tooltip": {"shared": True, "intersect": False, "x": {"format": "ddd HH:mm"}},
         },
