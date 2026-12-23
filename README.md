@@ -1,6 +1,6 @@
 # SolixFlow — Deterministic LP Battery Optimizer & 7-Day Habit Forecaster
 
-A hardware-agnostic **Home Assistant Custom Integration (HACS)** for **any Home Assistant-connected home battery** (single or multi-unit setups) on dynamic electricity contracts (**Nord Pool**, ENTSO-E, EnergyZero/ANWB, Tibber, Zonneplan, or any dynamic Energy Provider) with PV solar integration.
+A hardware-agnostic **Home Assistant Custom Integration** (installable via **Home Assistant Marketplace** or manually) for **any Home Assistant-connected home battery** (single or multi-unit setups) on dynamic electricity contracts (**Nord Pool**, ENTSO-E, EnergyZero/ANWB, Tibber, Zonneplan, or any dynamic Energy Provider) with PV solar integration.
 
 ## Highlights
 
@@ -38,12 +38,16 @@ docker compose -f dev/docker-compose.yml up
 - Home Assistant `2024.6.0` or newer.
 - Existing HA entities for your **P1 Meter**, **Home Battery integration** (SoC, AC charge/discharge power, optional mode/power controls), and **Nord Pool** (built into HA Core — auto-fetches 15-minute prices!) or another dynamic Energy Provider tariff integration.
 - *(Optional, recommended)* **Forecast.Solar** (built into HA Core — no inverter Modbus needed) or **Solcast**, or any HA `weather.*` entity as fallback.
-- *(Optional, for the Today/Tomorrow 4-state graph)* **ApexCharts Card** installed via HACS Frontend.
+- *(Optional, for the Today/Tomorrow 4-state graph)* **ApexCharts Card** installed via Home Assistant Marketplace / Frontend.
 
-### Option A: Install via HACS (Recommended)
-1. Open **HACS** → **⋮** menu (top right) → **Custom repositories**.
-2. Add your `SolixFlow` GitHub repository URL with category **Integration**.
-3. Search for **SolixFlow** → **Download** → **Restart Home Assistant**.
+### Option A: Install via Home Assistant Marketplace (Recommended)
+1. In Home Assistant, open **Settings → Devices & Services → Marketplace** (or **Add-ons / Extensions Marketplace** → **⋮** → **Custom repositories**).
+2. Add the public repository URL:
+   ```text
+   https://github.com/rasulnz/SolixHA
+   ```
+   with type **Integration**.
+3. Search for **SolixFlow** → **Install / Download** → **Restart Home Assistant**.
 
 ### Option B: Manual Installation
 1. Copy `custom_components/solix_optimizer/` into your Home Assistant config directory at:

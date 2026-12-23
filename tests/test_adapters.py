@@ -191,7 +191,7 @@ def test_solar_forecast_primary_and_weather_fallback() -> None:
     )
     assert night_est == [0.0]
 
-    # Winter noon in Almere: south-facing 35° roof outperforms flat (0°) and north-facing (0° az)
+    # Winter noon in the Netherlands: south-facing 35° roof outperforms flat (0°) and north-facing (0° az)
     winter_noon = datetime(2026, 12, 23, 11, 30, tzinfo=UTC)
     w_iv = [(winter_noon, winter_noon + timedelta(hours=1))]
     w_wx = [{"datetime": winter_noon.isoformat(), "cloud_coverage": 10}]
