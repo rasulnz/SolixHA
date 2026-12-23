@@ -20,6 +20,7 @@ from .const import (
     SERVICE_RESTORE_BACKUP,
 )
 from .coordinator import SolixOptimizerCoordinator
+from .dashboard import async_register_dashboard, async_unregister_dashboard
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,6 +32,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await async_register_dashboard(hass, entry)
 
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     _register_services(hass)
@@ -50,6 +52,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     if coordinator is not None:
         await coordinator.async_shutdown()
+    if not hass.data.get(DOMAIN):
+        await async_unregister_dashboard(hass)
     return unload_ok
 
 

@@ -161,8 +161,8 @@ class ScheduleSlot:
             "export_w": round(-self.battery_to_grid_w) if self.battery_to_grid_w > 0 else 0,
             "target_w": round(self.target_power_w),
             "soc_pct": round(self.soc_end_pct, 1),
-            "buy_price": round(self.buy_price, 4),
-            "sell_price": round(self.sell_price, 4),
+            "buy_price": round(self.buy_price, 5),
+            "sell_price": round(self.sell_price, 5),
             "load_w": round(self.load_forecast_w),
             "solar_w": round(self.solar_forecast_w),
         }

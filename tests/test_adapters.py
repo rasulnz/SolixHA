@@ -15,6 +15,7 @@ from custom_components.solix_optimizer.price_adapter import (
     TariffConfig,
     build_price_slots,
     compute_effective_prices,
+    convert_nordpool_service_response,
 )
 from custom_components.solix_optimizer.solar_adapter import (
     apply_live_solar_nowcast,
@@ -63,6 +64,38 @@ def test_frank_energie_15min_and_nordpool_and_zonneplan_parsing() -> None:
     assert len(slots_zp) == 2
     assert slots_zp[0].buy_price == pytest.approx(0.28)
     assert slots_zp[1].buy_price == pytest.approx(0.31)
+
+
+def test_official_ha_core_nordpool_service_response_mwh_to_kwh() -> None:
+    """Converts official HA Core nordpool.get_prices_for_date (EUR/MWh) to EUR/kWh + spot formula."""
+    today_resp = {
+        "NL": [
+            {"start": "2026-06-15T12:00:00+00:00", "end": "2026-06-15T12:15:00+00:00", "price": 100.0},
+            {"start": "2026-06-15T12:15:00+00:00", "end": "2026-06-15T12:30:00+00:00", "price": -50.0},
+        ]
+    }
+    tomorrow_resp = {
+        "NL": [
+            {"start": "2026-06-16T00:00:00+00:00", "end": "2026-06-16T00:15:00+00:00", "price": 80.0},
+        ]
+    }
+    attrs = convert_nordpool_service_response(today_resp, tomorrow_resp)
+    tariff = TariffConfig(
+        pricing_mode=PRICING_MODE_SPOT_FORMULA,
+        vat_rate=0.21,
+        energy_tax_ex_vat=0.10,
+        buy_fee_ex_vat=0.015,
+        sell_fee_ex_vat=0.015,
+        apply_vat_to_sell=True,
+        saldering_enabled=True,
+    )
+    slots = build_price_slots(attrs, tariff=tariff)
+    assert len(slots) == 3
+    # 100 EUR/MWh = 0.10 EUR/kWh -> buy = (0.10 + 0.015 + 0.10) * 1.21 = 0.26015
+    assert slots[0].buy_price == pytest.approx((0.10 + 0.015 + 0.10) * 1.21)
+    assert slots[0].sell_price == pytest.approx((0.10 - 0.015 + 0.10) * 1.21)
+    # Negative spot: -50 EUR/MWh = -0.05 EUR/kWh
+    assert slots[1].buy_price == pytest.approx((-0.05 + 0.015 + 0.10) * 1.21)
 
 
 def test_frank_energie_fees_eb_vat_and_saldering_modes() -> None:

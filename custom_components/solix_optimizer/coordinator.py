@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers.event import (
     async_track_state_change_event,
@@ -137,7 +137,11 @@ from .models import (
     OptimizationResult,
 )
 from .optimizer import optimize_schedule
-from .price_adapter import TariffConfig, build_price_slots
+from .price_adapter import (
+    TariffConfig,
+    build_price_slots,
+    convert_nordpool_service_response,
+)
 from .savings import SavingsTracker
 from .solar_adapter import apply_live_solar_nowcast, build_solar_forecast
 
@@ -420,6 +424,14 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._handle_ha_stop)
         )
 
+        # Re-run optimization once HA finishes booting all other integrations (e.g. Nord Pool)
+        if not self.hass.is_running:
+            self._unsubs.append(
+                self.hass.bus.async_listen_once(
+                    EVENT_HOMEASSISTANT_STARTED, self._handle_ha_started
+                )
+            )
+
         # Take an initial telemetry sample & run initial optimization
         await self._handle_telemetry_sample(dt_util.now())
         await self.async_config_entry_first_refresh()
@@ -433,6 +445,9 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
     async def _handle_ha_stop(self, _event: Event) -> None:
         await self._async_flush_stores_now()
+
+    async def _handle_ha_started(self, _event: Event) -> None:
+        await self.async_request_refresh()
 
     def _schedule_deferred_save(self) -> None:
         """Schedule 3-hour deferred .storage/ writes (SD-card friendly)."""
@@ -649,6 +664,64 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             _LOGGER.debug("Weather fallback forecast unavailable: %s", err)
         return None
 
+    async def _async_fetch_official_nordpool_attributes(
+        self, entity_id: str, now: datetime
+    ) -> dict[str, Any] | None:
+        """Fetch today & tomorrow 15-min prices from official HA Core Nord Pool actions."""
+        has_indices = self.hass.services.has_service("nordpool", "get_price_indices_for_date")
+        has_prices = self.hass.services.has_service("nordpool", "get_prices_for_date")
+        if not has_indices and not has_prices:
+            return None
+        from homeassistant.helpers import entity_registry as er
+
+        reg_entry = er.async_get(self.hass).async_get(entity_id)
+        if reg_entry is None or reg_entry.platform != "nordpool" or not reg_entry.config_entry_id:
+            return None
+
+        async def _call_date(date_str: str) -> dict[str, Any] | None:
+            # Prefer 15-minute quarter-hour resolution via get_price_indices_for_date
+            if has_indices:
+                try:
+                    resp = await self.hass.services.async_call(
+                        "nordpool",
+                        "get_price_indices_for_date",
+                        {
+                            "config_entry": reg_entry.config_entry_id,
+                            "date": date_str,
+                            "resolution": 15,
+                        },
+                        blocking=True,
+                        return_response=True,
+                    )
+                    if isinstance(resp, dict) and any(resp.values()):
+                        return resp
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.debug(
+                        "Nord Pool 15-min indices unavailable for %s (%s); trying get_prices_for_date",
+                        date_str,
+                        err,
+                    )
+            if has_prices:
+                try:
+                    return await self.hass.services.async_call(
+                        "nordpool",
+                        "get_prices_for_date",
+                        {"config_entry": reg_entry.config_entry_id, "date": date_str},
+                        blocking=True,
+                        return_response=True,
+                    )
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.debug("Nord Pool prices unavailable for %s: %s", date_str, err)
+            return None
+
+        today_str = now.date().isoformat()
+        tomorrow_str = (now.date() + timedelta(days=1)).isoformat()
+        today_resp = await _call_date(today_str)
+        tomorrow_resp = await _call_date(tomorrow_str)
+
+        attrs = convert_nordpool_service_response(today_resp, tomorrow_resp)
+        return attrs if attrs.get("prices") else None
+
     async def _async_update_data(self) -> OptimizationResult | None:
         """Fetch prices, solar forecast, habit load forecast, solve LP, and dispatch."""
         now = dt_util.now()
@@ -662,12 +735,32 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         sell_ent = self._cfg.get(CONF_PRICE_SELL_ENTITY)
         sell_state = self.hass.states.get(sell_ent) if sell_ent else None
 
+        tariff_cfg = self._build_tariff_config()
         price_slots = build_price_slots(
             buy_attributes=dict(buy_state.attributes),
             sell_attributes=dict(sell_state.attributes) if sell_state else None,
-            tariff=self._build_tariff_config(),
+            tariff=tariff_cfg,
             now=now,
         )
+
+        # Fallback for official HA Core Nord Pool integration (uses get_price_indices_for_date / get_prices_for_date)
+        # Official Nord Pool always returns raw wholesale spot prices (ex EB, ex provider fees, ex VAT),
+        # so automatically apply `spot_formula` to include taxes, Frank Energie fees, and VAT.
+        if not price_slots and buy_ent:
+            np_attrs = await self._async_fetch_official_nordpool_attributes(buy_ent, now)
+            if np_attrs:
+                from dataclasses import replace
+
+                from .const import PRICING_MODE_SPOT_FORMULA
+
+                np_tariff = replace(tariff_cfg, pricing_mode=PRICING_MODE_SPOT_FORMULA)
+                price_slots = build_price_slots(
+                    buy_attributes=np_attrs,
+                    sell_attributes=None,
+                    tariff=np_tariff,
+                    now=now,
+                )
+
         if not price_slots:
             _LOGGER.warning("No future price slots parsed from %s", buy_ent)
             return self.data

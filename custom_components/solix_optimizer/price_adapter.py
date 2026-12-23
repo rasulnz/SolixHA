@@ -233,3 +233,38 @@ def build_price_slots(
         slots.append(PriceSlot(start=start, end=end, buy_price=buy_p, sell_price=sell_p))
 
     return slots
+
+
+def convert_nordpool_service_response(
+    today_response: dict[str, Any] | None,
+    tomorrow_response: dict[str, Any] | None = None,
+    area: str | None = None,
+) -> dict[str, Any]:
+    """Convert official HA Core `nordpool.get_prices_for_date` responses (EUR/MWh) to EUR/kWh.
+
+    Official HA Core Nord Pool returns `{"NL": [{"start": ..., "end": ..., "price": 120.5}, ...]}`
+    where `price` is in EUR/MWh (divided by 1000.0 for EUR/kWh).
+    """
+    combined: list[dict[str, Any]] = []
+    for resp in (today_response, tomorrow_response):
+        if not isinstance(resp, dict) or not resp:
+            continue
+        target_area = area if (area and area in resp) else next(iter(resp.keys()))
+        items = resp.get(target_area)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict) or item.get("price") is None:
+                continue
+            try:
+                price_kwh = float(item["price"]) / 1000.0
+            except (TypeError, ValueError):
+                continue
+            combined.append(
+                {
+                    "start": item.get("start"),
+                    "end": item.get("end"),
+                    "price": price_kwh,
+                }
+            )
+    return {"prices": combined}
