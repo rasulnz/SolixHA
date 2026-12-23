@@ -67,10 +67,18 @@ class PeriodSummary:
 
 
 class SavingsTracker:
-    """Tracks realized vs. counterfactual no-battery euro savings across periods."""
+    """Tracks realized vs. counterfactual no-battery euro savings across periods.
+
+    Automatically compacts daily buckets older than 400 days into `_archived` so the
+    `.storage/` JSON file stays bounded (~15 KB) forever on Raspberry Pi SD cards
+    while keeping `summary_total()` 100% exact across multi-year operation.
+    """
+
+    _RETENTION_DAYS = 400
 
     def __init__(self) -> None:
         self._daily: dict[str, DailySavingsBucket] = {}
+        self._archived: DailySavingsBucket = DailySavingsBucket()
         self._dirty: bool = False
 
     @property
@@ -79,6 +87,29 @@ class SavingsTracker:
 
     def mark_saved(self) -> None:
         self._dirty = False
+
+    def _compact_old_days(self, ref_date: date) -> None:
+        """Roll daily buckets from prior years (> 400 days old) into `_archived`."""
+        cutoff = ref_date - timedelta(days=self._RETENTION_DAYS)
+        jan1_this_year = date(ref_date.year, 1, 1)
+        safe_cutoff = min(cutoff, jan1_this_year - timedelta(days=1))
+        to_archive: list[str] = []
+        for day_str, bucket in self._daily.items():
+            try:
+                d = date.fromisoformat(day_str)
+            except ValueError:
+                continue
+            if d <= safe_cutoff:
+                self._archived.net_eur += bucket.net_eur
+                self._archived.gross_eur += bucket.gross_eur
+                self._archived.degradation_eur += bucket.degradation_eur
+                self._archived.shadow_simulated_eur += bucket.shadow_simulated_eur
+                self._archived.charge_kwh += bucket.charge_kwh
+                self._archived.discharge_kwh += bucket.discharge_kwh
+                self._archived.intervals += bucket.intervals
+                to_archive.append(day_str)
+        for k in to_archive:
+            del self._daily[k]
 
     def record_interval(
         self,
@@ -104,7 +135,8 @@ class SavingsTracker:
         if dt <= 0:
             return 0.0
 
-        day_key = slot_start.date().isoformat()
+        slot_date = slot_start.date()
+        day_key = slot_date.isoformat()
         bucket = self._daily.setdefault(day_key, DailySavingsBucket())
 
         # Actual metered grid energy (kWh)
@@ -136,11 +168,26 @@ class SavingsTracker:
         if shadow_mode:
             bucket.shadow_simulated_eur += float(shadow_planned_savings_eur)
 
+        if len(self._daily) > self._RETENTION_DAYS + 30:
+            self._compact_old_days(slot_date)
+
         self._dirty = True
         return net_savings
 
-    def _aggregate_range(self, start_date: date | None, end_date: date | None) -> PeriodSummary:
+    def _aggregate_range(
+        self,
+        start_date: date | None,
+        end_date: date | None,
+        include_archived: bool = False,
+    ) -> PeriodSummary:
         summary = PeriodSummary()
+        if include_archived:
+            summary.net_eur += self._archived.net_eur
+            summary.gross_eur += self._archived.gross_eur
+            summary.degradation_eur += self._archived.degradation_eur
+            summary.shadow_simulated_eur += self._archived.shadow_simulated_eur
+            summary.charge_kwh += self._archived.charge_kwh
+            summary.discharge_kwh += self._archived.discharge_kwh
         for day_str, bucket in self._daily.items():
             try:
                 d = date.fromisoformat(day_str)
@@ -176,12 +223,15 @@ class SavingsTracker:
         return self._aggregate_range(jan1, ref_date)
 
     def summary_total(self) -> PeriodSummary:
-        return self._aggregate_range(None, None)
+        return self._aggregate_range(None, None, include_archived=True)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "daily": {k: v.to_dict() for k, v in sorted(self._daily.items())},
         }
+        if self._archived.intervals > 0:
+            out["archived"] = self._archived.to_dict()
+        return out
 
     def load_dict(self, data: dict[str, Any]) -> None:
         if not isinstance(data, dict):
@@ -195,4 +245,5 @@ class SavingsTracker:
             date.fromisoformat(str(day_str))
             parsed[str(day_str)] = DailySavingsBucket.from_dict(bucket_raw)
         self._daily = parsed
+        self._archived = DailySavingsBucket.from_dict(data.get("archived", {}))
         self._dirty = False

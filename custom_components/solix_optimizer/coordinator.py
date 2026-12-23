@@ -1,14 +1,15 @@
 """Home Assistant DataUpdateCoordinator for SolixFlow.
 
-Orchestrates:
-- In-RAM 60-second telemetry sampling (P1 + Anker battery + PV) for accurate 15-min
-  gross load reconstruction without spamming Home Assistant Recorder.
-- 15-minute slot-boundary habit updates, realized euro savings accounting, LP
-  re-optimization, and 4-mode Anker SOLIX control dispatch.
-- Immediate re-optimization when tomorrow's dynamic prices publish, when daily event
-  toggles (No Cooking Tonight / Away Today) flip, or when runtime numbers change.
-- Midnight local-time auto-reset of one-shot daily event toggles.
-- Raspberry Pi SD-card-safe deferred .storage/ writes (every 3h + on HA shutdown).
+AGENT ARCHITECTURE & SD-CARD INVARIANTS (READ BEFORE MODIFYING):
+1. Zero C/pip dependencies: Must run natively on Raspberry Pi 4 HA OS (Alpine/musl).
+2. Flash write protection:
+   - 60s telemetry (`_bucket_samples`) and intraday chart history (`_today_history`)
+     stay STRICTLY in RAM — never persist them on 1m or 15m ticks.
+   - `.storage/` persistence (`_habit_store`, `_savings_store`) MUST use
+     `async_delay_save(..., STORAGE_SAVE_DELAY_SECONDS)` (3h) + shutdown flush only.
+   - `Reconstructed Household Load` state pushes are throttled (>= 25 W & >= 5 min).
+3. Fast UI toggles: Keep `_cached_price_slots` & `_cached_solar_forecast_w` in RAM so
+   user toggle/slider changes call `_async_fast_reoptimize()` (< 15 ms) without HTTP lag.
 """
 
 from __future__ import annotations
@@ -225,6 +226,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self._last_published_load_w: float | None = None
         self._last_published_load_at: datetime | None = None
         self._last_solar_trigger_at: datetime | None = None
+        self._last_full_refresh_at: datetime | None = None
         self._last_slot_planned_savings: float = 0.0
         self._last_slot_buy_price: float = 0.25
         self._last_slot_sell_price: float = 0.15
@@ -903,7 +905,13 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
     @callback
     def _handle_price_state_change(self, _event: Event) -> None:
-        """Re-optimize when dynamic price sensor publishes new slots."""
+        """Re-optimize when dynamic price sensor updates (coalesced within 30s of quarter-hour)."""
+        now = dt_util.now()
+        if (
+            self._last_full_refresh_at is not None
+            and (now - self._last_full_refresh_at).total_seconds() < 30.0
+        ):
+            return
         self.hass.async_create_task(self.async_request_refresh())
 
     # ------------------------------------------------------------------
@@ -988,6 +996,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
     async def _async_update_data(self) -> OptimizationResult | None:
         """Fetch prices, solar forecast, habit load forecast, solve LP, and dispatch."""
         now = dt_util.now()
+        self._last_full_refresh_at = now
 
         buy_ent = self._cfg.get(CONF_PRICE_BUY_ENTITY)
         buy_state = self.hass.states.get(buy_ent) if buy_ent else None

@@ -46,7 +46,7 @@ async def async_setup_entry(
             SolixAveragePriceSensor(coord, entry, is_buy=True),
             SolixAveragePriceSensor(coord, entry, is_buy=False),
             SolixExpectedSavingsSensor(coord, entry),
-            SolixFlowbitLoadForecastSensor(coord, entry),
+            SolixHabitLoadForecastSensor(coord, entry),
             SolixReconstructedLoadSensor(coord, entry),
             SolixLastCommandSensor(coord, entry),
             SolixPeriodSavingsSensor(coord, entry, "today", "Savings Today"),
@@ -77,8 +77,12 @@ class _BaseSolixSensor(CoordinatorEntity[SolixOptimizerCoordinator], SensorEntit
 class SolixActionSensor(_BaseSolixSensor):
     """Current optimal 4-state supervisory action + Today/Tomorrow chart-ready schedule."""
 
-    # Prevent HA Recorder from writing large JSON schedule arrays to Raspberry Pi SD card
-    _unrecorded_attributes = frozenset({"schedule"})
+    # AGENT INVARIANT (Raspberry Pi SD-Card Safety):
+    # Exclude large arrays (`schedule`) AND per-solve transient strings/timings
+    # (`status_note`, `solve_time_ms`) from HA Recorder SQLite so `state_attributes`
+    # rows are NOT rewritten every 15 minutes when the discrete action hasn't changed.
+    # Lovelace UI / ApexCharts still read 100% of these attributes live from RAM.
+    _unrecorded_attributes = frozenset({"schedule", "status_note", "solve_time_ms"})
     _attr_icon = "mdi:battery-sync"
 
     def __init__(self, coordinator: SolixOptimizerCoordinator, entry: ConfigEntry) -> None:
@@ -207,10 +211,12 @@ class SolixExpectedSavingsSensor(_BaseSolixSensor):
         }
 
 
-class SolixFlowbitLoadForecastSensor(_BaseSolixSensor):
+class SolixHabitLoadForecastSensor(_BaseSolixSensor):
     """Current slot habit load forecast (W) + 24h forecast array (unrecorded on SD card)."""
 
-    _unrecorded_attributes = frozenset({"forecast_24h"})
+    # Exclude `forecast_24h` (large array) and `total_observations` (increments every 15m)
+    # to avoid forcing new `state_attributes` rows into SQLite 96x/day.
+    _unrecorded_attributes = frozenset({"forecast_24h", "total_observations"})
     _attr_device_class = SensorDeviceClass.POWER
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = UnitOfPower.WATT
@@ -282,6 +288,8 @@ class SolixReconstructedLoadSensor(_BaseSolixSensor):
 class SolixLastCommandSensor(_BaseSolixSensor):
     """Last intended (shadow) or applied command to Anker SOLIX."""
 
+    # Exclude `timestamp` so identical commands reuse the same SQLite attributes_id row
+    _unrecorded_attributes = frozenset({"timestamp"})
     _attr_icon = "mdi:console-line"
 
     def __init__(self, coordinator: SolixOptimizerCoordinator, entry: ConfigEntry) -> None:

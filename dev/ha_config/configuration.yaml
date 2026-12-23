@@ -92,7 +92,7 @@ template:
           prices: >
             {% set base = today_at("00:00") %}
             {% set ns = namespace(items=[]) %}
-            {% for i in range(0, 192) %}
+            {% for i in range(0, 96) %}
               {% set s = base + timedelta(minutes=15 * i) %}
               {% set e = s + timedelta(minutes=15) %}
               {% set h = s.hour %}

@@ -1,0 +1,81 @@
+# AGENTS.md — SolixFlow Context & Architecture Guide for AI Agents
+
+**SolixFlow** (`custom_components/solix_optimizer/`, domain `solix_optimizer`) is a Home Assistant Custom Integration (HACS) that manages one or more **Anker SOLIX Solarbank Max AC** batteries on Dutch/European dynamic electricity contracts (**Nord Pool** 15-minute prices + Energy Provider fees, *energiebelasting*, 21% BTW, and *saldering*).
+
+It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. Every architectural choice below exists to protect that hardware and preserve mathematical optimality — **do not violate the invariants below**.
+
+---
+
+## 1. Non-Negotiable Invariants
+
+### A. Zero External Python / C Dependencies (`manifest.json` -> `"requirements": []`)
+- Home Assistant OS runs on Alpine Linux (`musl` libc, ARM64 on Raspberry Pi 4). Compiled scientific packages (`scipy`, `numpy`, `highspy`, `pulp` CBC binaries) frequently fail to install or break across HA Core Python upgrades.
+- **Rule**: Keep all runtime modules under `custom_components/solix_optimizer/` 100% pure Python stdlib (+ `homeassistant` / `voluptuous` shipped by HA Core). `scipy` is allowed **only** as an optional dev dependency in `tests/test_optimizer.py` to cross-verify LP mathematical optimality against HiGHS.
+
+### B. Raspberry Pi 4 & SD-Card Wear Prevention
+1. **`_unrecorded_attributes` on Sensors (`sensor.py`)**:
+   - Any large array (`schedule`, `forecast_24h`) **or** per-tick transient attribute (`status_note`, `solve_time_ms`, `total_observations`, `timestamp`) **MUST** stay in `_unrecorded_attributes = frozenset(...)`.
+   - Lovelace / ApexCharts reads `extra_state_attributes` live from RAM, while HA Recorder skips writing new `state_attributes` rows to `home-assistant_v2.db` on the SD card.
+2. **Deferred `.storage/` Writes (`coordinator.py`, `const.py`)**:
+   - `_habit_store` (~45 KB) and `_savings_store` (~15 KB, auto-compacted > 400 days) **MUST** flush via `Store.async_delay_save(..., STORAGE_SAVE_DELAY_SECONDS)` (`10800`s = 3 hours) plus `EVENT_HOMEASSISTANT_STOP` shutdown flush. Never call `async_save` on 1-minute or 15-minute ticks.
+3. **In-RAM Telemetry & Throttled State Pushes (`coordinator.py`)**:
+   - 60-second telemetry (`_bucket_samples`) and intraday chart history (`_today_history`) live strictly in RAM.
+   - `Reconstructed Household Load` only writes state updates when smoothed load shifts by `>= 25 W` AND `>= 300 s` have elapsed.
+
+### C. Hardware Power Guardrails (`models.py`, `controller.py`, `config_flow.py`)
+- A single Anker SOLIX Max AC circuit allows at most **`3,500 W`** (`max_power_per_unit_w`).
+- Total system ceiling is `hard_max_power_w = connection_groups * max_power_per_unit_w` (e.g., `3,500 W` for 1 group; `7,000 W` for 2 batteries on 2 independent connection groups).
+- When dispatching across `N` units, `SolixController.split_and_clamp_power` splits wattage evenly and clamps **each individual unit** to `<= max_power_per_unit_w`.
+- **Shadow Mode (`shadow_mode=True` by default)** must **never** call `hass.services.async_call` on Anker entities.
+
+### D. LP Mathematical Consistency (`optimizer.py`)
+- `optimizer.py` solves the deterministic multi-period battery LP to exact global optimality (~2–5 ms for 192 slots) via **Exact Convex Piecewise-Linear Dynamic Programming** (infimal convolution of convex Bellman value functions $V_t(e)$ over 1D SoC state $e \in [E_{\min}, E_{\max}]$).
+- **Backward/Forward Consistency**: Any stage-cost rule (such as `ignore_trickle_self_consumption` in Vacation Mode when `net_load_w < min_useful_discharge_w`) **MUST** be applied identically in both `_build_stage_cost_g` (backward pass) and the forward greedy extraction pass — mismatches cause 15-minute pulsing chatter.
+- **Terminal Valuation**: Terminal stored energy at horizon end $T$ is valued using the **last-24h mean price minus `cycle_cost`** (`max(0, terminal_price - cycle_cost) * eta_d`) so midnight energy never receives an artificial degradation-free subsidy over evening peak discharge.
+
+### E. Battery- & PV-Aware Habit Learning (`forecaster.py`, `coordinator.py`)
+- P1 smart meters measure **net grid exchange**, not household consumption. Always reconstruct gross household load via `reconstruct_gross_load`:
+  $$P_{\text{load}} = \max(0,\; P_{\text{p1,net}} + P_{\text{pv,ac}} - P_{\text{batt,ac}})$$
+  in **both** live 60s sampling and 28-day Recorder Long-Term Statistics bootstrapping (`async_bootstrap_habits`).
+- If `pv_coupling_mode == "dc_coupled_in_anker"`, omit $P_{\text{pv}}$ from the P1 equation because DC solar going to the home is already included in Anker's AC port power.
+- One-shot overrides (`no_cooking_tonight`, `away_today` — auto-reset at midnight; `vacation_mode` — persistent via `RestoreEntity` until cancelled) are **mutually exclusive** and pause EWMA habit updates (`pause_habit_learning=True`) so overrides never corrupt the 7-day (`Monday`–`Sunday` × 96 slots) baseline.
+
+---
+
+## 2. Module Map
+
+| File | Responsibility | HA Dependency? |
+| :--- | :--- | :---: |
+| `const.py` | Domain constants, defaults, Anker specs, config keys | Pure Python |
+| `models.py` | Dataclasses (`BatteryConfig`, `ColdDeratingConfig`, `ScheduleSlot`, etc.) & LFP cold derating | Pure Python |
+| `optimizer.py` | Exact Convex Piecewise-Linear DP LP solver | Pure Python |
+| `forecaster.py` | 7-day-of-week × 96-slot EWMA habit model & gross load reconstruction | Pure Python |
+| `price_adapter.py` | Nord Pool (15-min `get_price_indices_for_date` EUR/MWh→EUR/kWh) & generic provider tariff/EB/BTW/saldering math | Pure Python |
+| `solar_adapter.py` | Forecast.Solar / Solcast alignment, 3D tilted/azimuth `weather.*` fallback, live solar nowcast | Pure Python |
+| `controller.py` | 4-mode Anker supervisor (`self_consumption`, `idle`, `charge`, `discharge_export`), multi-unit clamping, cooldowns, override detection | Pure Python |
+| `savings.py` | Realized vs counterfactual euro savings (`today`, `week`, `month`, `year`, `total`) + >400d compaction | Pure Python |
+| `backup.py` | Versioned JSON export & atomic restore (also unwraps HA Diagnostics downloads) | Pure Python |
+| `dashboard.py` | Auto-registered `/solix-optimizer` sidebar Lovelace dashboard (`build_dashboard_config` is pure Python) | Hybrid |
+| `coordinator.py` | `DataUpdateCoordinator`, timers, fast `<15ms` toggle re-solve cache, Nord Pool & Recorder bridges, `build_status_note` | HA Core |
+| `config_flow.py` | 4-step Config Flow + Options Flow (`settings` + `FileSelector` `restore_backup`). Remember to mirror `strings.json` → `translations/en.json`! | HA Core |
+| `sensor.py`, `switch.py`, `number.py`, `button.py`, `diagnostics.py`, `__init__.py` | HA entity platforms, services, and one-click Diagnostics download | HA Core |
+
+---
+
+## 3. Verification Commands
+
+Run unit tests (including 30 randomized cross-checks against `scipy.optimize.linprog(method="highs")`) and linting before finishing any change:
+
+```powershell
+ruff check custom_components tests
+pytest -v
+```
+
+*(Note: `tests/conftest.py` stubs the `custom_components.solix_optimizer` namespace package so all pure-Python modules test cleanly without installing `homeassistant` locally.)*
+
+For UI / Config Flow / ApexCharts testing in the disposable Windows Docker Home Assistant sandbox (`http://localhost:8123/solix-optimizer`):
+
+```powershell
+docker compose -f dev/docker-compose.yml up -d
+docker restart solixha-test-ha
+```

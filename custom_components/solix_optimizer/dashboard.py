@@ -280,18 +280,18 @@ def build_dashboard_config(
     use_apexcharts: bool = True,
 ) -> dict[str, Any]:
     """Build a complete Lovelace dashboard config dict for SolixFlow."""
-    action_ent = entity_map.get("action", "sensor.SolixFlow_battery_optimizer_optimizer_action")
+    action_ent = entity_map.get("action", "sensor.solixflow_optimizer_action")
     avg_buy_ent = entity_map.get(
-        "average_buy_price", "sensor.SolixFlow_battery_optimizer_average_buy_price"
+        "average_buy_price", "sensor.solixflow_average_buy_price"
     )
     avg_sell_ent = entity_map.get(
-        "average_sell_price", "sensor.SolixFlow_battery_optimizer_average_sell_price"
+        "average_sell_price", "sensor.solixflow_average_sell_price"
     )
     show_tomorrow_ent = entity_map.get(
-        "show_tomorrow", "switch.SolixFlow_battery_optimizer_show_tomorrow_s_plan"
+        "show_tomorrow", "switch.solixflow_show_tomorrow_s_plan"
     )
     shadow_ent = entity_map.get(
-        "shadow_mode", "switch.SolixFlow_battery_optimizer_shadow_mode_dry_run"
+        "shadow_mode", "switch.solixflow_shadow_mode_dry_run"
     )
     # Add +1,000 W headroom so Grid Consumption (battery charge + home load) never clips
     axis_limit = int(max(4500, round((hard_max_power_w + 1000.0) / 500.0) * 500))

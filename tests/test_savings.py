@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -85,6 +85,34 @@ def test_realized_savings_and_period_rollups() -> None:
     assert tracker.summary_month(ref).net_eur == pytest.approx(0.36)
     assert tracker.summary_year(ref).net_eur == pytest.approx(0.86)  # Jan + Jun 2026
     assert tracker.summary_total().net_eur == pytest.approx(1.58)  # 2025 + 2026
+
+
+def test_savings_multi_year_compaction_keeps_total_exact() -> None:
+    """Compacts >400-day-old daily buckets so .storage JSON stays bounded on SD cards."""
+    tracker = SavingsTracker()
+    base = datetime(2024, 1, 1, 12, 0, tzinfo=UTC)
+    for d in range(450):
+        tracker.record_interval(
+            slot_start=base + timedelta(days=d),
+            duration_hours=1.0,
+            p1_net_w=0.0,
+            reconstructed_load_w=1000.0,
+            pv_ac_w=0.0,
+            battery_charge_w=0.0,
+            battery_discharge_w=1000.0,
+            buy_price=0.24,
+            sell_price=0.20,
+            degradation_cost_eur_kwh=0.04,
+        )
+    # 450 days * 0.20 € net/day = 90.0 € total, while active daily dict was compacted <= 430 days
+    assert tracker.summary_total().net_eur == pytest.approx(450 * 0.20, abs=1e-4)
+    serialized = tracker.to_dict()
+    assert len(serialized["daily"]) <= 431
+    assert "archived" in serialized
+
+    restored = SavingsTracker()
+    restored.load_dict(serialized)
+    assert restored.summary_total().net_eur == pytest.approx(450 * 0.20, abs=1e-4)
 
 
 def test_backup_and_restore_roundtrip_and_diagnostics_unwrap() -> None:
