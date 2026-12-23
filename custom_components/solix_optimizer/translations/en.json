@@ -151,6 +151,24 @@
   "options": {
     "step": {
       "init": {
+        "title": "SolixFlow Options",
+        "description": "Choose whether to adjust your SolixFlow settings or restore a previously downloaded Habits & Savings backup.",
+        "menu_options": {
+          "settings": "Configure Settings (Meters, Solar, Battery & Control)",
+          "restore_backup": "Restore Habits & Savings Backup (Upload JSON File)"
+        }
+      },
+      "restore_backup": {
+        "title": "Restore Habits & Savings Backup",
+        "description": "Select your downloaded Diagnostics JSON (or solix_optimizer_backup.json) file below and click Submit. Your 7-day habits and euro savings history will be restored immediately.",
+        "data": {
+          "backup_file": "Backup / Diagnostics JSON File"
+        },
+        "data_description": {
+          "backup_file": "Choose the .json file downloaded from SolixFlow 'Download Diagnostics' or 'Export Habits & Savings Backup'."
+        }
+      },
+      "settings": {
         "title": "Step 1 of 4: Meters, Anker Battery & Electricity Prices",
         "description": "Update sensors, add a 2nd Anker battery's telemetry, adjust Energy Provider fees/taxes, or switch Energy Providers — your learned habits and euro savings are preserved.",
         "data": {
@@ -294,7 +312,9 @@
     "error": {
       "p1_sensor_required": "Please select a P1 Net Grid Power sensor (or a P1 Import Power sensor).",
       "exceeds_group_guardrail": "Power exceeds connection_groups × max_power_per_unit_w hardware guardrail.",
-      "invalid_soc_range": "Minimum SoC must be strictly lower than Maximum SoC."
+      "invalid_soc_range": "Minimum SoC must be strictly lower than Maximum SoC.",
+      "invalid_backup_json": "Invalid backup JSON or unsupported schema version. Paste the full JSON file downloaded from SolixFlow Diagnostics or Export Backup.",
+      "integration_not_loaded": "SolixFlow is not currently loaded; please reload the integration and try again."
     }
   }
 }

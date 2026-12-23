@@ -103,6 +103,7 @@ class SolixActionSensor(_BaseSolixSensor):
             "hard_max_power_w": round(self.coordinator.battery.hard_max_power_w),
             "battery_temperature_c": round(temp_c, 1) if temp_c is not None else None,
             "shadow_mode": self.coordinator.controller.config.shadow_mode,
+            "status_note": self.coordinator.build_status_note(),
             "schedule": self.coordinator.get_combined_chart_schedule(),
         }
 

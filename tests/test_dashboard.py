@@ -21,17 +21,19 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     assert view["type"] == "sections"
     assert view["max_columns"] == 3
     stack_cards = view["sections"][0]["cards"][0]["cards"]
-    # Shadow Mode and Live Mode banners at the very top
+    # Shadow Mode banner, Live Mode banner, and Current Status card at the top
     assert stack_cards[0]["type"] == "conditional"
     assert stack_cards[0]["conditions"][0]["state"] == "on"
     assert "Shadow Mode" in stack_cards[0]["card"]["content"]
     assert stack_cards[1]["type"] == "conditional"
     assert stack_cards[1]["conditions"][0]["state"] == "off"
     assert "Live Mode" in stack_cards[1]["card"]["content"]
+    assert stack_cards[2]["type"] == "markdown"
+    assert stack_cards[2]["title"] == "Current Status"
     # Toggle card
-    assert stack_cards[2]["type"] == "entities"
+    assert stack_cards[3]["type"] == "entities"
     # Conditional card for Today (state == off)
-    today_cond = stack_cards[3]
+    today_cond = stack_cards[4]
     assert today_cond["type"] == "conditional"
     assert today_cond["conditions"][0]["state"] == "off"
     today_charts = today_cond["card"]["cards"]
@@ -41,7 +43,7 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     assert today_charts[1]["graph_span"] == "24h"
 
     # Conditional card for Tomorrow (state == on, offset +1d)
-    tmr_cond = stack_cards[4]
+    tmr_cond = stack_cards[5]
     assert tmr_cond["type"] == "conditional"
     assert tmr_cond["conditions"][0]["state"] == "on"
     tmr_charts = tmr_cond["card"]["cards"]
@@ -68,5 +70,5 @@ def test_dashboard_config_fallback_without_apexcharts() -> None:
     ent_map = {"action": "sensor.solix_action"}
     cfg = build_dashboard_config(ent_map, hard_max_power_w=3500.0, use_apexcharts=False)
     stack_cards = cfg["views"][0]["sections"][0]["cards"][0]["cards"]
-    assert stack_cards[2]["type"] == "markdown"
-    assert "sensor.solix_action" in stack_cards[2]["content"]
+    assert stack_cards[3]["type"] == "markdown"
+    assert "sensor.solix_action" in stack_cards[3]["content"]

@@ -325,6 +325,11 @@ def build_dashboard_config(
                 ),
             },
         },
+        {
+            "type": "markdown",
+            "title": "Current Status",
+            "content": f"{{{{ state_attr('{action_ent}', 'status_note') or 'Calculating current status...' }}}}",
+        },
     ]
 
     if use_apexcharts:

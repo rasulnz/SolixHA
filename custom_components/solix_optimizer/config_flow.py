@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import voluptuous as vol
@@ -620,13 +621,19 @@ class SolixOptimizerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class SolixOptimizerOptionsFlow(config_entries.OptionsFlow):
-    """Multi-step Options Flow so users can switch providers, add a 2nd battery, or tune habits."""
+    """Multi-step Options Flow with settings wizard and one-step UI Backup Restore."""
 
     def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
         self._entry = config_entry
         self._data: dict[str, Any] = {**config_entry.data, **config_entry.options}
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=["settings", "restore_backup"],
+        )
+
+    async def async_step_settings(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             if not (
@@ -639,8 +646,49 @@ class SolixOptimizerOptionsFlow(config_entries.OptionsFlow):
                 return await self.async_step_solar()
 
         return self.async_show_form(
-            step_id="init",
+            step_id="settings",
             data_schema=_step1_schema(self._data),
+            errors=errors,
+        )
+
+    async def async_step_restore_backup(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Restore learned 7-day habits and euro savings by uploading a JSON file in the UI."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            file_id = str(user_input.get("backup_file", "")).strip()
+            if not file_id:
+                errors["backup_file"] = "invalid_backup_json"
+            else:
+                def _load_uploaded_json(hass: HomeAssistant, upload_id: str) -> dict[str, Any]:
+                    from homeassistant.components.file_upload import process_uploaded_file
+
+                    with process_uploaded_file(hass, upload_id) as path:
+                        return json.loads(path.read_text(encoding="utf-8"))
+
+                try:
+                    payload = await self.hass.async_add_executor_job(
+                        _load_uploaded_json, self.hass, file_id
+                    )
+                    coord = self.hass.data.get(DOMAIN, {}).get(self._entry.entry_id)
+                    if coord is None:
+                        errors["base"] = "integration_not_loaded"
+                    else:
+                        await coord.async_restore_backup(payload=payload)
+                        return self.async_create_entry(title="", data=dict(self._entry.options))
+                except (json.JSONDecodeError, ValueError, OSError):
+                    errors["backup_file"] = "invalid_backup_json"
+
+        return self.async_show_form(
+            step_id="restore_backup",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("backup_file"): selector.FileSelector(
+                        selector.FileSelectorConfig(accept=".json,application/json")
+                    )
+                }
+            ),
             errors=errors,
         )
 
