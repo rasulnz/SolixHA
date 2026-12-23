@@ -71,12 +71,12 @@ DEFAULT_AWAY_SCALE_FACTOR = 0.40  # Scale forecasted load to 40% (baseload) when
 DEFAULT_VACATION_BASELOAD_W = 150.0  # Low flat baseload (fridge, router, HA Pi)
 DEFAULT_VACATION_MIN_DISCHARGE_W = 300.0  # Skip <300W trickle discharge to avoid wear/low-load loss
 
-# Outdoor LFP Cold-Weather Derating Defaults (adjustable in Step 3)
-DEFAULT_COLD_DERATING_START_C = 15.0  # Temperature (°C) below which derating starts
-DEFAULT_COLD_CHARGE_FACTOR_5C = 0.50  # Max charge speed multiplier at 5°C (50%)
-DEFAULT_COLD_CHARGE_FACTOR_0C = 0.15  # Max charge speed multiplier at 0°C (15%)
-DEFAULT_COLD_DISCHARGE_FACTOR_0C = 0.75  # Max discharge speed multiplier at 0°C (75%)
-DEFAULT_COLD_CAPACITY_FACTOR_0C = 0.88  # Usable capacity multiplier at 0°C (88%)
+# Outdoor LFP Cold-Weather Derating Defaults (Anker SOLIX LFP BMS + self-heating specs; adjustable in Step 3)
+DEFAULT_COLD_DERATING_START_C = 15.0  # Temperature (°C) below which BMS throttling/heating starts
+DEFAULT_COLD_CHARGE_FACTOR_5C = 0.45  # Max charge speed multiplier at 5°C (45%, incl. heating film)
+DEFAULT_COLD_CHARGE_FACTOR_0C = 0.10  # Max charge speed multiplier at 0°C (10%, BMS near lockout)
+DEFAULT_COLD_DISCHARGE_FACTOR_0C = 0.80  # Max discharge speed multiplier at 0°C (80%, LFP tolerates cold discharge)
+DEFAULT_COLD_CAPACITY_FACTOR_0C = 0.88  # Usable LFP capacity multiplier at 0°C (88% of 25°C nominal)
 
 # ---------------------------------------------------------------------------
 # Dynamic Tariff & Energy Provider / Dutch Tax Defaults
