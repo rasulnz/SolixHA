@@ -1,13 +1,13 @@
 {
   "domain": "solix_optimizer",
   "name": "SolixFlow",
-  "codeowners": ["@rasul"],
+  "codeowners": ["@rasulnz"],
   "config_flow": true,
   "dependencies": ["recorder"],
-  "documentation": "https://github.com/rasul/SolixFlow",
+  "documentation": "https://github.com/rasulnz/SolixHA",
   "integration_type": "service",
   "iot_class": "calculated",
-  "issue_tracker": "https://github.com/rasul/SolixFlow/issues",
+  "issue_tracker": "https://github.com/rasulnz/SolixHA/issues",
   "requirements": [],
   "version": "1.0.0"
 }
