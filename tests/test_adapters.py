@@ -191,6 +191,16 @@ def test_solar_forecast_primary_and_weather_fallback() -> None:
     )
     assert night_est == [0.0]
 
+    # Winter noon in Almere: south-facing 35° roof outperforms flat (0°) and north-facing (0° az)
+    winter_noon = datetime(2026, 12, 23, 11, 30, tzinfo=UTC)
+    w_iv = [(winter_noon, winter_noon + timedelta(hours=1))]
+    w_wx = [{"datetime": winter_noon.isoformat(), "cloud_coverage": 10}]
+    south_35 = estimate_solar_from_weather(w_iv, w_wx, 52.40, 5.29, 3.8, pv_tilt_deg=35, pv_azimuth_deg=180)[0]
+    flat_0 = estimate_solar_from_weather(w_iv, w_wx, 52.40, 5.29, 3.8, pv_tilt_deg=0, pv_azimuth_deg=180)[0]
+    north_35 = estimate_solar_from_weather(w_iv, w_wx, 52.40, 5.29, 3.8, pv_tilt_deg=35, pv_azimuth_deg=0)[0]
+    assert south_35 > flat_0 * 1.8
+    assert south_35 > north_35 * 3.0
+
 
 def test_live_solar_nowcast_captures_unforecasted_sunshine() -> None:
     """When forecast predicts clouds (100 W) but live P1 exports 1,800 W, current slot captures it."""

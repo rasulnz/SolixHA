@@ -9,7 +9,7 @@ Enforces:
   each individual unit <= max_power_per_unit_w (3,500 W default).
 - Multi-unit even wattage splitting when 2+ Anker units are configured.
 - Mode-switch cooldown & wattage deadband to prevent cloud API spam / relay wear.
-- Manual override detection: pauses live control if user changes mode outside SolixHA.
+- Manual override detection: pauses live control if user changes mode outside SolixFlow.
 """
 
 from __future__ import annotations
@@ -116,7 +116,7 @@ class SolixController:
     def _check_manual_override(
         self, now: datetime, read_state: StateReader | None
     ) -> bool:
-        """Detect if user manually changed Anker mode outside SolixHA."""
+        """Detect if user manually changed Anker mode outside SolixFlow."""
         if self._override_until is not None:
             if now < self._override_until:
                 return True

@@ -1,4 +1,4 @@
-"""Home Assistant DataUpdateCoordinator for SolixHA Battery Optimizer.
+"""Home Assistant DataUpdateCoordinator for SolixFlow.
 
 Orchestrates:
 - In-RAM 60-second telemetry sampling (P1 + Anker battery + PV) for accurate 15-min
@@ -50,6 +50,7 @@ from .const import (
     CONF_BATTERY_DISCHARGE_POWER_ENTITIES,
     CONF_BATTERY_POWER_ENTITIES,
     CONF_BATTERY_SOC_ENTITIES,
+    CONF_BATTERY_TEMPERATURE_ENTITY,
     CONF_BUY_FEE_EX_VAT,
     CONF_CAPACITY_KWH,
     CONF_CONNECTION_GROUPS,
@@ -76,9 +77,11 @@ from .const import (
     CONF_PRICE_BUY_ENTITY,
     CONF_PRICE_SELL_ENTITY,
     CONF_PRICING_MODE,
+    CONF_PV_AZIMUTH_DEG,
     CONF_PV_COUPLING_MODE,
     CONF_PV_PEAK_KWP,
     CONF_PV_POWER_ENTITY,
+    CONF_PV_TILT_DEG,
     CONF_ROUND_TRIP_EFFICIENCY,
     CONF_SALDERING_ENABLED,
     CONF_SELL_FEE_EX_VAT,
@@ -109,6 +112,8 @@ from .const import (
     DEFAULT_NO_COOKING_END_HOUR,
     DEFAULT_NO_COOKING_REDUCTION_W,
     DEFAULT_NO_COOKING_START_HOUR,
+    DEFAULT_PV_AZIMUTH_DEG,
+    DEFAULT_PV_TILT_DEG,
     DEFAULT_ROUND_TRIP_EFFICIENCY,
     DEFAULT_SALDERING_ENABLED,
     DEFAULT_SELL_FEE_EX_VAT,
@@ -135,6 +140,7 @@ from .models import (
     LoadModifier,
     OptimizationInput,
     OptimizationResult,
+    apply_temperature_derating,
 )
 from .optimizer import optimize_schedule
 from .price_adapter import (
@@ -202,6 +208,8 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self._bucket_start: datetime | None = None
         self._bucket_samples: list[LoadBreakdown] = []
         self._today_history: dict[str, dict[str, Any]] = {}
+        self._cached_price_slots: list[Any] = []
+        self._cached_solar_forecast_w: list[float] = []
         self._latest_breakdown: LoadBreakdown | None = None
         self._last_published_load_w: float | None = None
         self._last_published_load_at: datetime | None = None
@@ -494,6 +502,23 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 found = True
         return total if found else None
 
+    def read_battery_temperature_c(self) -> float | None:
+        """Read optional Anker battery temperature sensor in °C (converts °F if needed)."""
+        ent_id = self._cfg.get(CONF_BATTERY_TEMPERATURE_ENTITY)
+        if not ent_id:
+            return None
+        st = self.hass.states.get(ent_id)
+        if st is None or st.state in ("unknown", "unavailable"):
+            return None
+        try:
+            val = float(st.state)
+        except (TypeError, ValueError):
+            return None
+        unit = str(st.attributes.get("unit_of_measurement", "")).strip().upper()
+        if "F" in unit:
+            val = (val - 32.0) * 5.0 / 9.0
+        return val
+
     def _read_current_soc_pct(self) -> float:
         soc_entities: list[str] = list(self._cfg.get(CONF_BATTERY_SOC_ENTITIES, []))
         vals: list[float] = []
@@ -638,15 +663,21 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 if avg_dis >= 5.0
                 else "idle"
             )
+            pv_surplus_hist = max(0.0, pv_ac_for_savings - avg_load)
+            hist_solar_ch = min(avg_ch, pv_surplus_hist) if avg_ch > 0 else 0.0
+            hist_grid_ch = max(0.0, avg_ch - hist_solar_ch) if avg_ch > 0 else 0.0
             self._today_history[self._bucket_start.isoformat()] = {
                 "start": self._bucket_start.isoformat(),
                 "end": (self._bucket_start + timedelta(minutes=15)).isoformat(),
                 "action": hist_action,
                 "charge_w": round(avg_ch),
+                "solar_charge_w": round(hist_solar_ch),
+                "grid_charge_w": round(hist_grid_ch),
                 "self_consumption_w": round(-batt_to_home) if batt_to_home > 0 else 0,
                 "export_w": round(-batt_to_grid) if batt_to_grid > 0 else 0,
                 "grid_import_w": round(max(0.0, avg_p1)),
                 "target_w": round(avg_ch - avg_dis),
+                "soc_start_pct": round(self._read_current_soc_pct(), 1),
                 "soc_pct": round(self._read_current_soc_pct(), 1),
                 "buy_price": round(self._last_slot_buy_price, 5),
                 "sell_price": round(self._last_slot_sell_price, 5),
@@ -703,10 +734,13 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                     "end": s.end.isoformat(),
                     "action": "idle",
                     "charge_w": 0,
+                    "solar_charge_w": 0,
+                    "grid_charge_w": 0,
                     "self_consumption_w": 0,
                     "export_w": 0,
                     "grid_import_w": 0,
                     "target_w": 0,
+                    "soc_start_pct": curr_soc,
                     "soc_pct": curr_soc,
                     "buy_price": round(s.buy_price, 5),
                     "sell_price": round(s.sell_price, 5),
@@ -866,17 +900,6 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
         intervals = [(s.start, s.end) for s in price_slots]
 
-        # 7-day habit load forecast with short-term nowcast & active daily event toggles
-        current_load_w = (
-            self._latest_breakdown.reconstructed_load_w if self._latest_breakdown else None
-        )
-        load_forecast_w = self.forecaster.forecast_horizon(
-            slot_intervals=intervals,
-            now=now,
-            current_load_w=current_load_w,
-            active_modifiers=self.active_modifiers(),
-        )
-
         # Solar PV forecast (primary Forecast.Solar / Solcast -> weather.* fallback)
         solar_ent = self._cfg.get(CONF_SOLAR_FORECAST_ENTITY)
         solar_state = self.hass.states.get(solar_ent) if solar_ent else None
@@ -891,6 +914,8 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             latitude=self.hass.config.latitude,
             longitude=self.hass.config.longitude,
             pv_peak_kwp=float(self._cfg.get(CONF_PV_PEAK_KWP, 0.0)),
+            pv_tilt_deg=float(self._cfg.get(CONF_PV_TILT_DEG, DEFAULT_PV_TILT_DEG)),
+            pv_azimuth_deg=float(self._cfg.get(CONF_PV_AZIMUTH_DEG, DEFAULT_PV_AZIMUTH_DEG)),
         )
         if self._latest_breakdown is not None:
             # If P1 is actively exporting while battery isn't discharging, treat as live PV surplus
@@ -907,7 +932,30 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 unforecasted_p1_export_w=unforecasted_exp,
             )
 
-        # Run pure-Python exact LP optimizer (fast: < 5-30 ms)
+        # Cache fetched prices & solar in RAM so UI toggles re-solve in < 10 ms without HTTP lag
+        self._cached_price_slots = price_slots
+        self._cached_solar_forecast_w = solar_forecast_w
+
+        return await self._async_solve_and_dispatch(price_slots, solar_forecast_w, now)
+
+    async def _async_solve_and_dispatch(
+        self,
+        price_slots: list[Any],
+        solar_forecast_w: list[float],
+        now: datetime,
+    ) -> OptimizationResult:
+        """Run the fast pure-Python LP solver (~5 ms) and dispatch controller."""
+        intervals = [(s.start, s.end) for s in price_slots]
+        current_load_w = (
+            self._latest_breakdown.reconstructed_load_w if self._latest_breakdown else None
+        )
+        load_forecast_w = self.forecaster.forecast_horizon(
+            slot_intervals=intervals,
+            now=now,
+            current_load_w=current_load_w,
+            active_modifiers=self.active_modifiers(),
+        )
+
         # In Vacation Mode, focus on profit arbitrage & skip low-wattage trickle self-consumption
         opt_battery = self.battery
         if self.vacation_mode:
@@ -929,6 +977,9 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                     )
                 ),
             )
+
+        # Apply optional LFP cold-weather BMS power & capacity derating (for outdoor batteries)
+        opt_battery = apply_temperature_derating(opt_battery, self.read_battery_temperature_c())
 
         opt_input = OptimizationInput(
             battery=opt_battery,
@@ -956,13 +1007,26 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
             await self.controller.apply_slot(
                 slot=curr,
-                battery=self.battery,
+                battery=opt_battery,
                 now=now,
                 call_service=_call_svc,
                 read_state=_read_st,
             )
 
         return result
+
+    async def _async_fast_reoptimize(self) -> None:
+        """Instant (< 15 ms) re-solve using cached Nord Pool & solar data for UI toggles."""
+        self.async_update_listeners()
+        if self._cached_price_slots and len(self._cached_solar_forecast_w) == len(
+            self._cached_price_slots
+        ):
+            result = await self._async_solve_and_dispatch(
+                self._cached_price_slots, self._cached_solar_forecast_w, dt_util.now()
+            )
+            self.async_set_updated_data(result)
+        else:
+            await self.async_request_refresh()
 
     # ------------------------------------------------------------------
     # Cold-Start Battery-Aware Recorder Bootstrap
@@ -1123,23 +1187,32 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self.controller.config.shadow_mode = bool(enabled)
         if not enabled:
             self.controller.clear_manual_override()
-        await self.async_request_refresh()
+        await self._async_fast_reoptimize()
 
     async def async_set_allow_grid_export(self, enabled: bool) -> None:
         self.battery.allow_grid_export = bool(enabled)
-        await self.async_request_refresh()
+        await self._async_fast_reoptimize()
 
     async def async_set_no_cooking_tonight(self, enabled: bool) -> None:
         self.no_cooking_tonight = bool(enabled)
-        await self.async_request_refresh()
+        if self.no_cooking_tonight:
+            self.away_today = False
+            self.vacation_mode = False
+        await self._async_fast_reoptimize()
 
     async def async_set_away_today(self, enabled: bool) -> None:
         self.away_today = bool(enabled)
-        await self.async_request_refresh()
+        if self.away_today:
+            self.no_cooking_tonight = False
+            self.vacation_mode = False
+        await self._async_fast_reoptimize()
 
     async def async_set_vacation_mode(self, enabled: bool) -> None:
         self.vacation_mode = bool(enabled)
-        await self.async_request_refresh()
+        if self.vacation_mode:
+            self.no_cooking_tonight = False
+            self.away_today = False
+        await self._async_fast_reoptimize()
 
     def set_show_tomorrow(self, enabled: bool) -> None:
         self.show_tomorrow = bool(enabled)
@@ -1168,4 +1241,4 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             self.battery.min_profit_margin_eur_kwh = max(
                 0.0, float(kwargs["min_profit_margin_eur_kwh"])
             )
-        await self.async_request_refresh()
+        await self._async_fast_reoptimize()

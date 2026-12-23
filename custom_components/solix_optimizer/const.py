@@ -1,4 +1,4 @@
-"""Constants and defaults for the SolixHA Battery Optimizer integration."""
+"""Constants and defaults for the SolixFlow integration."""
 
 from __future__ import annotations
 
@@ -117,6 +117,7 @@ CONF_BATTERY_SOC_ENTITIES = "battery_soc_entities"
 CONF_BATTERY_POWER_ENTITIES = "battery_power_entities"
 CONF_BATTERY_CHARGE_POWER_ENTITIES = "battery_charge_power_entities"
 CONF_BATTERY_DISCHARGE_POWER_ENTITIES = "battery_discharge_power_entities"
+CONF_BATTERY_TEMPERATURE_ENTITY = "battery_temperature_entity"
 CONF_INVERT_BATTERY_POWER_SIGN = "invert_battery_power_sign"
 
 CONF_PRICE_BUY_ENTITY = "price_buy_entity"
@@ -136,6 +137,11 @@ CONF_PV_COUPLING_MODE = "pv_coupling_mode"
 CONF_SOLAR_FORECAST_ENTITY = "solar_forecast_entity"
 CONF_WEATHER_FALLBACK_ENTITY = "weather_fallback_entity"
 CONF_PV_PEAK_KWP = "pv_peak_kwp"
+CONF_PV_TILT_DEG = "pv_tilt_deg"
+CONF_PV_AZIMUTH_DEG = "pv_azimuth_deg"
+
+DEFAULT_PV_TILT_DEG = 35.0  # Typical Dutch pitched roof tilt
+DEFAULT_PV_AZIMUTH_DEG = 180.0  # 180° = due South (90° = East, 270° = West)
 
 CONF_CAPACITY_KWH = "capacity_kwh"
 CONF_CONNECTION_GROUPS = "connection_groups"

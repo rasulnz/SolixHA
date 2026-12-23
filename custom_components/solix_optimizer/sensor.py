@@ -1,4 +1,4 @@
-"""Sensor entities for SolixHA Battery Optimizer (SD-card friendly with _unrecorded_attributes)."""
+"""Sensor entities for SolixFlow (SD-card friendly with _unrecorded_attributes)."""
 
 from __future__ import annotations
 
@@ -24,8 +24,8 @@ from .coordinator import SolixOptimizerCoordinator
 def _device_info(entry: ConfigEntry) -> DeviceInfo:
     return DeviceInfo(
         identifiers={(DOMAIN, entry.entry_id)},
-        name="SolixHA Battery Optimizer",
-        manufacturer="SolixHA",
+        name="SolixFlow",
+        manufacturer="SolixFlow",
         model="Deterministic LP Optimizer",
     )
 
@@ -35,7 +35,7 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up SolixHA sensors."""
+    """Set up SolixFlow sensors."""
     coord: SolixOptimizerCoordinator = hass.data[DOMAIN][entry.entry_id]
     async_add_entities(
         [
@@ -46,7 +46,7 @@ async def async_setup_entry(
             SolixAveragePriceSensor(coord, entry, is_buy=True),
             SolixAveragePriceSensor(coord, entry, is_buy=False),
             SolixExpectedSavingsSensor(coord, entry),
-            SolixHabitLoadForecastSensor(coord, entry),
+            SolixFlowbitLoadForecastSensor(coord, entry),
             SolixReconstructedLoadSensor(coord, entry),
             SolixLastCommandSensor(coord, entry),
             SolixPeriodSavingsSensor(coord, entry, "today", "Savings Today"),
@@ -95,11 +95,13 @@ class SolixActionSensor(_BaseSolixSensor):
         res = self.coordinator.data
         if res is None:
             return {"schedule": []}
+        temp_c = self.coordinator.read_battery_temperature_c()
         return {
             "solve_time_ms": round(res.solve_time_ms, 2),
             "terminal_soc_pct": round(res.terminal_soc_pct, 1),
             "terminal_price_eur_kwh": round(res.terminal_price_eur_kwh, 4),
             "hard_max_power_w": round(self.coordinator.battery.hard_max_power_w),
+            "battery_temperature_c": round(temp_c, 1) if temp_c is not None else None,
             "shadow_mode": self.coordinator.controller.config.shadow_mode,
             "schedule": self.coordinator.get_combined_chart_schedule(),
         }
@@ -204,7 +206,7 @@ class SolixExpectedSavingsSensor(_BaseSolixSensor):
         }
 
 
-class SolixHabitLoadForecastSensor(_BaseSolixSensor):
+class SolixFlowbitLoadForecastSensor(_BaseSolixSensor):
     """Current slot habit load forecast (W) + 24h forecast array (unrecorded on SD card)."""
 
     _unrecorded_attributes = frozenset({"forecast_24h"})

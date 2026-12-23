@@ -1,12 +1,12 @@
-# Disposable Home Assistant sandbox configuration for testing SolixHA on Windows Docker.
+# Disposable Home Assistant sandbox configuration for testing SolixFlow on Windows Docker.
 # Provides realistic simulated P1 meter, Anker SOLIX, and Solar entities (pair with HA's built-in Nord Pool NL integration).
 default_config:
 
 homeassistant:
-  name: SolixHA Sandbox
-  latitude: 52.3676
-  longitude: 4.9041
-  elevation: 2
+  name: SolixFlow Sandbox
+  latitude: 52.0
+  longitude: 5.0
+  elevation: -3
   unit_system: metric
   currency: EUR
   time_zone: Europe/Amsterdam

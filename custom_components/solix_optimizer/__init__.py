@@ -1,4 +1,4 @@
-"""SolixHA Battery Optimizer Home Assistant integration entry point."""
+"""SolixFlow Home Assistant integration entry point."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up SolixHA Battery Optimizer from a config entry."""
+    """Set up SolixFlow from a config entry."""
     coordinator = SolixOptimizerCoordinator(hass, entry)
     await coordinator.async_initialize()
 

@@ -155,20 +155,18 @@ def align_solar_forecast(
     return result
 
 
-def solar_elevation_deg(dt: datetime, latitude_deg: float, longitude_deg: float) -> float:
-    """Compute approximate solar elevation angle (degrees) in pure Python.
+def solar_position_deg(dt: datetime, latitude_deg: float, longitude_deg: float) -> tuple[float, float]:
+    """Compute approximate solar (elevation_deg, azimuth_deg) in pure Python.
 
-    Uses standard Spencer solar declination and equation-of-time approximation
-    (accurate to ~0.5 deg, plenty for clear-sky PV fallback estimation).
+    Azimuth convention: 0° = North, 90° = East, 180° = South, 270° = West.
+    Uses standard Spencer solar declination and equation-of-time approximation.
     """
     dt_utc = dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)
     day_of_year = dt_utc.timetuple().tm_yday
     frac_hour = dt_utc.hour + dt_utc.minute / 60.0 + dt_utc.second / 3600.0
 
-    # Fractional year in radians
     gamma = 2.0 * math.pi / 365.0 * (day_of_year - 1 + (frac_hour - 12.0) / 24.0)
 
-    # Equation of time (minutes)
     eqtime = 229.18 * (
         0.000075
         + 0.001868 * math.cos(gamma)
@@ -177,7 +175,6 @@ def solar_elevation_deg(dt: datetime, latitude_deg: float, longitude_deg: float)
         - 0.040849 * math.sin(2 * gamma)
     )
 
-    # Solar declination (radians)
     decl = (
         0.006918
         - 0.399912 * math.cos(gamma)
@@ -188,16 +185,35 @@ def solar_elevation_deg(dt: datetime, latitude_deg: float, longitude_deg: float)
         + 0.00148 * math.sin(3 * gamma)
     )
 
-    # True solar time (minutes)
     tst = (frac_hour * 60.0 + eqtime + 4.0 * longitude_deg) % 1440.0
-    hour_angle_rad = math.radians(tst / 4.0 - 180.0)
+    hour_angle_deg = tst / 4.0 - 180.0
+    hour_angle_rad = math.radians(hour_angle_deg)
     lat_rad = math.radians(latitude_deg)
 
     sin_elev = math.sin(lat_rad) * math.sin(decl) + math.cos(lat_rad) * math.cos(decl) * math.cos(
         hour_angle_rad
     )
     sin_elev = max(-1.0, min(1.0, sin_elev))
-    return math.degrees(math.asin(sin_elev))
+    elev_rad = math.asin(sin_elev)
+    elev_deg = math.degrees(elev_rad)
+
+    cos_elev = math.cos(elev_rad)
+    if cos_elev <= 1e-6:
+        return elev_deg, 180.0
+
+    # Solar azimuth measured clockwise from North (180° = South)
+    cos_az = (math.sin(decl) - math.sin(lat_rad) * sin_elev) / (math.cos(lat_rad) * cos_elev)
+    cos_az = max(-1.0, min(1.0, cos_az))
+    az_deg = math.degrees(math.acos(cos_az))
+    if hour_angle_deg > 0.0:
+        az_deg = 360.0 - az_deg
+    return elev_deg, az_deg
+
+
+def solar_elevation_deg(dt: datetime, latitude_deg: float, longitude_deg: float) -> float:
+    """Compute approximate solar elevation angle (degrees) in pure Python."""
+    elev, _ = solar_position_deg(dt, latitude_deg, longitude_deg)
+    return elev
 
 
 def estimate_solar_from_weather(
@@ -206,6 +222,8 @@ def estimate_solar_from_weather(
     latitude: float,
     longitude: float,
     pv_peak_kwp: float,
+    pv_tilt_deg: float = 35.0,
+    pv_azimuth_deg: float = 180.0,
 ) -> list[float]:
     """Fallback PV watt estimator combining solar elevation with HA weather.* hourly forecasts.
 
@@ -250,16 +268,30 @@ def estimate_solar_from_weather(
     peak_ac_w = pv_peak_kwp * 1000.0 * 0.82
     out: list[float] = []
 
+    tilt_rad = math.radians(max(0.0, min(90.0, float(pv_tilt_deg))))
+    az_panel_rad = math.radians(float(pv_azimuth_deg) % 360.0)
+
     for start, end in slot_intervals:
         mid = start + (end - start) / 2
-        elev = solar_elevation_deg(mid, latitude, longitude)
+        elev, az_sun = solar_position_deg(mid, latitude, longitude)
         if elev <= 0.0:
             out.append(0.0)
             continue
 
-        # Clear-sky irradiance factor relative to peak sun (~sin(elev) with air-mass attenuation)
-        sin_e = math.sin(math.radians(elev))
-        clear_sky_factor = math.pow(sin_e, 1.15)
+        # Exact 3D plane-of-array incidence angle for configured roof tilt & azimuth (180° = South)
+        elev_rad = math.radians(elev)
+        sin_e = math.sin(elev_rad)
+        cos_e = math.cos(elev_rad)
+        air_mass = 1.0 / max(0.08, sin_e + 0.50572 * math.pow(elev + 6.07995, -1.6364))
+        atm_trans = math.pow(0.76, math.pow(air_mass, 0.678))
+        cos_inc = max(
+            0.0,
+            sin_e * math.cos(tilt_rad)
+            + cos_e * math.sin(tilt_rad) * math.cos(math.radians(az_sun) - az_panel_rad),
+        )
+        # Direct beam on tilted plane + diffuse sky component
+        clear_sky_factor = min(1.0, atm_trans * (0.85 * cos_inc + 0.15 * sin_e))
+
         mid_s = mid.timestamp() if mid.tzinfo else mid.replace(tzinfo=UTC).timestamp()
         trans = _lookup_transmittance(mid_s)
         out.append(max(0.0, min(peak_ac_w, peak_ac_w * clear_sky_factor * trans)))
@@ -274,6 +306,8 @@ def build_solar_forecast(
     latitude: float = 52.37,
     longitude: float = 4.90,
     pv_peak_kwp: float = 0.0,
+    pv_tilt_deg: float = 35.0,
+    pv_azimuth_deg: float = 180.0,
 ) -> list[float]:
     """Return PV watt forecast per slot using primary solar entity or weather.* fallback."""
     primary = align_solar_forecast(slot_intervals, solar_attributes)
@@ -286,6 +320,8 @@ def build_solar_forecast(
             latitude=latitude,
             longitude=longitude,
             pv_peak_kwp=pv_peak_kwp,
+            pv_tilt_deg=pv_tilt_deg,
+            pv_azimuth_deg=pv_azimuth_deg,
         )
     return [0.0] * len(slot_intervals)
 

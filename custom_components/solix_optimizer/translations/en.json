@@ -12,6 +12,7 @@
           "battery_power_entities": "Anker Battery AC Power Sensor(s)",
           "battery_charge_power_entities": "Anker Separate AC Charge Power Sensor(s) (optional)",
           "battery_discharge_power_entities": "Anker Separate AC Discharge Power Sensor(s) (optional)",
+          "battery_temperature_entity": "Anker Battery Temperature Sensor (optional, outdoor use)",
           "invert_battery_power_sign": "Invert Anker battery power sign",
           "price_buy_entity": "Electricity Price Sensor (Nord Pool / Energy Provider)",
           "price_sell_entity": "Separate Feed-In / Sell Price Sensor (optional)",
@@ -33,6 +34,7 @@
           "battery_power_entities": "Anker AC power sensor (+ when charging, - when discharging). Used to separate battery cycles from your true household habit load.",
           "battery_charge_power_entities": "Leave blank if you selected a signed Anker AC Power sensor above. Use only if your integration splits AC charge and discharge.",
           "battery_discharge_power_entities": "Leave blank if you selected a signed Anker AC Power sensor above.",
+          "battery_temperature_entity": "Optional: for outdoor batteries in Dutch winters. Automatically derates cold-weather LFP charge speed and usable capacity below 15°C.",
           "invert_battery_power_sign": "Turn ON only if your battery power sensor reports positive values when discharging (default OFF matches official Anker SOLIX).",
           "price_buy_entity": "Pick Nord Pool NL Current Price (auto-fetches 15-min prices!) or any dynamic Energy Provider price sensor (ENTSO-E, ANWB, Tibber, Zonneplan).",
           "price_sell_entity": "Leave blank when using Nord Pool. Only needed if your Energy Provider gives a separate feed-in price sensor.",
@@ -55,14 +57,18 @@
           "pv_coupling_mode": "How Solar Panels Are Wired",
           "solar_forecast_entity": "Solar Forecast Sensor — Forecast.Solar / Solcast (optional)",
           "weather_fallback_entity": "Fallback Weather Entity (optional)",
-          "pv_peak_kwp": "Solar Panel Total Peak Power (kWp)"
+          "pv_peak_kwp": "Solar Panel Total Peak Power (kWp)",
+          "pv_tilt_deg": "Roof / Panel Tilt Angle (°)",
+          "pv_azimuth_deg": "Panel Orientation / Azimuth (°)"
         },
         "data_description": {
           "pv_power_entity": "Select your Anker SOLIX solar power sensor (no inverter Modbus needed). Used to keep household habit load accurate on sunny days.",
           "pv_coupling_mode": "Choose 'ac_coupled' if your roof solar inverter is on its own circuit (separate from Anker). Choose 'dc_coupled_in_anker' only if panels plug directly into the Solarbank.",
           "solar_forecast_entity": "Recommended: HA's built-in Forecast.Solar or Solcast sensor for accurate 48h PV watt predictions.",
           "weather_fallback_entity": "Used automatically if no Solar Forecast sensor is selected above (estimates solar from hourly cloud coverage + sun elevation).",
-          "pv_peak_kwp": "Your roof solar array size in kWp (e.g. 4.0 for ten 400 W panels). Used by the weather fallback."
+          "pv_peak_kwp": "Your roof solar array size in kWp (e.g. 4.0 for ten 400 W panels). Used by the weather fallback.",
+          "pv_tilt_deg": "Roof pitch angle in degrees (default 35° for typical Dutch pitched roof; 0° = flat).",
+          "pv_azimuth_deg": "Compass direction panels face: 180° = due South (default, highest yield), 90° = East, 270° = West."
         }
       },
       "battery": {
@@ -91,7 +97,7 @@
         "data_description": {
           "capacity_kwh": "7.0 kWh for one Anker SOLIX Max AC (change to 14.0 kWh if you add a 2nd unit later).",
           "connection_groups": "Number of Anker batteries on separate 16A AC circuits: 1 = max 3,500 W; 2 = max 7,000 W.",
-          "max_power_per_unit_w": "Safety ceiling per single Anker SOLIX Max AC circuit (default 3,500 W). SolixHA will never command a unit above this limit.",
+          "max_power_per_unit_w": "Safety ceiling per single Anker SOLIX Max AC circuit (default 3,500 W). SolixFlow will never command a unit above this limit.",
           "max_charge_power_w": "Your preferred max AC charging speed (can also be adjusted live from the dashboard slider).",
           "max_discharge_power_w": "Your preferred max AC discharging speed (can also be adjusted live from the dashboard slider).",
           "round_trip_efficiency": "Typical AC-to-AC efficiency is 0.88 (88%). Higher losses require larger price spreads before charging.",
@@ -111,7 +117,7 @@
       },
       "control": {
         "title": "Step 4 of 4: Anker Battery Control (Optional in Shadow Mode)",
-        "description": "Shadow Mode defaults to ON so SolixHA can safely learn your habits and show schedules without sending any commands. Leave the entity fields blank until you're ready for live control.",
+        "description": "Shadow Mode defaults to ON so SolixFlow can safely learn your habits and show schedules without sending any commands. Leave the entity fields blank until you're ready for live control.",
         "data": {
           "shadow_mode": "Shadow / Dry-Run Mode (No hardware commands)",
           "anker_mode_select_entities": "Anker Usage Mode Select Entity(s) (optional)",
@@ -128,7 +134,7 @@
           "anker_mode_select_entities": "Select your official Anker SOLIX mode select entity (or 2 entities for 2 units).",
           "anker_discharge_number_entities": "Used during 'Grid Export' and 'Idle (0 W)'. With 2 units, total wattage is split evenly and clamped <= 3,500 W each.",
           "anker_charge_number_entities": "Optional: only if your Anker integration exposes an adjustable AC charge wattage slider.",
-          "anker_reserve_soc_entities": "Optional: keeps Anker's hardware reserve SoC synced with SolixHA's Minimum Reserve SoC.",
+          "anker_reserve_soc_entities": "Optional: keeps Anker's hardware reserve SoC synced with SolixFlow's Minimum Reserve SoC.",
           "mode_self_consumption": "Exact option string from your Anker select entity for normal smart-meter self-consumption.",
           "mode_idle": "Exact option string for holding battery SoC without discharging (e.g. Manual mode at 0 W).",
           "mode_charge": "Exact option string for AC grid charging (e.g. Backup / AC Charge / Time of Use).",
@@ -155,6 +161,7 @@
           "battery_power_entities": "Anker Battery AC Power Sensor(s)",
           "battery_charge_power_entities": "Anker Separate AC Charge Power Sensor(s) (optional)",
           "battery_discharge_power_entities": "Anker Separate AC Discharge Power Sensor(s) (optional)",
+          "battery_temperature_entity": "Anker Battery Temperature Sensor (optional, outdoor use)",
           "invert_battery_power_sign": "Invert Anker battery power sign",
           "price_buy_entity": "Electricity Price Sensor (Nord Pool / Energy Provider)",
           "price_sell_entity": "Separate Feed-In / Sell Price Sensor (optional)",
@@ -176,6 +183,7 @@
           "battery_power_entities": "Anker AC power sensor (+ charging, - discharging) so battery cycles don't distort household habit learning.",
           "battery_charge_power_entities": "Leave blank if using a signed Anker AC Power sensor above.",
           "battery_discharge_power_entities": "Leave blank if using a signed Anker AC Power sensor above.",
+          "battery_temperature_entity": "Optional: for outdoor batteries. Automatically derates LFP charge power and capacity below 15°C.",
           "invert_battery_power_sign": "Turn ON only if your battery sensor is positive when discharging (default OFF for official Anker SOLIX).",
           "price_buy_entity": "Pick Nord Pool NL Current Price (auto-fetches 15-min prices!) or any dynamic provider price sensor.",
           "price_sell_entity": "Leave blank when using Nord Pool.",
@@ -198,14 +206,18 @@
           "pv_coupling_mode": "How Solar Panels Are Wired",
           "solar_forecast_entity": "Solar Forecast Sensor — Forecast.Solar / Solcast (optional)",
           "weather_fallback_entity": "Fallback Weather Entity (optional)",
-          "pv_peak_kwp": "Solar Panel Total Peak Power (kWp)"
+          "pv_peak_kwp": "Solar Panel Total Peak Power (kWp)",
+          "pv_tilt_deg": "Roof / Panel Tilt Angle (°)",
+          "pv_azimuth_deg": "Panel Orientation / Azimuth (°)"
         },
         "data_description": {
           "pv_power_entity": "Your Anker SOLIX solar power sensor (no inverter Modbus needed).",
           "pv_coupling_mode": "'ac_coupled' for a separate roof solar inverter; 'dc_coupled_in_anker' only if panels plug directly into the Solarbank.",
           "solar_forecast_entity": "Forecast.Solar or Solcast sensor for 48h PV predictions.",
           "weather_fallback_entity": "Used automatically if no Solar Forecast sensor is selected above.",
-          "pv_peak_kwp": "Roof solar array size in kWp (used by the weather fallback)."
+          "pv_peak_kwp": "Roof solar array size in kWp (used by the weather fallback).",
+          "pv_tilt_deg": "Roof pitch angle in degrees (default 35° for Dutch pitched roof; 0° = flat).",
+          "pv_azimuth_deg": "Compass direction panels face: 180° = due South (default), 90° = East, 270° = West."
         }
       },
       "battery": {

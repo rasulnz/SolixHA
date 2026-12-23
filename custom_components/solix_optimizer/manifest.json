@@ -1,13 +1,13 @@
 {
   "domain": "solix_optimizer",
-  "name": "SolixHA Battery Optimizer",
+  "name": "SolixFlow",
   "codeowners": ["@rasul"],
   "config_flow": true,
   "dependencies": ["recorder"],
-  "documentation": "https://github.com/rasul/SolixHA",
+  "documentation": "https://github.com/rasul/SolixFlow",
   "integration_type": "service",
   "iot_class": "calculated",
-  "issue_tracker": "https://github.com/rasul/SolixHA/issues",
+  "issue_tracker": "https://github.com/rasul/SolixFlow/issues",
   "requirements": [],
   "version": "0.1.0"
 }

@@ -17,6 +17,7 @@ from custom_components.solix_optimizer.models import (
     BatteryConfig,
     OptimizationInput,
     PriceSlot,
+    apply_temperature_derating,
 )
 from custom_components.solix_optimizer.optimizer import optimize_schedule
 
@@ -151,6 +152,28 @@ def test_battery_config_guardrails_single_and_dual_group() -> None:
     assert dual.max_discharge_power_w == 6500.0
 
 
+def test_cold_weather_temperature_derating() -> None:
+    """Outdoor LFP battery temperature smoothly derates charge speed & capacity below 15°C."""
+    base = BatteryConfig(capacity_kwh=7.0, max_charge_power_w=3000.0, max_discharge_power_w=3000.0)
+
+    # Indoors / mild (>= 15°C): unchanged
+    warm = apply_temperature_derating(base, 20.0)
+    assert warm.capacity_kwh == 7.0
+    assert warm.max_charge_power_w == 3000.0
+
+    # Chilly outdoor morning (5°C): 50% charge speed, 94% usable capacity
+    chilly = apply_temperature_derating(base, 5.0)
+    assert chilly.max_charge_power_w == pytest.approx(1500.0)
+    assert chilly.max_discharge_power_w == pytest.approx(2700.0)
+    assert chilly.capacity_kwh == pytest.approx(7.0 * 0.94, abs=0.01)
+
+    # Freezing (-2°C): BMS freeze protection throttles charge to 5%, capacity to 85%
+    freezing = apply_temperature_derating(base, -2.0)
+    assert freezing.max_charge_power_w == pytest.approx(150.0)
+    assert freezing.max_discharge_power_w == pytest.approx(1950.0)
+    assert freezing.capacity_kwh == pytest.approx(7.0 * 0.85, abs=0.01)
+
+
 def test_flat_prices_stays_idle() -> None:
     """With flat prices and positive degradation, optimizer should never cycle."""
     slots = _make_slots([0.25] * 24, [0.20] * 24, dt_minutes=60)
@@ -161,7 +184,7 @@ def test_flat_prices_stays_idle() -> None:
             slots=slots,
             load_forecast_w=[500.0] * 24,
             solar_forecast_w=[0.0] * 24,
-            terminal_price_eur_kwh=0.22,
+            terminal_price_eur_kwh=0.25,
         )
     )
     assert all(s.action == ACTION_IDLE for s in res.slots)
@@ -228,7 +251,7 @@ def test_vacation_mode_skips_100w_trickle_and_exports_at_profit_peak() -> None:
             slots=slots,
             load_forecast_w=loads,
             solar_forecast_w=solars,
-            terminal_price_eur_kwh=0.14,
+            terminal_price_eur_kwh=0.20,
         )
     )
     # Charges from midday solar

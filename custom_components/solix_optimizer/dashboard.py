@@ -1,6 +1,6 @@
-"""Auto-registered built-in Home Assistant Lovelace sidebar dashboard for SolixHA.
+"""Auto-registered built-in Home Assistant Lovelace sidebar dashboard for SolixFlow.
 
-Registers a dedicated 'SolixHA' panel in the HA sidebar automatically on setup:
+Registers a dedicated 'SolixFlow' panel in the HA sidebar automatically on setup:
 - Dynamically resolves exact entity IDs from HA's Entity Registry (works regardless
   of whether the user assigned the device to an Area like 'Attic' or 'Garage').
 - Automatically uses the full-width 2-panel ApexCharts 4-state graph when
@@ -23,12 +23,12 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 DASHBOARD_URL_PATH = "solix-optimizer"
-DASHBOARD_TITLE = "SolixHA"
+DASHBOARD_TITLE = "SolixFlow"
 DASHBOARD_ICON = "mdi:battery-sync"
 
 
 def resolve_entry_entity_ids(hass: HomeAssistant, entry_id: str) -> dict[str, str]:
-    """Map logical SolixHA keys (e.g. 'action', 'shadow_mode') to live HA entity_ids."""
+    """Map logical SolixFlow keys (e.g. 'action', 'shadow_mode') to live HA entity_ids."""
     from homeassistant.helpers import entity_registry as er
 
     registry = er.async_get(hass)
@@ -75,7 +75,7 @@ def _build_apex_chart_pair(
         "type": "custom:apexcharts-card",
         "header": {
             "show": True,
-            "title": f"SolixHA — {day_label}'s Battery Plan (4 States + SoC)",
+            "title": f"SolixFlow — {day_label}'s Battery Plan (4 States + SoC)",
             "show_states": True,
         },
         "graph_span": "24h",
@@ -85,7 +85,7 @@ def _build_apex_chart_pair(
             "chart": {"height": 300, "stacked": False},
             "legend": {"position": "top"},
             "grid": {"borderColor": "rgba(255,255,255,0.08)"},
-            "tooltip": {"shared": True, "x": {"format": "ddd HH:mm"}},
+            "tooltip": {"shared": True, "intersect": False, "x": {"format": "ddd HH:mm"}},
         },
         "yaxis": [
             {
@@ -93,7 +93,7 @@ def _build_apex_chart_pair(
                 "min": -axis_limit,
                 "max": axis_limit,
                 "decimals": 0,
-                "apex_config": {"tickAmount": 7, "title": {"text": "Power (W)"}},
+                "apex_config": {"tickAmount": 6, "title": {"text": "Power (W)"}},
             },
             {
                 "id": "soc",
@@ -107,16 +107,32 @@ def _build_apex_chart_pair(
         "series": [
             {
                 "entity": action_ent,
-                "name": "Charge (Grid/PV)",
+                "name": "Solar Charge (PV)",
+                "type": "area",
+                "curve": "stepline",
+                "yaxis_id": "power",
+                "color": "#f1c40f",
+                "opacity": 0.50,
+                "stroke_width": 2,
+                "show": {"in_header": price_header_mode},
+                "data_generator": (
+                    "return (entity.attributes.schedule || [])"
+                    ".map(s => [new Date(s.start).getTime(), s.solar_charge_w || 0]);"
+                ),
+            },
+            {
+                "entity": action_ent,
+                "name": "Grid Charge",
                 "type": "area",
                 "curve": "stepline",
                 "yaxis_id": "power",
                 "color": "#2ecc71",
                 "opacity": 0.45,
                 "stroke_width": 2,
+                "show": {"in_header": price_header_mode},
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
-                    ".map(s => [new Date(s.start).getTime(), s.charge_w]);"
+                    ".map(s => [new Date(s.start).getTime(), s.grid_charge_w || 0]);"
                 ),
             },
             {
@@ -128,6 +144,7 @@ def _build_apex_chart_pair(
                 "color": "#3498db",
                 "opacity": 0.45,
                 "stroke_width": 2,
+                "show": {"in_header": price_header_mode},
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
                     ".map(s => [new Date(s.start).getTime(), s.self_consumption_w]);"
@@ -139,9 +156,10 @@ def _build_apex_chart_pair(
                 "type": "area",
                 "curve": "stepline",
                 "yaxis_id": "power",
-                "color": "#f39c12",
+                "color": "#e67e22",
                 "opacity": 0.50,
                 "stroke_width": 2,
+                "show": {"in_header": price_header_mode},
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
                     ".map(s => [new Date(s.start).getTime(), s.export_w]);"
@@ -155,6 +173,7 @@ def _build_apex_chart_pair(
                 "yaxis_id": "power",
                 "color": "#ff6b6b",
                 "stroke_width": 1.8,
+                "show": {"in_header": price_header_mode},
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
                     ".map(s => [new Date(s.start).getTime(), s.grid_import_w || 0]);"
@@ -164,13 +183,14 @@ def _build_apex_chart_pair(
                 "entity": action_ent,
                 "name": "Planned SoC (%)",
                 "type": "line",
-                "curve": "smooth",
+                "curve": "straight",
                 "yaxis_id": "soc",
                 "color": "#e0e0e0",
                 "stroke_width": 2.5,
+                "show": {"in_header": price_header_mode},
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
-                    ".map(s => [new Date(s.start).getTime(), s.soc_pct]);"
+                    ".map(s => [new Date(s.start).getTime(), s.soc_start_pct ?? s.soc_pct]);"
                 ),
             },
         ],
@@ -190,7 +210,7 @@ def _build_apex_chart_pair(
             "chart": {"height": 180},
             "legend": {"position": "top"},
             "grid": {"borderColor": "rgba(255,255,255,0.08)"},
-            "tooltip": {"shared": True, "x": {"format": "ddd HH:mm"}},
+            "tooltip": {"shared": True, "intersect": False, "x": {"format": "ddd HH:mm"}},
         },
         "yaxis": [
             {
@@ -259,20 +279,53 @@ def build_dashboard_config(
     hard_max_power_w: float = 3500.0,
     use_apexcharts: bool = True,
 ) -> dict[str, Any]:
-    """Build a complete Lovelace dashboard config dict for SolixHA."""
-    action_ent = entity_map.get("action", "sensor.solixha_battery_optimizer_optimizer_action")
+    """Build a complete Lovelace dashboard config dict for SolixFlow."""
+    action_ent = entity_map.get("action", "sensor.SolixFlow_battery_optimizer_optimizer_action")
     avg_buy_ent = entity_map.get(
-        "average_buy_price", "sensor.solixha_battery_optimizer_average_buy_price"
+        "average_buy_price", "sensor.SolixFlow_battery_optimizer_average_buy_price"
     )
     avg_sell_ent = entity_map.get(
-        "average_sell_price", "sensor.solixha_battery_optimizer_average_sell_price"
+        "average_sell_price", "sensor.SolixFlow_battery_optimizer_average_sell_price"
     )
     show_tomorrow_ent = entity_map.get(
-        "show_tomorrow", "switch.solixha_battery_optimizer_show_tomorrow_s_plan"
+        "show_tomorrow", "switch.SolixFlow_battery_optimizer_show_tomorrow_s_plan"
     )
-    axis_limit = int(max(3500, round(hard_max_power_w / 500.0) * 500))
+    shadow_ent = entity_map.get(
+        "shadow_mode", "switch.SolixFlow_battery_optimizer_shadow_mode_dry_run"
+    )
+    # Add +1,000 W headroom so Grid Consumption (battery charge + home load) never clips
+    axis_limit = int(max(4500, round((hard_max_power_w + 1000.0) / 500.0) * 500))
 
-    cards: list[dict[str, Any]] = []
+    cards: list[dict[str, Any]] = [
+        {
+            "type": "conditional",
+            "conditions": [{"condition": "state", "entity": shadow_ent, "state": "on"}],
+            "card": {
+                "type": "markdown",
+                "content": (
+                    "### 🛡️ Running in Shadow Mode (Dry-Run)\n"
+                    "SolixFlow is observing your meters, learning your 7-day household habits, and "
+                    "calculating optimal battery plans — **no control commands are being sent to "
+                    "your Anker SOLIX battery**. Once you've verified the schedules and pricing, "
+                    "turn off **Shadow Mode** in the device controls to enable live control."
+                ),
+            },
+        },
+        {
+            "type": "conditional",
+            "conditions": [{"condition": "state", "entity": shadow_ent, "state": "off"}],
+            "card": {
+                "type": "markdown",
+                "content": (
+                    "### ⚡ Running in Live Mode (Automated Control Active)\n"
+                    "SolixFlow is actively managing your Anker SOLIX battery across **Charge**, "
+                    "**Self-Consumption**, **Grid Export**, and **Idle** according to the optimal "
+                    "LP schedule — protected by your connection-group power guardrails, mode-switch "
+                    "cooldowns, and automatic manual-override detection."
+                ),
+            },
+        },
+    ]
 
     if use_apexcharts:
         cards.append(
@@ -340,12 +393,57 @@ def build_dashboard_config(
         "savings_total",
     )
 
+    toggle_buttons: list[dict[str, Any]] = []
+    toggle_specs = (
+        ("no_cooking_tonight", "No Cooking Tonight\n(Resets at midnight)", "mdi:food-takeout-box"),
+        ("away_today", "Away Today\n(Resets at midnight)", "mdi:home-export-outline"),
+        ("vacation_mode", "Vacation Mode\n(Until cancelled)", "mdi:airplane"),
+        ("reoptimize", "Re-Optimize Now", "mdi:refresh-auto"),
+    )
+    for key, label, icon in toggle_specs:
+        if key in entity_map:
+            ent_id = entity_map[key]
+            tap_action = (
+                {"action": "call-service", "service": "button.press", "target": {"entity_id": ent_id}}
+                if key == "reoptimize"
+                else {"action": "toggle"}
+            )
+            toggle_buttons.append(
+                {
+                    "type": "button",
+                    "entity": ent_id,
+                    "name": label,
+                    "icon": icon,
+                    "show_state": key != "reoptimize",
+                    "tap_action": tap_action,
+                }
+            )
+
     savings_ents = [entity_map[k] for k in savings_keys if k in entity_map]
+    section_cards: list[dict[str, Any]] = [
+        {
+            "type": "vertical-stack",
+            "grid_options": {"columns": "full"},
+            "cards": cards,
+        }
+    ]
+    if toggle_buttons:
+        section_cards.append(
+            {
+                "type": "grid",
+                "title": "Quick Toggles",
+                "columns": 2,
+                "square": False,
+                "grid_options": {"columns": 18},
+                "cards": toggle_buttons,
+            }
+        )
     if savings_ents:
-        cards.append(
+        section_cards.append(
             {
                 "type": "entities",
                 "title": "Euro Savings Summary",
+                "grid_options": {"columns": 18},
                 "entities": savings_ents,
             }
         )
@@ -363,13 +461,7 @@ def build_dashboard_config(
                     {
                         "type": "grid",
                         "column_span": 3,
-                        "cards": [
-                            {
-                                "type": "vertical-stack",
-                                "grid_options": {"columns": "full"},
-                                "cards": cards,
-                            }
-                        ],
+                        "cards": section_cards,
                     }
                 ],
             }
@@ -378,7 +470,7 @@ def build_dashboard_config(
 
 
 async def async_register_dashboard(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Register the built-in SolixHA sidebar dashboard in Home Assistant Lovelace."""
+    """Register the built-in SolixFlow sidebar dashboard in Home Assistant Lovelace."""
     try:
         from homeassistant.components import frontend
         from homeassistant.components.lovelace.dashboard import LovelaceConfig
@@ -398,7 +490,7 @@ async def async_register_dashboard(hass: HomeAssistant, entry: ConfigEntry) -> N
         return
 
     class _SolixLovelaceDashboard(LovelaceConfig):
-        """Dynamic LovelaceConfig provider resolving live SolixHA entity IDs."""
+        """Dynamic LovelaceConfig provider resolving live SolixFlow entity IDs."""
 
         def __init__(self, ha: HomeAssistant, url_path: str, cfg: dict[str, Any]) -> None:
             super().__init__(ha, url_path, cfg)
@@ -458,11 +550,11 @@ async def async_register_dashboard(hass: HomeAssistant, entry: ConfigEntry) -> N
         require_admin=False,
         update=True,
     )
-    _LOGGER.info("Registered built-in SolixHA sidebar dashboard at /%s", DASHBOARD_URL_PATH)
+    _LOGGER.info("Registered built-in SolixFlow sidebar dashboard at /%s", DASHBOARD_URL_PATH)
 
 
 async def async_unregister_dashboard(hass: HomeAssistant) -> None:
-    """Remove the built-in SolixHA sidebar dashboard on integration unload."""
+    """Remove the built-in SolixFlow sidebar dashboard on integration unload."""
     try:
         from homeassistant.components import frontend
     except ImportError:

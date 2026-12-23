@@ -1,4 +1,4 @@
-"""Multi-step UI Config Flow and Options Flow for SolixHA Battery Optimizer."""
+"""Multi-step UI Config Flow and Options Flow for SolixFlow."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from .const import (
     CONF_BATTERY_DISCHARGE_POWER_ENTITIES,
     CONF_BATTERY_POWER_ENTITIES,
     CONF_BATTERY_SOC_ENTITIES,
+    CONF_BATTERY_TEMPERATURE_ENTITY,
     CONF_BUY_FEE_EX_VAT,
     CONF_CAPACITY_KWH,
     CONF_CONNECTION_GROUPS,
@@ -48,9 +49,11 @@ from .const import (
     CONF_PRICE_BUY_ENTITY,
     CONF_PRICE_SELL_ENTITY,
     CONF_PRICING_MODE,
+    CONF_PV_AZIMUTH_DEG,
     CONF_PV_COUPLING_MODE,
     CONF_PV_PEAK_KWP,
     CONF_PV_POWER_ENTITY,
+    CONF_PV_TILT_DEG,
     CONF_ROUND_TRIP_EFFICIENCY,
     CONF_SALDERING_ENABLED,
     CONF_SELL_FEE_EX_VAT,
@@ -79,6 +82,8 @@ from .const import (
     DEFAULT_NO_COOKING_END_HOUR,
     DEFAULT_NO_COOKING_REDUCTION_W,
     DEFAULT_NO_COOKING_START_HOUR,
+    DEFAULT_PV_AZIMUTH_DEG,
+    DEFAULT_PV_TILT_DEG,
     DEFAULT_ROUND_TRIP_EFFICIENCY,
     DEFAULT_SALDERING_ENABLED,
     DEFAULT_SELL_FEE_EX_VAT,
@@ -147,6 +152,10 @@ def _step1_schema(defaults: dict[str, Any]) -> vol.Schema:
                 CONF_BATTERY_DISCHARGE_POWER_ENTITIES,
                 default=defaults.get(CONF_BATTERY_DISCHARGE_POWER_ENTITIES, []),
             ): _sensor_selector(True),
+            vol.Optional(
+                CONF_BATTERY_TEMPERATURE_ENTITY,
+                description={"suggested_value": defaults.get(CONF_BATTERY_TEMPERATURE_ENTITY)},
+            ): _sensor_selector(False),
             vol.Optional(
                 CONF_INVERT_BATTERY_POWER_SIGN,
                 default=defaults.get(CONF_INVERT_BATTERY_POWER_SIGN, False),
@@ -270,6 +279,22 @@ def _step2_schema(defaults: dict[str, Any]) -> vol.Schema:
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
                     min=0.0, max=30.0, step=0.1, unit_of_measurement="kWp", mode="box"
+                )
+            ),
+            vol.Optional(
+                CONF_PV_TILT_DEG,
+                default=defaults.get(CONF_PV_TILT_DEG, DEFAULT_PV_TILT_DEG),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=0.0, max=90.0, step=1.0, unit_of_measurement="°", mode="box"
+                )
+            ),
+            vol.Optional(
+                CONF_PV_AZIMUTH_DEG,
+                default=defaults.get(CONF_PV_AZIMUTH_DEG, DEFAULT_PV_AZIMUTH_DEG),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=0.0, max=360.0, step=5.0, unit_of_measurement="°", mode="box"
                 )
             ),
         }
@@ -524,7 +549,7 @@ def _validate_step3(user_input: dict[str, Any]) -> dict[str, str]:
 
 
 class SolixOptimizerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Handle initial setup of SolixHA Battery Optimizer."""
+    """Handle initial setup of SolixFlow."""
 
     VERSION = 1
 
@@ -577,7 +602,7 @@ class SolixOptimizerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             self._data.update(user_input)
             return self.async_create_entry(
-                title="SolixHA Battery Optimizer",
+                title="SolixFlow",
                 data=self._data,
             )
 

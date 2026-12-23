@@ -1,4 +1,4 @@
-"""Typed data models for the SolixHA Battery Optimizer."""
+"""Typed data models for the SolixFlow."""
 
 from __future__ import annotations
 
@@ -97,6 +97,50 @@ class BatteryConfig:
         return self.degradation_cost_eur_kwh + self.min_profit_margin_eur_kwh
 
 
+def apply_temperature_derating(
+    battery: BatteryConfig, temp_c: float | None
+) -> BatteryConfig:
+    """Apply smooth LFP cold-weather BMS power throttling & capacity derating.
+
+    - >= 15°C (indoors/mild): 100% power and 100% capacity (returns unchanged).
+    - 5°C .. 15°C: linear derating (charge 50–100%, discharge 90–100%, capacity 94–100%).
+    - 0°C .. 5°C: steeper LFP cold throttle (charge 15–50%, discharge 75–90%, capacity 88–94%).
+    - < 0°C: LFP BMS freeze/self-heat protection (charge 5%, discharge 65%, capacity 85%).
+    """
+    if temp_c is None or temp_c >= 15.0:
+        return battery
+
+    if temp_c >= 5.0:
+        frac = (temp_c - 5.0) / 10.0  # 0 at 5°C -> 1 at 15°C
+        ch_mult = 0.50 + 0.50 * frac
+        dis_mult = 0.90 + 0.10 * frac
+        cap_mult = 0.94 + 0.06 * frac
+    elif temp_c >= 0.0:
+        frac = temp_c / 5.0  # 0 at 0°C -> 1 at 5°C
+        ch_mult = 0.15 + 0.35 * frac
+        dis_mult = 0.75 + 0.15 * frac
+        cap_mult = 0.88 + 0.06 * frac
+    else:
+        ch_mult = 0.05
+        dis_mult = 0.65
+        cap_mult = 0.85
+
+    return BatteryConfig(
+        capacity_kwh=round(battery.capacity_kwh * cap_mult, 3),
+        connection_groups=battery.connection_groups,
+        max_power_per_unit_w=battery.max_power_per_unit_w,
+        max_charge_power_w=round(battery.max_charge_power_w * ch_mult, 1),
+        max_discharge_power_w=round(battery.max_discharge_power_w * dis_mult, 1),
+        round_trip_efficiency=battery.round_trip_efficiency,
+        min_soc_pct=battery.min_soc_pct,
+        max_soc_pct=battery.max_soc_pct,
+        degradation_cost_eur_kwh=battery.degradation_cost_eur_kwh,
+        min_profit_margin_eur_kwh=battery.min_profit_margin_eur_kwh,
+        allow_grid_export=battery.allow_grid_export,
+        min_useful_discharge_w=battery.min_useful_discharge_w,
+    )
+
+
 @dataclass(slots=True)
 class PriceSlot:
     """Single dynamic electricity price interval."""
@@ -152,15 +196,21 @@ class ScheduleSlot:
 
     def to_chart_dict(self) -> dict[str, Any]:
         """Compact, chart-ready representation for ApexCharts/Plotly in HA Lovelace."""
+        pv_surplus_w = max(0.0, self.solar_forecast_w - self.load_forecast_w)
+        solar_charge_w = min(self.charge_w, pv_surplus_w) if self.charge_w > 0 else 0.0
+        grid_charge_w = max(0.0, self.charge_w - solar_charge_w) if self.charge_w > 0 else 0.0
         return {
             "start": self.start.isoformat(),
             "end": self.end.isoformat(),
             "action": self.action,
             "charge_w": round(self.charge_w),
+            "solar_charge_w": round(solar_charge_w),
+            "grid_charge_w": round(grid_charge_w),
             "self_consumption_w": round(-self.battery_to_home_w) if self.battery_to_home_w > 0 else 0,
             "export_w": round(-self.battery_to_grid_w) if self.battery_to_grid_w > 0 else 0,
             "grid_import_w": round(self.grid_import_w),
             "target_w": round(self.target_power_w),
+            "soc_start_pct": round(self.soc_start_pct, 1),
             "soc_pct": round(self.soc_end_pct, 1),
             "buy_price": round(self.buy_price, 5),
             "sell_price": round(self.sell_price, 5),

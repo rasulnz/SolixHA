@@ -1,4 +1,4 @@
-"""Number entities for live tuning of SolixHA power guardrails and economics."""
+"""Number entities for live tuning of SolixFlow power guardrails and economics."""
 
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ from .coordinator import SolixOptimizerCoordinator
 def _device_info(entry: ConfigEntry) -> DeviceInfo:
     return DeviceInfo(
         identifiers={(DOMAIN, entry.entry_id)},
-        name="SolixHA Battery Optimizer",
-        manufacturer="SolixHA",
+        name="SolixFlow",
+        manufacturer="SolixFlow",
         model="Deterministic LP Optimizer",
     )
 
@@ -28,7 +28,7 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up SolixHA runtime tuning numbers."""
+    """Set up SolixFlow runtime tuning numbers."""
     coord: SolixOptimizerCoordinator = hass.data[DOMAIN][entry.entry_id]
     async_add_entities(
         [

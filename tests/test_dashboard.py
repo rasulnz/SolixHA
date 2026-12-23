@@ -1,4 +1,4 @@
-"""Unit tests for the auto-registered built-in SolixHA Lovelace dashboard."""
+"""Unit tests for the auto-registered built-in SolixFlow Lovelace dashboard."""
 
 from __future__ import annotations
 
@@ -8,9 +8,12 @@ from custom_components.solix_optimizer.dashboard import build_dashboard_config
 def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     """Generates fixed 24h Today/Tomorrow toggle ApexCharts dashboard with dynamic entity IDs."""
     ent_map = {
-        "action": "sensor.attic_solixha_battery_optimizer_optimizer_action",
-        "show_tomorrow": "switch.attic_solixha_battery_optimizer_show_tomorrow_s_plan",
-        "savings_today": "sensor.attic_solixha_battery_optimizer_savings_today",
+        "action": "sensor.attic_SolixFlow_battery_optimizer_optimizer_action",
+        "show_tomorrow": "switch.attic_SolixFlow_battery_optimizer_show_tomorrow_s_plan",
+        "no_cooking_tonight": "switch.attic_SolixFlow_battery_optimizer_no_cooking_tonight_takeout",
+        "away_today": "switch.attic_SolixFlow_battery_optimizer_away_low_usage_today",
+        "vacation_mode": "switch.attic_SolixFlow_battery_optimizer_vacation_mode_profit_arbitrage",
+        "savings_today": "sensor.attic_SolixFlow_battery_optimizer_savings_today",
     }
     cfg = build_dashboard_config(ent_map, hard_max_power_w=7000.0, use_apexcharts=True)
 
@@ -18,20 +21,27 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     assert view["type"] == "sections"
     assert view["max_columns"] == 3
     stack_cards = view["sections"][0]["cards"][0]["cards"]
-    # Toggle card at top
-    assert stack_cards[0]["type"] == "entities"
+    # Shadow Mode and Live Mode banners at the very top
+    assert stack_cards[0]["type"] == "conditional"
+    assert stack_cards[0]["conditions"][0]["state"] == "on"
+    assert "Shadow Mode" in stack_cards[0]["card"]["content"]
+    assert stack_cards[1]["type"] == "conditional"
+    assert stack_cards[1]["conditions"][0]["state"] == "off"
+    assert "Live Mode" in stack_cards[1]["card"]["content"]
+    # Toggle card
+    assert stack_cards[2]["type"] == "entities"
     # Conditional card for Today (state == off)
-    today_cond = stack_cards[1]
+    today_cond = stack_cards[3]
     assert today_cond["type"] == "conditional"
     assert today_cond["conditions"][0]["state"] == "off"
     today_charts = today_cond["card"]["cards"]
     assert today_charts[0]["graph_span"] == "24h"
-    assert today_charts[0]["yaxis"][0]["max"] == 7000
+    assert today_charts[0]["yaxis"][0]["max"] == 8000
     assert today_charts[0]["series"][0]["entity"] == ent_map["action"]
     assert today_charts[1]["graph_span"] == "24h"
 
     # Conditional card for Tomorrow (state == on, offset +1d)
-    tmr_cond = stack_cards[2]
+    tmr_cond = stack_cards[4]
     assert tmr_cond["type"] == "conditional"
     assert tmr_cond["conditions"][0]["state"] == "on"
     tmr_charts = tmr_cond["card"]["cards"]
@@ -39,9 +49,18 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     assert tmr_charts[0]["span"]["offset"] == "+1d"
     assert tmr_charts[1]["span"]["offset"] == "+1d"
 
-    # Euro Savings card at bottom
-    assert stack_cards[3]["type"] == "entities"
-    assert stack_cards[3]["title"] == "Euro Savings Summary"
+    # Quick Toggles (2x2 button grid) + Euro Savings side-by-side (each half width = 18 of 36)
+    toggles_card = view["sections"][0]["cards"][1]
+    assert toggles_card["type"] == "grid"
+    assert toggles_card["title"] == "Quick Toggles"
+    assert toggles_card["columns"] == 2
+    assert toggles_card["grid_options"]["columns"] == 18
+    assert all(c["type"] == "button" for c in toggles_card["cards"])
+
+    savings_card = view["sections"][0]["cards"][2]
+    assert savings_card["type"] == "entities"
+    assert savings_card["title"] == "Euro Savings Summary"
+    assert savings_card["grid_options"]["columns"] == 18
 
 
 def test_dashboard_config_fallback_without_apexcharts() -> None:
@@ -49,5 +68,5 @@ def test_dashboard_config_fallback_without_apexcharts() -> None:
     ent_map = {"action": "sensor.solix_action"}
     cfg = build_dashboard_config(ent_map, hard_max_power_w=3500.0, use_apexcharts=False)
     stack_cards = cfg["views"][0]["sections"][0]["cards"][0]["cards"]
-    assert stack_cards[0]["type"] == "markdown"
-    assert "sensor.solix_action" in stack_cards[0]["content"]
+    assert stack_cards[2]["type"] == "markdown"
+    assert "sensor.solix_action" in stack_cards[2]["content"]

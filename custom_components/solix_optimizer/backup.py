@@ -1,4 +1,4 @@
-"""Versioned JSON backup and restore for SolixHA habits and euro savings history."""
+"""Versioned JSON backup and restore for SolixFlow habits and euro savings history."""
 
 from __future__ import annotations
 

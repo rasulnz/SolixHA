@@ -165,19 +165,25 @@ def _stage_cost_value(
     eta_c: float,
     eta_d: float,
     cycle_cost: float,
+    ignore_trickle_self_consumption: bool = False,
 ) -> float:
     """Exact stage cost (€) for stored energy change u_kwh = e_{t+1} - e_t."""
     if u_kwh >= 0.0:
         ac_ch_kwh = u_kwh / eta_c
         grid_kwh = net_load_kwh + ac_ch_kwh
-        throughput = ac_ch_kwh
-    else:
-        ac_dis_kwh = -u_kwh * eta_d
-        grid_kwh = net_load_kwh - ac_dis_kwh
-        throughput = ac_dis_kwh
+        energy_cost = buy_price * grid_kwh if grid_kwh >= 0.0 else sell_price * grid_kwh
+        return energy_cost + cycle_cost * ac_ch_kwh
 
+    ac_dis_kwh = -u_kwh * eta_d
+    if ignore_trickle_self_consumption:
+        # In Vacation Mode when load < min_useful_discharge_w, value discharge strictly
+        # at sell_price so tiny baseload never triggers trickle or 300 W pulsing chatter.
+        base_cost = buy_price * net_load_kwh if net_load_kwh >= 0.0 else sell_price * net_load_kwh
+        return base_cost - sell_price * ac_dis_kwh + cycle_cost * ac_dis_kwh
+
+    grid_kwh = net_load_kwh - ac_dis_kwh
     energy_cost = buy_price * grid_kwh if grid_kwh >= 0.0 else sell_price * grid_kwh
-    return energy_cost + cycle_cost * throughput
+    return energy_cost + cycle_cost * ac_dis_kwh
 
 
 def _lower_convex_envelope(points: list[tuple[float, float]]) -> _PLFunc:
@@ -237,6 +243,7 @@ def _build_stage_cost_g(
     eta_c: float,
     eta_d: float,
     cycle_cost: float,
+    ignore_trickle_self_consumption: bool = False,
 ) -> tuple[_PLFunc, list[float]]:
     """Build g_t(v) = f_t(-v) for backward infimal convolution and return f_t breakpoints.
 
@@ -251,7 +258,7 @@ def _build_stage_cost_g(
             cand_u.append(u_pv)
 
     # Breakpoint where discharging covers all household load (net_load_kwh > 0)
-    if net_load_kwh > 0.0:
+    if net_load_kwh > 0.0 and not ignore_trickle_self_consumption:
         u_home = -net_load_kwh / eta_d
         if u_min < u_home < u_max:
             cand_u.append(u_home)
@@ -259,7 +266,19 @@ def _build_stage_cost_g(
     # Filter to valid [u_min, u_max]
     valid_u = sorted({min(u_max, max(u_min, u)) for u in cand_u})
     f_points = [
-        (u, _stage_cost_value(u, net_load_kwh, buy_price, sell_price, eta_c, eta_d, cycle_cost))
+        (
+            u,
+            _stage_cost_value(
+                u,
+                net_load_kwh,
+                buy_price,
+                sell_price,
+                eta_c,
+                eta_d,
+                cycle_cost,
+                ignore_trickle_self_consumption=ignore_trickle_self_consumption,
+            ),
+        )
         for u in valid_u
     ]
 
@@ -333,8 +352,11 @@ def optimize_schedule(opt_input: OptimizationInput) -> OptimizationResult:
     buy_list: list[float] = []
     sell_list: list[float] = []
     u_bounds: list[tuple[float, float]] = []
+    ignore_trickle_list: list[bool] = []
     g_funcs: list[_PLFunc] = []
     stage_u_bps: list[list[float]] = []
+
+    min_dis_w = max(0.0, float(bat.min_useful_discharge_w))
 
     for i, slot in enumerate(slots):
         dt = max(slot.duration_hours, 1e-6)
@@ -360,6 +382,9 @@ def optimize_schedule(opt_input: OptimizationInput) -> OptimizationResult:
         u_min = -(p_dis_lim_kw * dt) / eta_d
         u_bounds.append((u_min, u_max))
 
+        ignore_trickle = min_dis_w > 0.0 and (net_load_kw * 1000.0) < min_dis_w
+        ignore_trickle_list.append(ignore_trickle)
+
         g_t, u_bps = _build_stage_cost_g(
             u_min=u_min,
             u_max=u_max,
@@ -369,6 +394,7 @@ def optimize_schedule(opt_input: OptimizationInput) -> OptimizationResult:
             eta_c=eta_c,
             eta_d=eta_d,
             cycle_cost=cycle_cost,
+            ignore_trickle_self_consumption=ignore_trickle,
         )
         g_funcs.append(g_t)
         stage_u_bps.append(u_bps)
@@ -418,9 +444,7 @@ def optimize_schedule(opt_input: OptimizationInput) -> OptimizationResult:
                 cand_u.append(min(feas_max, max(feas_min, u_bp)))
 
         # Pick u minimizing exact stage cost + V_{t+1}(e_curr + u), tie-breaking toward u=0
-        # When min_useful_discharge_w > 0 (e.g. Vacation Mode), skip sub-threshold trickle
-        # discharges (0 < discharge_w < min_useful_discharge_w) to avoid low-load inverter wear.
-        min_dis_w = max(0.0, float(bat.min_useful_discharge_w))
+        ignore_trickle = ignore_trickle_list[t]
         best_u = 0.0 if feas_min <= 0.0 <= feas_max else feas_min
         best_val = float("inf")
         for u in cand_u:
@@ -429,7 +453,14 @@ def optimize_schedule(opt_input: OptimizationInput) -> OptimizationResult:
                 if cand_dis_w < min_dis_w - 1e-3:
                     continue
             val = _stage_cost_value(
-                u, net_load_kwh, buy_p, sell_p, eta_c, eta_d, cycle_cost
+                u,
+                net_load_kwh,
+                buy_p,
+                sell_p,
+                eta_c,
+                eta_d,
+                cycle_cost,
+                ignore_trickle_self_consumption=ignore_trickle,
             ) + v_funcs[t + 1].evaluate(e_curr + u)
             if val < best_val - 1e-11 or (
                 abs(val - best_val) <= 1e-11 and abs(u) < abs(best_u)

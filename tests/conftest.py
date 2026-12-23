@@ -1,4 +1,4 @@
-"""Pytest configuration allowing standalone imports of SolixHA core modules without HA Core."""
+"""Pytest configuration allowing standalone imports of SolixFlow core modules without HA Core."""
 
 from __future__ import annotations
 

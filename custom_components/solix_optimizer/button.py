@@ -1,4 +1,4 @@
-"""Button entities for SolixHA Battery Optimizer (Force Re-Optimize & Export Backup)."""
+"""Button entities for SolixFlow (Force Re-Optimize & Export Backup)."""
 
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ from .coordinator import SolixOptimizerCoordinator
 def _device_info(entry: ConfigEntry) -> DeviceInfo:
     return DeviceInfo(
         identifiers={(DOMAIN, entry.entry_id)},
-        name="SolixHA Battery Optimizer",
-        manufacturer="SolixHA",
+        name="SolixFlow",
+        manufacturer="SolixFlow",
         model="Deterministic LP Optimizer",
     )
 
@@ -27,7 +27,7 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up SolixHA action buttons."""
+    """Set up SolixFlow action buttons."""
     coord: SolixOptimizerCoordinator = hass.data[DOMAIN][entry.entry_id]
     async_add_entities(
         [

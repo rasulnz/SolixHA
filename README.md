@@ -1,4 +1,4 @@
-# SolixHA — Deterministic LP Battery Optimizer & 7-Day Habit Forecaster
+# SolixFlow — Deterministic LP Battery Optimizer & 7-Day Habit Forecaster
 
 A native **Home Assistant Custom Integration (HACS)** for the **Anker SOLIX Solarbank Max AC** (and multi-unit setups) on dynamic electricity contracts (**Nord Pool**, ENTSO-E, EnergyZero/ANWB, Tibber, Zonneplan, or any dynamic Energy Provider) with PV solar integration.
 
@@ -18,7 +18,7 @@ A native **Home Assistant Custom Integration (HACS)** for the **Anker SOLIX Sola
 
 ## Zero-Risk Testing on Windows (Docker Sandbox)
 
-Want to try SolixHA before touching your Raspberry Pi? Run the included disposable Home Assistant sandbox with simulated P1, Anker SOLIX, and Solar entities (pair with Home Assistant's built-in **Nord Pool** integration for real live 15-minute prices):
+Want to try SolixFlow before touching your Raspberry Pi? Run the included disposable Home Assistant sandbox with simulated P1, Anker SOLIX, and Solar entities (pair with Home Assistant's built-in **Nord Pool** integration for real live 15-minute prices):
 
 ```powershell
 docker compose -f dev/docker-compose.yml up
@@ -26,7 +26,7 @@ docker compose -f dev/docker-compose.yml up
 
 1. Open `http://localhost:8123` and finish HA onboarding.
 2. Add the official **Nord Pool** integration (*Settings → Devices & Services → + Add Integration → Nord Pool*, area `NL`, currency `EUR`).
-3. Go to **Settings → Devices & Services → + Add Integration → SolixHA Battery Optimizer** and pick `sensor.mock_p1_net_power`, `sensor.mock_anker_soc`, `sensor.mock_anker_ac_power`, `sensor.mock_anker_solar_power`, and `sensor.nord_pool_nl_current_price`.
+3. Go to **Settings → Devices & Services → + Add Integration → SolixFlow** and pick `sensor.mock_p1_net_power`, `sensor.mock_anker_soc`, `sensor.mock_anker_ac_power`, `sensor.mock_anker_solar_power`, and `sensor.nord_pool_nl_current_price`.
 4. Explore the Today/Tomorrow schedule, test **No Cooking Tonight**, and test Backup/Restore.
 5. When done, stop and delete the container with `docker compose -f dev/docker-compose.yml down`.
 
@@ -42,8 +42,8 @@ docker compose -f dev/docker-compose.yml up
 
 ### Option A: Install via HACS (Recommended)
 1. Open **HACS** → **⋮** menu (top right) → **Custom repositories**.
-2. Add your `SolixHA` GitHub repository URL with category **Integration**.
-3. Search for **SolixHA Battery Optimizer** → **Download** → **Restart Home Assistant**.
+2. Add your `SolixFlow` GitHub repository URL with category **Integration**.
+3. Search for **SolixFlow** → **Download** → **Restart Home Assistant**.
 
 ### Option B: Manual Installation
 1. Copy `custom_components/solix_optimizer/` into your Home Assistant config directory at:
@@ -53,7 +53,7 @@ docker compose -f dev/docker-compose.yml up
 2. Restart Home Assistant (**Settings → System → Restart**).
 
 ### Initial Configuration (UI Setup Wizard)
-1. Go to **Settings → Devices & Services → Add Integration** → search **SolixHA Battery Optimizer**.
+1. Go to **Settings → Devices & Services → Add Integration** → search **SolixFlow**.
 2. **Step 1 (Meters & Tariff)**: Select your P1 power sensor, Anker SOLIX SoC & battery AC power sensor(s), and Nord Pool NL current price sensor (with `spot_formula` default). Enter your Energy Provider's buy/sell fees, Dutch *energiebelasting* (EB), 21% BTW, and *saldering* mode.
 3. **Step 2 (Solar & Forecast)**: Select your Anker SOLIX solar power sensor (`pv_coupling_mode = ac_coupled` if your roof inverter is on a separate circuit), plus Forecast.Solar / Solcast (or fallback `weather.*` entity + panel kWp).
 4. **Step 3 (Battery, Guardrails & Habit Window)**: Set capacity (`7.0 kWh`), connection groups (`1` = 3,500 W max; `2` = 7,000 W max), max charge/discharge power (`3,000 W`), RTE (`0.88`), min/max SoC (`10–100%`), degradation cost (`€0.04/kWh`), and habit rolling window (`4 weeks` default).
@@ -63,7 +63,7 @@ docker compose -f dev/docker-compose.yml up
 
 ## Built-In Sidebar Dashboard
 
-SolixHA **automatically registers a dedicated `SolixHA` dashboard in your Home Assistant sidebar** (`/solix-optimizer`) — no manual YAML setup required:
+SolixFlow **automatically registers a dedicated `SolixFlow` dashboard in your Home Assistant sidebar** (`/solix-optimizer`) — no manual YAML setup required:
 - Auto-resolves your exact entity IDs (even if assigned to an Area) and auto-scales the power axis (`±3,500 W` for 1 group, `±7,000 W` for 2 groups).
 - Includes a **Today / Tomorrow** 24-hour toggle switching both the **Battery Plan** (Charge, Self-Consumption, Grid Export, Grid Consumption, Planned SoC %) and **15-Minute Dynamic Electricity Prices** (Current & Average Buy/Sell to 5 decimals), plus the **Euro Savings Summary**.
 - Install **[ApexCharts Card](https://github.com/RomRider/apexcharts-card)** via HACS Frontend for the interactive charts (falls back cleanly to a built-in Markdown schedule table until installed).
@@ -72,7 +72,7 @@ SolixHA **automatically registers a dedicated `SolixHA` dashboard in your Home A
 
 ## Backup & Restore (SD-Card Safety)
 
-- **Export**: Press `button.solixha_battery_optimizer_export_habits_savings_backup` (writes `/config/solix_optimizer_backup.json`) **or** go to *Settings → Devices & Services → SolixHA → ⋮ → Download Diagnostics* to download directly in your browser.
+- **Export**: Press `button.SolixFlow_battery_optimizer_export_habits_savings_backup` (writes `/config/solix_optimizer_backup.json`) **or** go to *Settings → Devices & Services → SolixFlow → ⋮ → Download Diagnostics* to download directly in your browser.
 - **Restore**: Copy your JSON backup to `/config/solix_optimizer_backup.json` on your fresh Home Assistant install and run the action `solix_optimizer.restore_backup` in *Developer Tools → Actions*. Both your 7-day habit profiles and multi-period euro savings history resume immediately!
 
 ---
