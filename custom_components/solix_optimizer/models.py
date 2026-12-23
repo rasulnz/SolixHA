@@ -13,6 +13,11 @@ from .const import (
     ACTION_IDLE,
     ACTION_SELF_CONSUMPTION,
     DEFAULT_CAPACITY_KWH,
+    DEFAULT_COLD_CAPACITY_FACTOR_0C,
+    DEFAULT_COLD_CHARGE_FACTOR_0C,
+    DEFAULT_COLD_CHARGE_FACTOR_5C,
+    DEFAULT_COLD_DERATING_START_C,
+    DEFAULT_COLD_DISCHARGE_FACTOR_0C,
     DEFAULT_CONNECTION_GROUPS,
     DEFAULT_DEGRADATION_COST_EUR_KWH,
     DEFAULT_MAX_CHARGE_POWER_W,
@@ -97,33 +102,51 @@ class BatteryConfig:
         return self.degradation_cost_eur_kwh + self.min_profit_margin_eur_kwh
 
 
-def apply_temperature_derating(
-    battery: BatteryConfig, temp_c: float | None
-) -> BatteryConfig:
-    """Apply smooth LFP cold-weather BMS power throttling & capacity derating.
+@dataclass(slots=True)
+class ColdDeratingConfig:
+    """User-configurable LFP cold-weather BMS power & capacity derating curve."""
 
-    - >= 15°C (indoors/mild): 100% power and 100% capacity (returns unchanged).
-    - 5°C .. 15°C: linear derating (charge 50–100%, discharge 90–100%, capacity 94–100%).
-    - 0°C .. 5°C: steeper LFP cold throttle (charge 15–50%, discharge 75–90%, capacity 88–94%).
-    - < 0°C: LFP BMS freeze/self-heat protection (charge 5%, discharge 65%, capacity 85%).
-    """
-    if temp_c is None or temp_c >= 15.0:
+    start_temp_c: float = DEFAULT_COLD_DERATING_START_C
+    charge_factor_5c: float = DEFAULT_COLD_CHARGE_FACTOR_5C
+    charge_factor_0c: float = DEFAULT_COLD_CHARGE_FACTOR_0C
+    discharge_factor_0c: float = DEFAULT_COLD_DISCHARGE_FACTOR_0C
+    capacity_factor_0c: float = DEFAULT_COLD_CAPACITY_FACTOR_0C
+
+
+def apply_temperature_derating(
+    battery: BatteryConfig,
+    temp_c: float | None,
+    derating: ColdDeratingConfig | None = None,
+) -> BatteryConfig:
+    """Apply smooth configurable LFP cold-weather BMS power throttling & capacity derating."""
+    cfg = derating or ColdDeratingConfig()
+    start_c = max(6.0, float(cfg.start_temp_c))
+    if temp_c is None or temp_c >= start_c:
         return battery
 
+    ch_5 = max(0.0, min(1.0, float(cfg.charge_factor_5c)))
+    ch_0 = max(0.0, min(ch_5, float(cfg.charge_factor_0c)))
+    dis_0 = max(0.2, min(1.0, float(cfg.discharge_factor_0c)))
+    cap_0 = max(0.5, min(1.0, float(cfg.capacity_factor_0c)))
+
+    # Midpoint at 5°C for discharge & capacity (proportional between 0°C and start_c)
+    dis_5 = dis_0 + (1.0 - dis_0) * (5.0 / start_c)
+    cap_5 = cap_0 + (1.0 - cap_0) * (5.0 / start_c)
+
     if temp_c >= 5.0:
-        frac = (temp_c - 5.0) / 10.0  # 0 at 5°C -> 1 at 15°C
-        ch_mult = 0.50 + 0.50 * frac
-        dis_mult = 0.90 + 0.10 * frac
-        cap_mult = 0.94 + 0.06 * frac
+        frac = (temp_c - 5.0) / max(1.0, start_c - 5.0)
+        ch_mult = ch_5 + (1.0 - ch_5) * frac
+        dis_mult = dis_5 + (1.0 - dis_5) * frac
+        cap_mult = cap_5 + (1.0 - cap_5) * frac
     elif temp_c >= 0.0:
-        frac = temp_c / 5.0  # 0 at 0°C -> 1 at 5°C
-        ch_mult = 0.15 + 0.35 * frac
-        dis_mult = 0.75 + 0.15 * frac
-        cap_mult = 0.88 + 0.06 * frac
+        frac = temp_c / 5.0
+        ch_mult = ch_0 + (ch_5 - ch_0) * frac
+        dis_mult = dis_0 + (dis_5 - dis_0) * frac
+        cap_mult = cap_0 + (cap_5 - cap_0) * frac
     else:
-        ch_mult = 0.05
-        dis_mult = 0.65
-        cap_mult = 0.85
+        ch_mult = min(ch_0, 0.05)
+        dis_mult = max(0.2, dis_0 - 0.10)
+        cap_mult = max(0.5, cap_0 - 0.03)
 
     return BatteryConfig(
         capacity_kwh=round(battery.capacity_kwh * cap_mult, 3),

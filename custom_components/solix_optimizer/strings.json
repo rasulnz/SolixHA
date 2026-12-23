@@ -92,6 +92,11 @@
           "away_scale_factor": "'Away Today' Load Scale Factor",
           "vacation_baseload_w": "'Vacation Mode' Flat Baseload (W)",
           "vacation_min_discharge_w": "'Vacation Mode' Min Useful Discharge (W)",
+          "cold_derating_start_c": "Cold Derating Start Temperature (°C)",
+          "cold_charge_factor_5c": "Cold Charge Speed Factor at 5°C",
+          "cold_charge_factor_0c": "Cold Charge Speed Factor at 0°C",
+          "cold_discharge_factor_0c": "Cold Discharge Speed Factor at 0°C",
+          "cold_capacity_factor_0c": "Cold Usable Capacity Factor at 0°C",
           "allow_grid_export": "Allow Profitable Grid Export Arbitrage (Sell to Grid)"
         },
         "data_description": {
@@ -112,6 +117,11 @@
           "away_scale_factor": "Multiplier applied to today's forecast when 'Away Today' is toggled ON (0.40 = 40% of normal usage).",
           "vacation_baseload_w": "Expected constant standby load (fridge, router, Pi) while Vacation Mode is ON (default 150 W).",
           "vacation_min_discharge_w": "In Vacation Mode, skips trickle discharges below this wattage (default 300 W) to avoid low-load inverter losses and wear.",
+          "cold_derating_start_c": "Outdoor battery temperature below which cold derating starts (default 15°C).",
+          "cold_charge_factor_5c": "Fraction of max charge power available at 5°C (default 0.50 = 50%).",
+          "cold_charge_factor_0c": "Fraction of max charge power available at 0°C (default 0.15 = 15%).",
+          "cold_discharge_factor_0c": "Fraction of max discharge power available at 0°C (default 0.75 = 75%).",
+          "cold_capacity_factor_0c": "Fraction of usable battery capacity available at 0°C (default 0.88 = 88%).",
           "allow_grid_export": "When ON, sells surplus battery energy back to the grid at peak prices whenever net profit beats RTE + degradation."
         }
       },
@@ -259,6 +269,11 @@
           "away_scale_factor": "'Away Today' Load Scale Factor",
           "vacation_baseload_w": "'Vacation Mode' Flat Baseload (W)",
           "vacation_min_discharge_w": "'Vacation Mode' Min Useful Discharge (W)",
+          "cold_derating_start_c": "Cold Derating Start Temperature (°C)",
+          "cold_charge_factor_5c": "Cold Charge Speed Factor at 5°C",
+          "cold_charge_factor_0c": "Cold Charge Speed Factor at 0°C",
+          "cold_discharge_factor_0c": "Cold Discharge Speed Factor at 0°C",
+          "cold_capacity_factor_0c": "Cold Usable Capacity Factor at 0°C",
           "allow_grid_export": "Allow Profitable Grid Export Arbitrage (Sell to Grid)"
         },
         "data_description": {
@@ -279,6 +294,11 @@
           "away_scale_factor": "Load multiplier for 'Away Today' (default 0.40 = 40%).",
           "vacation_baseload_w": "Flat standby load forecast in Vacation Mode (default 150 W).",
           "vacation_min_discharge_w": "Skips trickle discharges below this wattage in Vacation Mode (default 300 W).",
+          "cold_derating_start_c": "Temperature below which cold derating begins (default 15°C).",
+          "cold_charge_factor_5c": "Charge power multiplier at 5°C (default 0.50 = 50%).",
+          "cold_charge_factor_0c": "Charge power multiplier at 0°C (default 0.15 = 15%).",
+          "cold_discharge_factor_0c": "Discharge power multiplier at 0°C (default 0.75 = 75%).",
+          "cold_capacity_factor_0c": "Usable capacity multiplier at 0°C (default 0.88 = 88%).",
           "allow_grid_export": "Allows selling surplus energy to the grid when feed-in margin is profitable."
         }
       },

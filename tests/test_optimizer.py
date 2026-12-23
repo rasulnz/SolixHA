@@ -15,6 +15,7 @@ from custom_components.solix_optimizer.const import (
 )
 from custom_components.solix_optimizer.models import (
     BatteryConfig,
+    ColdDeratingConfig,
     OptimizationInput,
     PriceSlot,
     apply_temperature_derating,
@@ -161,17 +162,28 @@ def test_cold_weather_temperature_derating() -> None:
     assert warm.capacity_kwh == 7.0
     assert warm.max_charge_power_w == 3000.0
 
-    # Chilly outdoor morning (5°C): 50% charge speed, 94% usable capacity
+    # Chilly outdoor morning (5°C): 50% charge speed, proportional discharge & capacity
     chilly = apply_temperature_derating(base, 5.0)
     assert chilly.max_charge_power_w == pytest.approx(1500.0)
-    assert chilly.max_discharge_power_w == pytest.approx(2700.0)
-    assert chilly.capacity_kwh == pytest.approx(7.0 * 0.94, abs=0.01)
+    assert chilly.max_discharge_power_w == pytest.approx(2500.0, abs=10.0)
+    assert chilly.capacity_kwh == pytest.approx(7.0 * 0.92, abs=0.02)
 
     # Freezing (-2°C): BMS freeze protection throttles charge to 5%, capacity to 85%
     freezing = apply_temperature_derating(base, -2.0)
     assert freezing.max_charge_power_w == pytest.approx(150.0)
     assert freezing.max_discharge_power_w == pytest.approx(1950.0)
     assert freezing.capacity_kwh == pytest.approx(7.0 * 0.85, abs=0.01)
+
+    # Custom user-configured derating curve (e.g. starts at 10°C, 70% charge at 5°C)
+    custom_cfg = ColdDeratingConfig(
+        start_temp_c=10.0,
+        charge_factor_5c=0.70,
+        charge_factor_0c=0.25,
+        discharge_factor_0c=0.80,
+        capacity_factor_0c=0.90,
+    )
+    assert apply_temperature_derating(base, 12.0, custom_cfg).max_charge_power_w == 3000.0
+    assert apply_temperature_derating(base, 5.0, custom_cfg).max_charge_power_w == pytest.approx(2100.0)
 
 
 def test_flat_prices_stays_idle() -> None:

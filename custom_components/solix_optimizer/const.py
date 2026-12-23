@@ -71,6 +71,13 @@ DEFAULT_AWAY_SCALE_FACTOR = 0.40  # Scale forecasted load to 40% (baseload) when
 DEFAULT_VACATION_BASELOAD_W = 150.0  # Low flat baseload (fridge, router, HA Pi)
 DEFAULT_VACATION_MIN_DISCHARGE_W = 300.0  # Skip <300W trickle discharge to avoid wear/low-load loss
 
+# Outdoor LFP Cold-Weather Derating Defaults (adjustable in Step 3)
+DEFAULT_COLD_DERATING_START_C = 15.0  # Temperature (°C) below which derating starts
+DEFAULT_COLD_CHARGE_FACTOR_5C = 0.50  # Max charge speed multiplier at 5°C (50%)
+DEFAULT_COLD_CHARGE_FACTOR_0C = 0.15  # Max charge speed multiplier at 0°C (15%)
+DEFAULT_COLD_DISCHARGE_FACTOR_0C = 0.75  # Max discharge speed multiplier at 0°C (75%)
+DEFAULT_COLD_CAPACITY_FACTOR_0C = 0.88  # Usable capacity multiplier at 0°C (88%)
+
 # ---------------------------------------------------------------------------
 # Dynamic Tariff & Energy Provider / Dutch Tax Defaults
 # ---------------------------------------------------------------------------
@@ -161,6 +168,11 @@ CONF_NO_COOKING_REDUCTION_W = "no_cooking_reduction_w"
 CONF_AWAY_SCALE_FACTOR = "away_scale_factor"
 CONF_VACATION_BASELOAD_W = "vacation_baseload_w"
 CONF_VACATION_MIN_DISCHARGE_W = "vacation_min_discharge_w"
+CONF_COLD_DERATING_START_C = "cold_derating_start_c"
+CONF_COLD_CHARGE_FACTOR_5C = "cold_charge_factor_5c"
+CONF_COLD_CHARGE_FACTOR_0C = "cold_charge_factor_0c"
+CONF_COLD_DISCHARGE_FACTOR_0C = "cold_discharge_factor_0c"
+CONF_COLD_CAPACITY_FACTOR_0C = "cold_capacity_factor_0c"
 CONF_CUSTOM_LOAD_MODIFIERS = "custom_load_modifiers"
 
 CONF_ANKER_MODE_SELECT_ENTITIES = "anker_mode_select_entities"

@@ -26,6 +26,11 @@ from .const import (
     CONF_BATTERY_TEMPERATURE_ENTITY,
     CONF_BUY_FEE_EX_VAT,
     CONF_CAPACITY_KWH,
+    CONF_COLD_CAPACITY_FACTOR_0C,
+    CONF_COLD_CHARGE_FACTOR_0C,
+    CONF_COLD_CHARGE_FACTOR_5C,
+    CONF_COLD_DERATING_START_C,
+    CONF_COLD_DISCHARGE_FACTOR_0C,
     CONF_CONNECTION_GROUPS,
     CONF_DEGRADATION_COST,
     CONF_ENERGY_TAX_EX_VAT,
@@ -70,6 +75,11 @@ from .const import (
     DEFAULT_AWAY_SCALE_FACTOR,
     DEFAULT_BUY_FEE_EX_VAT,
     DEFAULT_CAPACITY_KWH,
+    DEFAULT_COLD_CAPACITY_FACTOR_0C,
+    DEFAULT_COLD_CHARGE_FACTOR_0C,
+    DEFAULT_COLD_CHARGE_FACTOR_5C,
+    DEFAULT_COLD_DERATING_START_C,
+    DEFAULT_COLD_DISCHARGE_FACTOR_0C,
     DEFAULT_CONNECTION_GROUPS,
     DEFAULT_DEGRADATION_COST_EUR_KWH,
     DEFAULT_ENERGY_TAX_EX_VAT,
@@ -459,6 +469,48 @@ def _step3_schema(defaults: dict[str, Any]) -> vol.Schema:
                 selector.NumberSelectorConfig(
                     min=0, max=1500, step=50, unit_of_measurement="W", mode="box"
                 )
+            ),
+            vol.Optional(
+                CONF_COLD_DERATING_START_C,
+                default=defaults.get(
+                    CONF_COLD_DERATING_START_C, DEFAULT_COLD_DERATING_START_C
+                ),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=6, max=25, step=1, unit_of_measurement="°C", mode="box"
+                )
+            ),
+            vol.Optional(
+                CONF_COLD_CHARGE_FACTOR_5C,
+                default=defaults.get(
+                    CONF_COLD_CHARGE_FACTOR_5C, DEFAULT_COLD_CHARGE_FACTOR_5C
+                ),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(min=0.10, max=1.0, step=0.05, mode="box")
+            ),
+            vol.Optional(
+                CONF_COLD_CHARGE_FACTOR_0C,
+                default=defaults.get(
+                    CONF_COLD_CHARGE_FACTOR_0C, DEFAULT_COLD_CHARGE_FACTOR_0C
+                ),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(min=0.0, max=1.0, step=0.05, mode="box")
+            ),
+            vol.Optional(
+                CONF_COLD_DISCHARGE_FACTOR_0C,
+                default=defaults.get(
+                    CONF_COLD_DISCHARGE_FACTOR_0C, DEFAULT_COLD_DISCHARGE_FACTOR_0C
+                ),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(min=0.20, max=1.0, step=0.05, mode="box")
+            ),
+            vol.Optional(
+                CONF_COLD_CAPACITY_FACTOR_0C,
+                default=defaults.get(
+                    CONF_COLD_CAPACITY_FACTOR_0C, DEFAULT_COLD_CAPACITY_FACTOR_0C
+                ),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(min=0.50, max=1.0, step=0.02, mode="box")
             ),
             vol.Optional(
                 CONF_ALLOW_GRID_EXPORT,

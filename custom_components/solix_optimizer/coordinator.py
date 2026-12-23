@@ -53,6 +53,11 @@ from .const import (
     CONF_BATTERY_TEMPERATURE_ENTITY,
     CONF_BUY_FEE_EX_VAT,
     CONF_CAPACITY_KWH,
+    CONF_COLD_CAPACITY_FACTOR_0C,
+    CONF_COLD_CHARGE_FACTOR_0C,
+    CONF_COLD_CHARGE_FACTOR_5C,
+    CONF_COLD_DERATING_START_C,
+    CONF_COLD_DISCHARGE_FACTOR_0C,
     CONF_CONNECTION_GROUPS,
     CONF_DEGRADATION_COST,
     CONF_ENERGY_TAX_EX_VAT,
@@ -99,6 +104,11 @@ from .const import (
     DEFAULT_BOOTSTRAP_DAYS,
     DEFAULT_BUY_FEE_EX_VAT,
     DEFAULT_CAPACITY_KWH,
+    DEFAULT_COLD_CAPACITY_FACTOR_0C,
+    DEFAULT_COLD_CHARGE_FACTOR_0C,
+    DEFAULT_COLD_CHARGE_FACTOR_5C,
+    DEFAULT_COLD_DERATING_START_C,
+    DEFAULT_COLD_DISCHARGE_FACTOR_0C,
     DEFAULT_CONNECTION_GROUPS,
     DEFAULT_DEGRADATION_COST_EUR_KWH,
     DEFAULT_ENERGY_TAX_EX_VAT,
@@ -135,6 +145,7 @@ from .controller import ControllerConfig, SolixController
 from .forecaster import HabitForecaster, reconstruct_gross_load
 from .models import (
     BatteryConfig,
+    ColdDeratingConfig,
     ControlCommand,
     LoadBreakdown,
     LoadModifier,
@@ -248,6 +259,27 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 self._cfg.get(CONF_MIN_PROFIT_MARGIN, DEFAULT_MIN_PROFIT_MARGIN_EUR_KWH)
             ),
             allow_grid_export=bool(self._cfg.get(CONF_ALLOW_GRID_EXPORT, True)),
+        )
+
+    def _build_cold_derating_config(self) -> ColdDeratingConfig:
+        return ColdDeratingConfig(
+            start_temp_c=float(
+                self._cfg.get(CONF_COLD_DERATING_START_C, DEFAULT_COLD_DERATING_START_C)
+            ),
+            charge_factor_5c=float(
+                self._cfg.get(CONF_COLD_CHARGE_FACTOR_5C, DEFAULT_COLD_CHARGE_FACTOR_5C)
+            ),
+            charge_factor_0c=float(
+                self._cfg.get(CONF_COLD_CHARGE_FACTOR_0C, DEFAULT_COLD_CHARGE_FACTOR_0C)
+            ),
+            discharge_factor_0c=float(
+                self._cfg.get(
+                    CONF_COLD_DISCHARGE_FACTOR_0C, DEFAULT_COLD_DISCHARGE_FACTOR_0C
+                )
+            ),
+            capacity_factor_0c=float(
+                self._cfg.get(CONF_COLD_CAPACITY_FACTOR_0C, DEFAULT_COLD_CAPACITY_FACTOR_0C)
+            ),
         )
 
     def _build_controller_config(self) -> ControllerConfig:
@@ -853,8 +885,17 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             badges.append("🏠 Away Today (reduced load forecast)")
 
         temp_c = self.read_battery_temperature_c()
-        if temp_c is not None and temp_c < 15.0:
-            badges.append(f"❄️ Outdoor cold derating active ({temp_c:.1f}°C)")
+        cold_cfg = self._build_cold_derating_config()
+        if temp_c is not None and temp_c < cold_cfg.start_temp_c:
+            derated = apply_temperature_derating(self.battery, temp_c, cold_cfg)
+            badges.append(
+                f"❄️ Cold-weather derating active ({temp_c:.1f}°C): "
+                f"max charge throttled to {round(derated.max_charge_power_w)} W "
+                f"(from {round(self.battery.max_charge_power_w)} W), "
+                f"max discharge {round(derated.max_discharge_power_w)} W, "
+                f"effective capacity {derated.capacity_kwh:.2f} kWh "
+                f"(from {self.battery.capacity_kwh:.1f} kWh)"
+            )
 
         if badges:
             msg += "\n\n*" + " · ".join(badges) + "*"
@@ -1076,7 +1117,9 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             )
 
         # Apply optional LFP cold-weather BMS power & capacity derating (for outdoor batteries)
-        opt_battery = apply_temperature_derating(opt_battery, self.read_battery_temperature_c())
+        opt_battery = apply_temperature_derating(
+            opt_battery, self.read_battery_temperature_c(), self._build_cold_derating_config()
+        )
 
         opt_input = OptimizationInput(
             battery=opt_battery,
