@@ -10,6 +10,9 @@ build/
 
 # Disposable Docker HA sandbox runtime files
 dev/ha_config/.storage/
+dev/ha_config/.cache/
+dev/ha_config/.ha_run.lock
+dev/ha_config/blueprints/
 dev/ha_config/.cloud/
 dev/ha_config/.HA_VERSION
 dev/ha_config/home-assistant_v2.db*
