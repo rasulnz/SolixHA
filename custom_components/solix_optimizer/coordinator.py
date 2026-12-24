@@ -766,9 +766,11 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             pv_surplus_hist = max(0.0, pv_ac_for_savings - avg_load)
             hist_solar_ch = min(avg_ch, pv_surplus_hist) if avg_ch > 0 else 0.0
             hist_grid_ch = max(0.0, avg_ch - hist_solar_ch) if avg_ch > 0 else 0.0
-            self._today_history[self._bucket_start.isoformat()] = {
-                "start": self._bucket_start.isoformat(),
-                "end": (self._bucket_start + timedelta(minutes=15)).isoformat(),
+            bucket_local = dt_util.as_local(self._bucket_start)
+            bucket_key = bucket_local.isoformat()
+            self._today_history[bucket_key] = {
+                "start": bucket_key,
+                "end": (bucket_local + timedelta(minutes=15)).isoformat(),
                 "action": hist_action,
                 "charge_w": round(avg_ch),
                 "solar_charge_w": round(hist_solar_ch),
@@ -786,7 +788,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             }
 
         self._bucket_samples.clear()
-        self._bucket_start = now.replace(
+        self._bucket_start = dt_util.as_local(now).replace(
             minute=(now.minute // 15) * 15, second=0, microsecond=0
         )
 
@@ -809,29 +811,39 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         tariff_cfg: TariffConfig,
         now: datetime,
     ) -> None:
-        """Populate today's 00:00 -> Now slots with actual past prices (in RAM)."""
+        """Populate today's 00:00 -> Now slots with actual past prices (in RAM, local tz)."""
         all_slots = build_price_slots(
             buy_attributes=raw_buy_attrs,
             sell_attributes=raw_sell_attrs,
             tariff=tariff_cfg,
             now=None,  # Include past slots from earlier today
         )
-        today = now.date()
-        # Drop any stale entries from previous days
-        self._today_history = {
-            k: v
-            for k, v in self._today_history.items()
-            if k.startswith(today.isoformat())
-        }
+        now_local = dt_util.as_local(now)
+        today = now_local.date()
+        # Normalize existing keys to local tz and drop stale entries from previous days
+        normalized_history: dict[str, dict[str, Any]] = {}
+        for k, v in self._today_history.items():
+            try:
+                dt_local = dt_util.as_local(datetime.fromisoformat(k))
+            except ValueError:
+                continue
+            if dt_local.date() == today:
+                lk = dt_local.isoformat()
+                v["start"] = lk
+                normalized_history[lk] = v
+        self._today_history = normalized_history
+
         curr_soc = round(self._read_current_soc_pct(), 1)
         for s in all_slots:
-            if s.start.date() != today or s.end > now:
+            s_start = dt_util.as_local(s.start)
+            s_end = dt_util.as_local(s.end)
+            if s_start.date() != today or s_end > now_local:
                 continue
-            key = s.start.isoformat()
+            key = s_start.isoformat()
             if key not in self._today_history:
                 self._today_history[key] = {
                     "start": key,
-                    "end": s.end.isoformat(),
+                    "end": s_end.isoformat(),
                     "action": "idle",
                     "charge_w": 0,
                     "solar_charge_w": 0,
@@ -853,15 +865,30 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 self._today_history[key]["sell_price"] = round(s.sell_price, 5)
 
     def get_combined_chart_schedule(self) -> list[dict[str, Any]]:
-        """Return today's past slots (00:00 -> Now) + future LP schedule for charting."""
+        """Return today's past slots (00:00 -> Now) + future LP schedule sorted by epoch time."""
         future = self.data.to_schedule_attributes() if self.data is not None else []
-        first_future_start = future[0]["start"] if future else None
-        past = [
-            v
-            for k, v in sorted(self._today_history.items())
-            if first_future_start is None or k < first_future_start
-        ]
-        return past + future
+        by_ts: dict[float, dict[str, Any]] = {}
+
+        first_future_ts: float | None = None
+        for item in future:
+            try:
+                ts = datetime.fromisoformat(item["start"]).timestamp()
+            except (KeyError, ValueError):
+                continue
+            if first_future_ts is None or ts < first_future_ts:
+                first_future_ts = ts
+            by_ts[ts] = item
+
+        for item in self._today_history.values():
+            try:
+                ts = datetime.fromisoformat(item["start"]).timestamp()
+            except (KeyError, ValueError):
+                continue
+            if first_future_ts is not None and ts >= first_future_ts:
+                continue
+            by_ts[ts] = item
+
+        return [by_ts[ts] for ts in sorted(by_ts.keys())]
 
     def build_status_note(self) -> str:
         """Generate a plain-English summary of the current battery, solar, and grid state."""

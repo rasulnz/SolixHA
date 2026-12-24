@@ -484,6 +484,8 @@ def optimize_schedule(opt_input: OptimizationInput) -> OptimizationResult:
             u_plan[idx] = e_n - e_c
             e_c = e_n
 
+    min_export_mode_w = max(_POWER_EPS_W, 0.20 * bat.max_discharge_power_w)
+
     def _coarse_mode(idx: int, u_kwh: float) -> str:
         dt = dt_list[idx]
         if u_kwh > _EPS and (u_kwh / (eta_c * dt)) * 1000.0 >= _POWER_EPS_W:
@@ -492,7 +494,7 @@ def optimize_schedule(opt_input: OptimizationInput) -> OptimizationResult:
             dis_w = (-u_kwh * eta_d / dt) * 1000.0
             if dis_w >= _POWER_EPS_W:
                 home_need_w = max(0.0, net_load_kwh_list[idx] / dt * 1000.0)
-                if (dis_w - home_need_w) >= _POWER_EPS_W:
+                if (dis_w - home_need_w) >= min_export_mode_w:
                     return "export"
                 return "self_consumption"
         return "idle"

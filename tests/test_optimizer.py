@@ -581,6 +581,56 @@ def test_anti_chatter_bridges_tiny_15min_gap_between_export_slots() -> None:
     assert all(10.0 - 1e-4 <= s.soc_end_pct <= 100.0 + 1e-4 for s in smoothed.slots)
 
 
+def test_anti_chatter_smooths_partial_export_notch_between_full_export_blocks() -> None:
+    """15-min partial-export notch (~150 W) between 2500 W export blocks merges continuously."""
+    # Slot 1: 0.45 (export), Slot 2: 0.445 (tiny dip -> partial ~150W export!), Slots 3-5: 0.45 (export)
+    buy = [0.35, 0.48, 0.475, 0.48, 0.48, 0.48, 0.35, 0.35]
+    sell = [0.30, 0.45, 0.445, 0.45, 0.45, 0.45, 0.30, 0.30]
+    slots = _make_slots(buy, sell, dt_minutes=15)
+
+    # Energy covers 4 full 3kW slots + ~200W partial leftover in slot 2
+    raw = optimize_schedule(
+        OptimizationInput(
+            battery=BatteryConfig(
+                capacity_kwh=7.0,
+                max_discharge_power_w=3000.0,
+                degradation_cost_eur_kwh=0.04,
+                min_switch_gain_eur=0.0,
+                allow_grid_export=True,
+            ),
+            initial_soc_pct=58.5,
+            slots=slots,
+            load_forecast_w=[500.0] * 8,
+            solar_forecast_w=[0.0] * 8,
+            terminal_price_eur_kwh=0.20,
+        )
+    )
+    assert raw.slots[1].battery_to_grid_w > 2000.0
+    assert 0.0 < raw.slots[2].battery_to_grid_w < 600.0  # Tiny partial-export notch
+    assert raw.slots[3].battery_to_grid_w > 2000.0
+
+    smoothed = optimize_schedule(
+        OptimizationInput(
+            battery=BatteryConfig(
+                capacity_kwh=7.0,
+                max_discharge_power_w=3000.0,
+                degradation_cost_eur_kwh=0.04,
+                min_switch_gain_eur=0.015,
+                allow_grid_export=True,
+            ),
+            initial_soc_pct=58.5,
+            slots=slots,
+            load_forecast_w=[500.0] * 8,
+            solar_forecast_w=[0.0] * 8,
+            terminal_price_eur_kwh=0.20,
+        )
+    )
+    # Notch is gone: either slot 1 drops to self_consumption (making slots 2-5 continuous)
+    # or slot 2 fills to full export (making slots 1-4 continuous)
+    high_exports = [i for i, s in enumerate(smoothed.slots) if s.battery_to_grid_w >= 1000.0]
+    assert high_exports == list(range(high_exports[0], high_exports[-1] + 1))
+
+
 def test_empty_horizon_and_mismatched_lengths() -> None:
     """Handles empty slot list gracefully and rejects mismatched forecast lengths."""
     empty_res = optimize_schedule(
