@@ -1,6 +1,7 @@
 {
   "domain": "solix_optimizer",
   "name": "SolixFlow",
+  "categories": ["energy"],
   "codeowners": ["@rasulnz"],
   "config_flow": true,
   "dependencies": ["recorder"],
