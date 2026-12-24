@@ -64,18 +64,27 @@ def _build_apex_chart_pair(
     avg_sell_ent: str,
     axis_limit: int,
     day_label: str,
-    is_tomorrow: bool,
+    day_offset: int = 0,
 ) -> list[dict[str, Any]]:
-    """Build a fixed 24h Battery Plan + Dynamic Prices ApexCharts pair for Today or Tomorrow."""
-    span_cfg: dict[str, Any] = {"start": "day", "offset": "+1d"} if is_tomorrow else {"start": "day"}
-    now_cfg: dict[str, Any] = {"show": False} if is_tomorrow else {"show": True, "label": "Now"}
-    price_header_mode = "before_now" if not is_tomorrow else "raw"
+    """Build a fixed 24h Battery Plan + Dynamic Prices ApexCharts pair for any day offset."""
+    is_today = day_offset == 0
+    is_past = day_offset < 0
+    if day_offset > 0:
+        span_cfg: dict[str, Any] = {"start": "day", "offset": f"+{day_offset}d"}
+    elif day_offset < 0:
+        span_cfg = {"start": "day", "offset": f"{day_offset}d"}
+    else:
+        span_cfg = {"start": "day"}
+    now_cfg: dict[str, Any] = {"show": True, "label": "Now"} if is_today else {"show": False}
+    price_header_mode = "before_now" if is_today else "raw"
+    plan_noun = "History" if is_past else "Plan"
+    title_prefix = f"{day_label}'s" if day_label in ("Today", "Tomorrow", "Yesterday") else f"{day_label} —"
 
     battery_card: dict[str, Any] = {
         "type": "custom:apexcharts-card",
         "header": {
             "show": True,
-            "title": f"SolixFlow — {day_label}'s Battery Plan (4 States + SoC)",
+            "title": f"SolixFlow — {title_prefix} Battery {plan_noun} (4 States + SoC)",
             "show_states": True,
         },
         "graph_span": "24h",
@@ -196,11 +205,68 @@ def _build_apex_chart_pair(
         ],
     }
 
+    price_series: list[dict[str, Any]] = [
+        {
+            "entity": action_ent,
+            "name": "Current Buy Price (€/kWh)" if is_today else "Buy Price (€/kWh)",
+            "type": "area",
+            "curve": "stepline",
+            "yaxis_id": "price",
+            "color": "#e74c3c",
+            "opacity": 0.25,
+            "stroke_width": 2,
+            "float_precision": 5,
+            "show": {"in_header": price_header_mode},
+            "data_generator": (
+                "return (entity.attributes.schedule || [])"
+                ".map(s => [new Date(s.start).getTime(), s.buy_price]);"
+            ),
+        },
+        {
+            "entity": action_ent,
+            "name": "Current Sell / Feed-In (€/kWh)"
+            if is_today
+            else "Sell / Feed-In (€/kWh)",
+            "type": "line",
+            "curve": "stepline",
+            "yaxis_id": "price",
+            "color": "#1abc9c",
+            "stroke_width": 2,
+            "float_precision": 5,
+            "show": {"in_header": price_header_mode},
+            "data_generator": (
+                "return (entity.attributes.schedule || [])"
+                ".map(s => [new Date(s.start).getTime(), s.sell_price]);"
+            ),
+        },
+    ]
+    if not is_past:
+        price_series.extend(
+            [
+                {
+                    "entity": avg_buy_ent,
+                    "name": "Average Buy (€/kWh)",
+                    "yaxis_id": "price",
+                    "color": "#e67e22",
+                    "float_precision": 5,
+                    "show": {"in_header": "raw", "in_chart": False, "legend_value": False},
+                },
+                {
+                    "entity": avg_sell_ent,
+                    "name": "Average Sell (€/kWh)",
+                    "yaxis_id": "price",
+                    "color": "#16a085",
+                    "float_precision": 5,
+                    "show": {"in_header": "raw", "in_chart": False, "legend_value": False},
+                },
+            ]
+        )
+
     price_card: dict[str, Any] = {
         "type": "custom:apexcharts-card",
         "header": {
             "show": True,
-            "title": f"{day_label}'s Dynamic Electricity Prices (Buy vs. Sell)",
+            "title": f"{title_prefix} Dynamic Electricity Prices (Buy vs. Sell)",
             "show_states": True,
         },
         "graph_span": "24h",
@@ -222,57 +288,7 @@ def _build_apex_chart_pair(
                 "apex_config": {"title": {"text": "€/kWh"}},
             }
         ],
-        "series": [
-            {
-                "entity": action_ent,
-                "name": "Current Buy Price (€/kWh)" if not is_tomorrow else "Buy Price (€/kWh)",
-                "type": "area",
-                "curve": "stepline",
-                "yaxis_id": "price",
-                "color": "#e74c3c",
-                "opacity": 0.25,
-                "stroke_width": 2,
-                "float_precision": 5,
-                "show": {"in_header": price_header_mode},
-                "data_generator": (
-                    "return (entity.attributes.schedule || [])"
-                    ".map(s => [new Date(s.start).getTime(), s.buy_price]);"
-                ),
-            },
-            {
-                "entity": action_ent,
-                "name": "Current Sell / Feed-In (€/kWh)"
-                if not is_tomorrow
-                else "Sell / Feed-In (€/kWh)",
-                "type": "line",
-                "curve": "stepline",
-                "yaxis_id": "price",
-                "color": "#1abc9c",
-                "stroke_width": 2,
-                "float_precision": 5,
-                "show": {"in_header": price_header_mode},
-                "data_generator": (
-                    "return (entity.attributes.schedule || [])"
-                    ".map(s => [new Date(s.start).getTime(), s.sell_price]);"
-                ),
-            },
-            {
-                "entity": avg_buy_ent,
-                "name": "Average Buy (€/kWh)",
-                "yaxis_id": "price",
-                "color": "#e67e22",
-                "float_precision": 5,
-                "show": {"in_header": "raw", "in_chart": False, "legend_value": False},
-            },
-            {
-                "entity": avg_sell_ent,
-                "name": "Average Sell (€/kWh)",
-                "yaxis_id": "price",
-                "color": "#16a085",
-                "float_precision": 5,
-                "show": {"in_header": "raw", "in_chart": False, "legend_value": False},
-            },
-        ],
+        "series": price_series,
     }
     return [battery_card, price_card]
 
@@ -336,41 +352,119 @@ def build_dashboard_config(
     ]
 
     if use_apexcharts:
-        cards.append(
-            {
+        chart_day_ent = entity_map.get("chart_day")
+        chart_prev_ent = entity_map.get("chart_prev_day")
+        chart_today_ent = entity_map.get("chart_today")
+        chart_next_ent = entity_map.get("chart_next_day")
+
+        if chart_day_ent:
+            day_select_card: dict[str, Any] = {
                 "type": "entities",
-                "entities": [
+                "entities": [{"entity": chart_day_ent, "name": "Chart Day"}],
+            }
+            chart_nav: list[dict[str, Any]] = []
+            for ent_id, label, icon in (
+                (chart_prev_ent, "Previous", "mdi:chevron-left"),
+                (chart_today_ent, "Today", "mdi:calendar-today"),
+                (chart_next_ent, "Next", "mdi:chevron-right"),
+            ):
+                if ent_id:
+                    chart_nav.append(
+                        {
+                            "type": "button",
+                            "entity": ent_id,
+                            "name": label,
+                            "icon": icon,
+                            "icon_height": "14px",
+                            "show_state": False,
+                            "tap_action": {
+                                "action": "call-service",
+                                "service": "button.press",
+                                "target": {"entity_id": ent_id},
+                            },
+                        }
+                    )
+            if chart_nav:
+                # Place Chart Day dropdown (left half) and 3 compact nav buttons (right half)
+                # on a single row so button width & height match the half-width Euro Savings buttons.
+                cards.append(
                     {
-                        "entity": show_tomorrow_ent,
-                        "name": "View Tomorrow (OFF = Today, ON = Tomorrow)",
+                        "type": "horizontal-stack",
+                        "cards": [
+                            day_select_card,
+                            {"type": "horizontal-stack", "cards": chart_nav},
+                        ],
                     }
-                ],
-            }
-        )
-        cards.append(
-            {
-                "type": "conditional",
-                "conditions": [{"condition": "state", "entity": show_tomorrow_ent, "state": "off"}],
-                "card": {
-                    "type": "vertical-stack",
-                    "cards": _build_apex_chart_pair(
-                        action_ent, avg_buy_ent, avg_sell_ent, axis_limit, "Today", False
-                    ),
-                },
-            }
-        )
-        cards.append(
-            {
-                "type": "conditional",
-                "conditions": [{"condition": "state", "entity": show_tomorrow_ent, "state": "on"}],
-                "card": {
-                    "type": "vertical-stack",
-                    "cards": _build_apex_chart_pair(
-                        action_ent, avg_buy_ent, avg_sell_ent, axis_limit, "Tomorrow", True
-                    ),
-                },
-            }
-        )
+                )
+            else:
+                cards.append(day_select_card)
+
+            day_specs = [
+                ("Tomorrow", 1),
+                ("Today", 0),
+                ("Yesterday", -1),
+                ("2 days ago", -2),
+                ("3 days ago", -3),
+                ("4 days ago", -4),
+                ("5 days ago", -5),
+                ("6 days ago", -6),
+                ("7 days ago", -7),
+            ]
+            for label, offset in day_specs:
+                cards.append(
+                    {
+                        "type": "conditional",
+                        "conditions": [
+                            {"condition": "state", "entity": chart_day_ent, "state": label}
+                        ],
+                        "card": {
+                            "type": "vertical-stack",
+                            "cards": _build_apex_chart_pair(
+                                action_ent, avg_buy_ent, avg_sell_ent, axis_limit, label, offset
+                            ),
+                        },
+                    }
+                )
+        else:
+            cards.append(
+                {
+                    "type": "entities",
+                    "entities": [
+                        {
+                            "entity": show_tomorrow_ent,
+                            "name": "View Tomorrow (OFF = Today, ON = Tomorrow)",
+                        }
+                    ],
+                }
+            )
+            cards.append(
+                {
+                    "type": "conditional",
+                    "conditions": [
+                        {"condition": "state", "entity": show_tomorrow_ent, "state": "off"}
+                    ],
+                    "card": {
+                        "type": "vertical-stack",
+                        "cards": _build_apex_chart_pair(
+                            action_ent, avg_buy_ent, avg_sell_ent, axis_limit, "Today", 0
+                        ),
+                    },
+                }
+            )
+            cards.append(
+                {
+                    "type": "conditional",
+                    "conditions": [
+                        {"condition": "state", "entity": show_tomorrow_ent, "state": "on"}
+                    ],
+                    "card": {
+                        "type": "vertical-stack",
+                        "cards": _build_apex_chart_pair(
+                            action_ent, avg_buy_ent, avg_sell_ent, axis_limit, "Tomorrow", 1
+                        ),
+                    },
+                }
+            )
     else:
         cards.append(
             {

@@ -86,3 +86,33 @@ def test_dashboard_config_fallback_without_apexcharts() -> None:
     stack_cards = cfg["views"][0]["sections"][0]["cards"][0]["cards"]
     assert stack_cards[3]["type"] == "markdown"
     assert "sensor.solix_action" in stack_cards[3]["content"]
+
+
+def test_dashboard_config_with_7day_chart_browser() -> None:
+    """Renders Chart Day selector, compact Prev/Today/Next buttons, and -7d..+1d conditional views."""
+    ent_map = {
+        "action": "sensor.solixflow_optimizer_action",
+        "chart_day": "select.solixflow_chart_day",
+        "chart_prev_day": "button.solixflow_chart_previous_day",
+        "chart_today": "button.solixflow_chart_today",
+        "chart_next_day": "button.solixflow_chart_next_day",
+    }
+    cfg = build_dashboard_config(ent_map, hard_max_power_w=3500.0, use_apexcharts=True)
+    stack_cards = cfg["views"][0]["sections"][0]["cards"][0]["cards"]
+    # Index 3 = single-row horizontal-stack (Chart Day select left + 3 compact nav buttons right)
+    nav_row = stack_cards[3]
+    assert nav_row["type"] == "horizontal-stack"
+    assert nav_row["cards"][0]["type"] == "entities"
+    assert nav_row["cards"][0]["entities"][0]["entity"] == ent_map["chart_day"]
+    nav_btns = nav_row["cards"][1]["cards"]
+    assert len(nav_btns) == 3
+    assert all(b["icon_height"] == "14px" for b in nav_btns)
+    # Indices 4..12 = 9 conditional day views (Tomorrow, Today, Yesterday, 2..7 days ago)
+    day_conds = stack_cards[4:]
+    assert len(day_conds) == 9
+    assert day_conds[0]["conditions"][0]["state"] == "Tomorrow"
+    assert day_conds[1]["conditions"][0]["state"] == "Today"
+    assert day_conds[2]["conditions"][0]["state"] == "Yesterday"
+    assert day_conds[2]["card"]["cards"][0]["span"]["offset"] == "-1d"
+    assert day_conds[8]["conditions"][0]["state"] == "7 days ago"
+    assert day_conds[8]["card"]["cards"][0]["span"]["offset"] == "-7d"

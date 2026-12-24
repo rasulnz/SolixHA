@@ -289,19 +289,27 @@ class HabitForecaster:
         duration_min = max(1, int(round((slot_end - slot_start).total_seconds() / 60.0)))
         n_sub = max(1, duration_min // 15)
 
+        # Align slot timestamp to local timezone (matching `now`) so 7-day habits and
+        # daily event windows (e.g. 17:00-20:00) always use local wall-clock time, not UTC.
+        slot_local = (
+            slot_start.astimezone(now.tzinfo)
+            if (now is not None and now.tzinfo is not None and slot_start.tzinfo is not None)
+            else slot_start
+        )
+
         # Average baseline across constituent 15-min sub-slots
         sub_vals: list[float] = []
-        base_minutes = slot_start.hour * 60 + slot_start.minute
+        base_minutes = slot_local.hour * 60 + slot_local.minute
         for k in range(n_sub):
             total_min = (base_minutes + k * 15) % (24 * 60)
-            sub_dt = slot_start.replace(hour=total_min // 60, minute=total_min % 60, second=0)
+            sub_dt = slot_local.replace(hour=total_min // 60, minute=total_min % 60, second=0)
             sub_vals.append(self.predict_slot_baseline(sub_dt))
         baseline_w = sum(sub_vals) / len(sub_vals)
 
         # Short-term nowcast blending if current_load_w and now are provided
         pred_w = baseline_w
         if now is not None and current_load_w is not None:
-            lead_hours = max(0.0, (slot_start - now).total_seconds() / 3600.0)
+            lead_hours = max(0.0, (slot_local - now).total_seconds() / 3600.0)
             if lead_hours < 4.0:
                 w_now = DEFAULT_NOWCAST_WEIGHT_0 * math.exp(
                     -lead_hours / DEFAULT_NOWCAST_TAU_HOURS
@@ -310,13 +318,14 @@ class HabitForecaster:
 
         # Apply active event modifiers (today-only by default, or all_days for Vacation Mode)
         if active_modifiers:
-            is_today = now is None or (slot_start.date() == now.date())
+            is_today = now is None or (slot_local.date() == now.date())
             for mod in active_modifiers:
-                if (mod.all_days or is_today) and _modifier_applies_to_hour(mod, slot_start.hour):
+                if (mod.all_days or is_today) and _modifier_applies_to_hour(mod, slot_local.hour):
                     if mod.override_w is not None:
                         pred_w = float(mod.override_w)
                     else:
-                        pred_w = pred_w * mod.scale_factor + mod.delta_w
+                        floor_w = min(pred_w, max(0.0, float(mod.min_load_w)))
+                        pred_w = max(floor_w, pred_w * mod.scale_factor + mod.delta_w)
 
         return max(0.0, pred_w)
 

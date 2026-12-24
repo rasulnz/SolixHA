@@ -179,3 +179,40 @@ def test_habit_window_weeks_and_serialization_roundtrip() -> None:
     assert fc2.is_bootstrapped is True
     assert fc2.total_observations == 1
     assert fc2.predict_slot_baseline(dt) == pytest.approx(fc.predict_slot_baseline(dt))
+
+
+def test_no_cooking_modifier_respects_baseload_floor_and_local_timezone() -> None:
+    """No Cooking Tonight keeps >= min_load_w baseload and aligns 17:00-20:00 to local time."""
+    from datetime import timezone
+
+    cet = timezone(timedelta(hours=1))
+    fc = HabitForecaster()
+    mod = LoadModifier(
+        name="no_cooking_tonight",
+        active=True,
+        start_hour=17,
+        end_hour=20,
+        delta_w=-500.0,
+        min_load_w=200.0,
+        pause_habit_learning=True,
+    )
+    now_cet = datetime(2026, 12, 24, 12, 0, tzinfo=cet)
+    # 16:00 UTC == 17:00 CET -> INSIDE 17:00-20:00 local window -> floored at 200 W (never 0 W!)
+    slot_17_cet_in_utc = datetime(2026, 12, 24, 16, 0, tzinfo=UTC)
+    pred_17 = fc.forecast_interval(
+        slot_17_cet_in_utc,
+        slot_17_cet_in_utc + timedelta(minutes=15),
+        now=now_cet,
+        active_modifiers=[mod],
+    )
+    assert pred_17 == pytest.approx(200.0)
+
+    # 19:00 UTC == 20:00 CET -> OUTSIDE 17:00-20:00 local window -> full 450 W baseline
+    slot_20_cet_in_utc = datetime(2026, 12, 24, 19, 0, tzinfo=UTC)
+    pred_20 = fc.forecast_interval(
+        slot_20_cet_in_utc,
+        slot_20_cet_in_utc + timedelta(minutes=15),
+        now=now_cet,
+        active_modifiers=[mod],
+    )
+    assert pred_20 == pytest.approx(450.0)

@@ -88,6 +88,16 @@ class SolixActionSensor(_BaseSolixSensor):
     def __init__(self, coordinator: SolixOptimizerCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator, entry, "action", "Optimizer Action")
 
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.coordinator.register_chart_day_listener(self._handle_chart_day_update)
+        )
+
+    @callback
+    def _handle_chart_day_update(self) -> None:
+        self.async_write_ha_state()
+
     @property
     def native_value(self) -> str:
         if self.coordinator.data is None:

@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +42,7 @@ from .backup import (
 )
 from .const import (
     ACTION_IDLE,
+    CHART_HISTORY_RETENTION_DAYS,
     CONF_ALLOW_GRID_EXPORT,
     CONF_APPLY_VAT_TO_SELL,
     CONF_AWAY_SCALE_FACTOR,
@@ -140,6 +141,7 @@ from .const import (
     PV_COUPLING_AC,
     RECONSTRUCTED_LOAD_PUBLISH_INTERVAL_SECONDS,
     RECONSTRUCTED_LOAD_PUBLISH_MIN_DELTA_W,
+    STORAGE_KEY_CHART_HISTORY,
     STORAGE_KEY_HABITS,
     STORAGE_KEY_SAVINGS,
     STORAGE_SAVE_DELAY_SECONDS,
@@ -221,22 +223,27 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self._savings_store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{STORAGE_KEY_SAVINGS}_{entry.entry_id}"
         )
+        self._history_store: Store[dict[str, Any]] = Store(
+            hass, STORAGE_VERSION, f"{STORAGE_KEY_CHART_HISTORY}_{entry.entry_id}"
+        )
 
         # Runtime one-shot daily event toggles (auto-reset at midnight)
         self.no_cooking_tonight: bool = False
         self.away_today: bool = False
         # Persistent Vacation Mode (stays ON until manually cancelled; survives midnight & reboots)
         self.vacation_mode: bool = False
-        # Dashboard UI toggle: False = Today (24h), True = Tomorrow (24h)
+        # Dashboard UI chart day browser: +1 = Tomorrow, 0 = Today, -1..-7 = Past days
         self.show_tomorrow: bool = False
+        self.chart_day_offset: int = 0
         # In-RAM Euro Savings browser state (never written to SD card)
         self.savings_browse_period: str = "day"  # day | week | month | year
         self.savings_browse_offset: int = 0  # 0 = current, 1 = previous, ...
 
-        # In-RAM 15-min telemetry accumulator (never written to SD card)
+        # In-RAM 15-min telemetry accumulator & 7-day persisted chart history
         self._bucket_start: datetime | None = None
         self._bucket_samples: list[LoadBreakdown] = []
-        self._today_history: dict[str, dict[str, Any]] = {}
+        self._chart_history: dict[str, dict[str, dict[str, Any]]] = {}
+        self._chart_history_dirty: bool = False
         self._cached_price_slots: list[Any] = []
         self._cached_solar_forecast_w: list[float] = []
         self._latest_breakdown: LoadBreakdown | None = None
@@ -251,6 +258,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self._unsubs: list[CALLBACK_TYPE] = []
         self._load_listeners: list[Callable[[], None]] = []
         self._savings_browser_listeners: list[Callable[[], None]] = []
+        self._chart_day_listeners: list[Callable[[], None]] = []
 
     def _build_battery_config(self) -> BatteryConfig:
         return BatteryConfig(
@@ -372,6 +380,9 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 )
             ]
 
+        baseload_w = float(
+            self._cfg.get(CONF_VACATION_BASELOAD_W, DEFAULT_VACATION_BASELOAD_W)
+        )
         mods: list[LoadModifier] = []
         if self.no_cooking_tonight:
             mods.append(
@@ -392,6 +403,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                         )
                     ),
                     scale_factor=1.0,
+                    min_load_w=max(200.0, baseload_w),
                     pause_habit_learning=True,
                 )
             )
@@ -406,6 +418,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                     scale_factor=float(
                         self._cfg.get(CONF_AWAY_SCALE_FACTOR, DEFAULT_AWAY_SCALE_FACTOR)
                     ),
+                    min_load_w=baseload_w,
                     pause_habit_learning=True,
                 )
             )
@@ -458,6 +471,134 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             self.savings_browse_offset = 0
             self._notify_savings_browser()
 
+    # ------------------------------------------------------------------
+    # 7-Day Chart History Browser (RAM navigation + 3h deferred .storage)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def chart_day_label_for_offset(offset: int) -> str:
+        """Convert integer day offset (+1..0..-7) to UI label."""
+        if offset == 1:
+            return "Tomorrow"
+        if offset == 0:
+            return "Today"
+        if offset == -1:
+            return "Yesterday"
+        return f"{abs(offset)} days ago"
+
+    @staticmethod
+    def chart_day_offset_for_label(label: str) -> int:
+        """Parse UI label ('Tomorrow', 'Today', 'Yesterday', '2 days ago') to day offset."""
+        clean = label.strip().lower()
+        if clean == "tomorrow":
+            return 1
+        if clean == "today":
+            return 0
+        if clean == "yesterday":
+            return -1
+        if clean.endswith(" days ago"):
+            try:
+                n = int(clean.split()[0])
+                if 2 <= n <= CHART_HISTORY_RETENTION_DAYS:
+                    return -n
+            except ValueError:
+                pass
+        return 0
+
+    def register_chart_day_listener(self, cb: Callable[[], None]) -> CALLBACK_TYPE:
+        """Subscribe to instant in-RAM Chart Day navigation updates."""
+        self._chart_day_listeners.append(cb)
+
+        def _unsub() -> None:
+            if cb in self._chart_day_listeners:
+                self._chart_day_listeners.remove(cb)
+
+        return _unsub
+
+    def _notify_chart_day(self) -> None:
+        for cb in list(self._chart_day_listeners):
+            cb()
+
+    def min_chart_day_offset(self, ref_date: date | None = None) -> int:
+        """Earliest past day offset (-1..-7) that actually has recorded chart history, or 0."""
+        today = ref_date or dt_util.now().date()
+        min_off = 0
+        for d_off in range(1, CHART_HISTORY_RETENTION_DAYS + 1):
+            day_str = (today - timedelta(days=d_off)).isoformat()
+            if self._chart_history.get(day_str):
+                min_off = -d_off
+        return min_off
+
+    def available_chart_day_options(self, ref_date: date | None = None) -> list[str]:
+        """Return selectable chart days: Tomorrow, Today, plus past days with data (up to 7d)."""
+        today = ref_date or dt_util.now().date()
+        opts = ["Tomorrow", "Today"]
+        for d_off in range(1, CHART_HISTORY_RETENTION_DAYS + 1):
+            day_str = (today - timedelta(days=d_off)).isoformat()
+            if self._chart_history.get(day_str):
+                opts.append(self.chart_day_label_for_offset(-d_off))
+        return opts
+
+    def set_chart_day_offset(self, offset: int) -> None:
+        """Set active chart day (+1=Tomorrow, 0=Today, -1..-7=past days with data)."""
+        min_off = self.min_chart_day_offset()
+        clamped = max(min_off, min(1, int(offset)))
+        if clamped != self.chart_day_offset:
+            self.chart_day_offset = clamped
+            self.show_tomorrow = clamped == 1
+            self._notify_chart_day()
+
+    def step_chart_day_offset(self, delta: int) -> None:
+        """Step chart day backward (-1) or forward (+1), skipping empty past days."""
+        today = dt_util.now().date()
+        valid_offsets = [1, 0] + [
+            -d
+            for d in range(1, CHART_HISTORY_RETENTION_DAYS + 1)
+            if self._chart_history.get((today - timedelta(days=d)).isoformat())
+        ]
+        if self.chart_day_offset not in valid_offsets:
+            self.set_chart_day_offset(0)
+            return
+        idx = valid_offsets.index(self.chart_day_offset)
+        # valid_offsets is descending (+1, 0, -1, ...): delta < 0 means older (idx + 1)
+        new_idx = max(0, min(len(valid_offsets) - 1, idx - int(delta)))
+        self.set_chart_day_offset(valid_offsets[new_idx])
+
+    def _prune_chart_history(self, today: date) -> None:
+        """Keep only today and the last CHART_HISTORY_RETENTION_DAYS (7) days."""
+        cutoff = today - timedelta(days=CHART_HISTORY_RETENTION_DAYS)
+        stale = []
+        for day_str in self._chart_history:
+            try:
+                d = date.fromisoformat(day_str)
+            except ValueError:
+                stale.append(day_str)
+                continue
+            if d < cutoff or d > today:
+                stale.append(day_str)
+        for k in stale:
+            del self._chart_history[k]
+
+    def _export_chart_history_dict(self) -> dict[str, Any]:
+        return {"days": self._chart_history}
+
+    def _load_chart_history_dict(self, data: dict[str, Any], today: date) -> None:
+        days_raw = data.get("days", {}) if isinstance(data, dict) else {}
+        if not isinstance(days_raw, dict):
+            return
+        parsed: dict[str, dict[str, dict[str, Any]]] = {}
+        for day_str, slots_map in days_raw.items():
+            try:
+                date.fromisoformat(str(day_str))
+            except ValueError:
+                continue
+            if isinstance(slots_map, dict):
+                parsed[str(day_str)] = {
+                    str(k): v for k, v in slots_map.items() if isinstance(v, dict)
+                }
+        self._chart_history = parsed
+        self._prune_chart_history(today)
+        self._chart_history_dirty = False
+
     async def async_initialize(self) -> None:
         """Load persisted .storage/ data, bootstrap if cold start, and register timers."""
         habits_data = await self._habit_store.async_load()
@@ -473,6 +614,10 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 self.savings.load_dict(savings_data)
             except ValueError as err:
                 _LOGGER.warning("Ignoring corrupt savings store: %s", err)
+
+        history_data = await self._history_store.async_load()
+        if isinstance(history_data, dict):
+            self._load_chart_history_dict(history_data, dt_util.now().date())
 
         # Cold-start Recorder bootstrap (runs once, non-blocking)
         if not self.forecaster.is_bootstrapped and self.forecaster.total_observations == 0:
@@ -570,12 +715,22 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 self.savings.to_dict, STORAGE_SAVE_DELAY_SECONDS
             )
             self.savings.mark_saved()
+        if self._chart_history_dirty:
+            self._history_store.async_delay_save(
+                self._export_chart_history_dict, STORAGE_SAVE_DELAY_SECONDS
+            )
+            self._chart_history_dirty = False
 
-    async def _async_flush_stores_now(self) -> None:
-        await self._habit_store.async_save(self.forecaster.to_dict())
-        self.forecaster.mark_saved()
-        await self._savings_store.async_save(self.savings.to_dict())
-        self.savings.mark_saved()
+    async def _async_flush_stores_now(self, force: bool = False) -> None:
+        if force or self.forecaster.is_dirty:
+            await self._habit_store.async_save(self.forecaster.to_dict())
+            self.forecaster.mark_saved()
+        if force or self.savings.is_dirty:
+            await self._savings_store.async_save(self.savings.to_dict())
+            self.savings.mark_saved()
+        if force or self._chart_history_dirty:
+            await self._history_store.async_save(self._export_chart_history_dict())
+            self._chart_history_dirty = False
 
     # ------------------------------------------------------------------
     # Telemetry reading & Gross Load Reconstruction
@@ -767,12 +922,12 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             hist_solar_ch = min(avg_ch, pv_surplus_hist) if avg_ch > 0 else 0.0
             hist_grid_ch = max(0.0, avg_ch - hist_solar_ch) if avg_ch > 0 else 0.0
             bucket_local = dt_util.as_local(self._bucket_start)
+            bucket_day = bucket_local.date().isoformat()
             bucket_key = bucket_local.isoformat()
-            self._today_history[bucket_key] = {
+            day_map = self._chart_history.setdefault(bucket_day, {})
+            day_map[bucket_key] = {
                 "start": bucket_key,
-                "end": (bucket_local + timedelta(minutes=15)).isoformat(),
                 "action": hist_action,
-                "charge_w": round(avg_ch),
                 "solar_charge_w": round(hist_solar_ch),
                 "grid_charge_w": round(hist_grid_ch),
                 "self_consumption_w": round(-batt_to_home) if batt_to_home > 0 else 0,
@@ -783,9 +938,10 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 "soc_pct": round(self._read_current_soc_pct(), 1),
                 "buy_price": round(self._last_slot_buy_price, 5),
                 "sell_price": round(self._last_slot_sell_price, 5),
-                "load_w": round(avg_load),
-                "solar_w": round(avg_pv),
             }
+            self._prune_chart_history(bucket_local.date())
+            self._chart_history_dirty = True
+            self._schedule_deferred_save()
 
         self._bucket_samples.clear()
         self._bucket_start = dt_util.as_local(now).replace(
@@ -794,12 +950,14 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
         await self.async_request_refresh()
 
-    async def _handle_midnight_reset(self, _now: datetime) -> None:
-        """Auto-reset one-shot daily event toggles and clear previous day's chart history."""
+    async def _handle_midnight_reset(self, now: datetime) -> None:
+        """Auto-reset one-shot daily event toggles and prune >7-day chart history."""
         changed = self.no_cooking_tonight or self.away_today
         self.no_cooking_tonight = False
         self.away_today = False
-        self._today_history.clear()
+        self._prune_chart_history(dt_util.as_local(now).date())
+        self._chart_history_dirty = True
+        self._schedule_deferred_save()
         if changed:
             _LOGGER.info("Auto-reset daily event toggles at midnight")
             await self.async_request_refresh()
@@ -811,7 +969,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         tariff_cfg: TariffConfig,
         now: datetime,
     ) -> None:
-        """Populate today's 00:00 -> Now slots with actual past prices (in RAM, local tz)."""
+        """Populate today's 00:00 -> Now slots with actual past prices (in local tz)."""
         all_slots = build_price_slots(
             buy_attributes=raw_buy_attrs,
             sell_attributes=raw_sell_attrs,
@@ -820,9 +978,12 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         )
         now_local = dt_util.as_local(now)
         today = now_local.date()
-        # Normalize existing keys to local tz and drop stale entries from previous days
-        normalized_history: dict[str, dict[str, Any]] = {}
-        for k, v in self._today_history.items():
+        today_str = today.isoformat()
+        self._prune_chart_history(today)
+
+        # Normalize today's existing keys to local tz
+        day_map: dict[str, dict[str, Any]] = {}
+        for k, v in self._chart_history.get(today_str, {}).items():
             try:
                 dt_local = dt_util.as_local(datetime.fromisoformat(k))
             except ValueError:
@@ -830,8 +991,8 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             if dt_local.date() == today:
                 lk = dt_local.isoformat()
                 v["start"] = lk
-                normalized_history[lk] = v
-        self._today_history = normalized_history
+                day_map[lk] = v
+        self._chart_history[today_str] = day_map
 
         curr_soc = round(self._read_current_soc_pct(), 1)
         for s in all_slots:
@@ -840,12 +1001,10 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             if s_start.date() != today or s_end > now_local:
                 continue
             key = s_start.isoformat()
-            if key not in self._today_history:
-                self._today_history[key] = {
+            if key not in day_map:
+                day_map[key] = {
                     "start": key,
-                    "end": s_end.isoformat(),
                     "action": "idle",
-                    "charge_w": 0,
                     "solar_charge_w": 0,
                     "grid_charge_w": 0,
                     "self_consumption_w": 0,
@@ -856,16 +1015,27 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                     "soc_pct": curr_soc,
                     "buy_price": round(s.buy_price, 5),
                     "sell_price": round(s.sell_price, 5),
-                    "load_w": 0,
-                    "solar_w": 0,
                 }
             else:
                 # Keep actual recorded battery telemetry, refresh exact prices
-                self._today_history[key]["buy_price"] = round(s.buy_price, 5)
-                self._today_history[key]["sell_price"] = round(s.sell_price, 5)
+                day_map[key]["buy_price"] = round(s.buy_price, 5)
+                day_map[key]["sell_price"] = round(s.sell_price, 5)
 
     def get_combined_chart_schedule(self) -> list[dict[str, Any]]:
-        """Return today's past slots (00:00 -> Now) + future LP schedule sorted by epoch time."""
+        """Return chart slots for the active day (Today/Tomorrow OR selected past day -1..-7)."""
+        today = dt_util.now().date()
+        if self.chart_day_offset < 0:
+            target_day = (today + timedelta(days=self.chart_day_offset)).isoformat()
+            day_map = self._chart_history.get(target_day, {})
+            by_ts_past: dict[float, dict[str, Any]] = {}
+            for item in day_map.values():
+                try:
+                    ts = datetime.fromisoformat(item["start"]).timestamp()
+                except (KeyError, ValueError):
+                    continue
+                by_ts_past[ts] = item
+            return [by_ts_past[ts] for ts in sorted(by_ts_past.keys())]
+
         future = self.data.to_schedule_attributes() if self.data is not None else []
         by_ts: dict[float, dict[str, Any]] = {}
 
@@ -879,7 +1049,8 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 first_future_ts = ts
             by_ts[ts] = item
 
-        for item in self._today_history.values():
+        today_map = self._chart_history.get(today.isoformat(), {})
+        for item in today_map.values():
             try:
                 ts = datetime.fromisoformat(item["start"]).timestamp()
             except (KeyError, ValueError):
@@ -1418,7 +1589,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             payload = await self.hass.async_add_executor_job(read_backup_file, path_obj)
 
         stats = validate_and_restore_backup(payload, self.forecaster, self.savings)
-        await self._async_flush_stores_now()
+        await self._async_flush_stores_now(force=True)
         await self.async_request_refresh()
         return stats
 
@@ -1457,7 +1628,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         await self._async_fast_reoptimize()
 
     def set_show_tomorrow(self, enabled: bool) -> None:
-        self.show_tomorrow = bool(enabled)
+        self.set_chart_day_offset(1 if enabled else 0)
 
     async def async_set_battery_param(self, **kwargs: Any) -> None:
         """Update runtime battery parameters (clamped to connection-group guardrails)."""

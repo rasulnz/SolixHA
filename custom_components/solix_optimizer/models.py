@@ -313,6 +313,7 @@ class LoadModifier:
     end_hour: int
     delta_w: float = 0.0  # Additive wattage shift (negative = reduction, positive = extra load)
     scale_factor: float = 1.0  # Multiplicative scale (e.g. 0.40 for Away Today)
+    min_load_w: float = 0.0  # Minimum baseload floor (W) when reducing load
     override_w: float | None = None  # If set, replaces forecast with flat wattage (e.g. Vacation)
     all_days: bool = False  # True for multi-day Vacation Mode; False for today-only toggles
     pause_habit_learning: bool = True
