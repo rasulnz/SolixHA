@@ -76,7 +76,9 @@ def _build_apex_chart_pair(
     else:
         span_cfg = {"start": "day"}
     now_cfg: dict[str, Any] = {"show": True, "label": "Now"} if is_today else {"show": False}
-    price_header_mode = "before_now" if is_today else "raw"
+    # Use "before_now" on Today (shows live Now value) and boolean True on Tomorrow/Past days
+    # (shows computed numeric value from data_generator instead of "raw" string state "idle" -> N/A).
+    price_header_mode: str | bool = "before_now" if is_today else True
     plan_noun = "History" if is_past else "Plan"
     title_prefix = f"{day_label}'s" if day_label in ("Today", "Tomorrow", "Yesterday") else f"{day_label} —"
 

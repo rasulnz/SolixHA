@@ -111,8 +111,14 @@ def test_dashboard_config_with_7day_chart_browser() -> None:
     day_conds = stack_cards[4:]
     assert len(day_conds) == 9
     assert day_conds[0]["conditions"][0]["state"] == "Tomorrow"
+    # Tomorrow & Past days must use boolean True (not "raw") for data_generator series so headers never show N/A
+    tmr_bat_series = day_conds[0]["card"]["cards"][0]["series"]
+    assert all(s["show"]["in_header"] is True for s in tmr_bat_series)
+    today_bat_series = day_conds[1]["card"]["cards"][0]["series"]
+    assert all(s["show"]["in_header"] == "before_now" for s in today_bat_series)
     assert day_conds[1]["conditions"][0]["state"] == "Today"
     assert day_conds[2]["conditions"][0]["state"] == "Yesterday"
     assert day_conds[2]["card"]["cards"][0]["span"]["offset"] == "-1d"
+    assert all(s["show"]["in_header"] is True for s in day_conds[2]["card"]["cards"][0]["series"])
     assert day_conds[8]["conditions"][0]["state"] == "7 days ago"
     assert day_conds[8]["card"]["cards"][0]["span"]["offset"] == "-7d"

@@ -655,3 +655,40 @@ def test_empty_horizon_and_mismatched_lengths() -> None:
                 solar_forecast_w=[0.0, 0.0],
             )
         )
+
+
+def test_day_boundary_soc_continuity_and_tomorrow_charging_spread() -> None:
+    """Enforces exact day[n].soc_end_pct == day[n+1].soc_start_pct across midnight."""
+    # 48h at 15-min resolution (96 slots Today + 96 slots Tomorrow)
+    # Day 1: mild evening drain ending around ~70% SoC; Day 2: cheap overnight (0.14) vs evening peak (0.36)
+    day1_buy = [0.26] * 68 + [0.34] * 16 + [0.24] * 12
+    day2_buy = [0.14] * 24 + [0.26] * 44 + [0.36] * 16 + [0.24] * 12
+    buy = day1_buy + day2_buy
+    sell = [p - 0.04 for p in buy]
+    slots = _make_slots(buy, sell, dt_minutes=15)
+    loads = [400.0] * 192
+    solars = [0.0] * 192
+
+    res = optimize_schedule(
+        OptimizationInput(
+            battery=BatteryConfig(
+                capacity_kwh=7.0,
+                min_soc_pct=5.0,
+                degradation_cost_eur_kwh=0.04,
+                min_switch_gain_eur=0.015,
+            ),
+            initial_soc_pct=100.0,
+            slots=slots,
+            load_forecast_w=loads,
+            solar_forecast_w=solars,
+        )
+    )
+    today_last = res.slots[95]
+    tomorrow_first = res.slots[96]
+    # Strict midnight handoff continuity (no fallback to live 100% SoC)
+    assert today_last.soc_end_pct == pytest.approx(tomorrow_first.soc_start_pct, abs=1e-6)
+    # Every consecutive slot across the entire 48h horizon maintains exact SoC continuity
+    for i in range(len(res.slots) - 1):
+        assert res.slots[i].soc_end_pct == pytest.approx(res.slots[i + 1].soc_start_pct, abs=1e-6)
+    # Profitable overnight spread (0.14 -> 0.36 = €0.22/kWh) triggers Grid Charge on Tomorrow
+    assert any(s.action == ACTION_CHARGE for s in res.slots[96:120])

@@ -146,7 +146,7 @@
               "max_power_per_unit_w": "Safety ceiling per single 16A AC circuit (default 3,500 W).",
               "round_trip_efficiency": "Typical AC-to-AC efficiency is 0.88 (88%).",
               "max_soc_pct": "Maximum charge target (default 100%).",
-              "degradation_cost_eur_kwh": "Wear cost per kWh cycled (default €0.04/kWh). Prevents cycling for tiny spreads.",
+              "degradation_cost_eur_kwh": "Wear cost per kWh charged/discharged (default €0.04/kWh = €0.08 round-trip). Lower to €0.02 if you want grid charging on smaller daily price spreads.",
               "min_profit_margin_eur_kwh": "Optional extra arbitrage margin hurdle (€/kWh).",
               "min_switch_gain_eur": "Suppresses isolated 15-minute Idle↔Active mode flips worth less than this amount (default €0.015) to reduce inverter relay wear and wake-up losses. Set 0 to disable.",
               "habit_window_weeks": "Default 4 weeks (28 days): ~60% weight from the last 4 occurrences of each weekday — smooths weekly noise while adapting to Dutch seasons.",
