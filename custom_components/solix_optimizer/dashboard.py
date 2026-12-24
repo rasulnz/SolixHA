@@ -482,7 +482,7 @@ def build_dashboard_config(
                     "{% elif s.action == 'self_consumption' %}🔵 Self-Cons"
                     "{% else %}⚪ Idle{% endif %} | "
                     "{{ s.target_w }} W | {{ s.soc_pct }}% | "
-                    "{{ '%.2f'|format(s.buy_price) }} | {{ '%.2f'|format(s.sell_price) }} |\n"
+                    "{{ '%.4f'|format(s.buy_price) }} | {{ '%.4f'|format(s.sell_price) }} |\n"
                     "{% endfor %}"
                 ),
             }

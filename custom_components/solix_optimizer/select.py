@@ -6,7 +6,6 @@ from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import SolixOptimizerCoordinator, build_device_info
@@ -52,14 +51,14 @@ class SolixSavingsPeriodSelect(SelectEntity):
         self.async_write_ha_state()
 
 
-class SolixChartDaySelect(CoordinatorEntity[SolixOptimizerCoordinator], SelectEntity):
+class SolixChartDaySelect(SelectEntity):
     """RAM-only selector for browsing Battery Plan & Price charts (Tomorrow / Today / past 7d)."""
 
     _attr_has_entity_name = True
     _attr_icon = "mdi:calendar-clock"
 
     def __init__(self, coordinator: SolixOptimizerCoordinator, entry: ConfigEntry) -> None:
-        super().__init__(coordinator)
+        self.coordinator = coordinator
         self._attr_unique_id = f"{entry.entry_id}_chart_day"
         self._attr_name = "Chart Day"
         self._attr_device_info = build_device_info(entry)

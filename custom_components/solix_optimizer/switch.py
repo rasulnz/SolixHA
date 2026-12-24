@@ -7,7 +7,7 @@ from typing import Any
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_ON
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -157,7 +157,7 @@ class SolixVacationModeSwitch(_BaseSolixSwitch, RestoreEntity):
         await super().async_added_to_hass()
         last_state = await self.async_get_last_state()
         if last_state is not None and last_state.state == STATE_ON:
-            self.coordinator.vacation_mode = True
+            self.hass.async_create_task(self.coordinator.async_restore_vacation_mode())
 
     @property
     def is_on(self) -> bool:
@@ -170,17 +170,27 @@ class SolixVacationModeSwitch(_BaseSolixSwitch, RestoreEntity):
         await self.coordinator.async_set_vacation_mode(False)
 
 
-class SolixShowTomorrowSwitch(_BaseSolixSwitch):
-    """Dashboard UI toggle switching Battery Plan & Price charts between Today and Tomorrow (24h)."""
+class SolixShowTomorrowSwitch(SwitchEntity):
+    """RAM-only UI toggle switching charts between Today and Tomorrow (no 15-min fan-out)."""
+
+    _attr_has_entity_name = True
+    _attr_icon = "mdi:calendar-arrow-right"
 
     def __init__(self, coordinator: SolixOptimizerCoordinator, entry: ConfigEntry) -> None:
-        super().__init__(
-            coordinator,
-            entry,
-            "show_tomorrow",
-            "Show Tomorrow's Plan",
-            "mdi:calendar-arrow-right",
+        self.coordinator = coordinator
+        self._attr_unique_id = f"{entry.entry_id}_show_tomorrow"
+        self._attr_name = "Show Tomorrow's Plan"
+        self._attr_device_info = build_device_info(entry)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.coordinator.register_chart_day_listener(self._handle_chart_day_update)
         )
+
+    @callback
+    def _handle_chart_day_update(self) -> None:
+        self.async_write_ha_state()
 
     @property
     def is_on(self) -> bool:
@@ -188,8 +198,6 @@ class SolixShowTomorrowSwitch(_BaseSolixSwitch):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         self.coordinator.set_show_tomorrow(True)
-        self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         self.coordinator.set_show_tomorrow(False)
-        self.async_write_ha_state()

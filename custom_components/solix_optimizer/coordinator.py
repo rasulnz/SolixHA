@@ -3,10 +3,10 @@
 AGENT ARCHITECTURE & SD-CARD INVARIANTS (READ BEFORE MODIFYING):
 1. Zero C/pip dependencies: Must run natively on Raspberry Pi 4 HA OS (Alpine/musl).
 2. Flash write protection:
-   - 60s telemetry (`_bucket_samples`) and intraday chart history (`_today_history`)
-     stay STRICTLY in RAM — never persist them on 1m or 15m ticks.
-   - `.storage/` persistence (`_habit_store`, `_savings_store`) MUST use
-     `async_delay_save(..., STORAGE_SAVE_DELAY_SECONDS)` (3h) + shutdown flush only.
+   - 60s telemetry (`_bucket_samples`) and UI navigation offsets stay STRICTLY in RAM.
+   - `.storage/` persistence (`_habit_store`, `_savings_store`, `_history_store`) MUST use
+     single-shot 3-hour `async_delay_save(..., STORAGE_SAVE_DELAY_SECONDS)` (without
+     resetting the timer on every 15-min tick) + dirty-only shutdown flush.
    - `Reconstructed Household Load` state pushes are throttled (>= 25 W & >= 5 min).
 3. Fast UI toggles: Keep `_cached_price_slots` & `_cached_solar_forecast_w` in RAM so
    user toggle/slider changes call `_async_fast_reoptimize()` (< 15 ms) without HTTP lag.
@@ -168,7 +168,7 @@ from .price_adapter import (
     convert_nordpool_service_response,
 )
 from .savings import SavingsTracker
-from .solar_adapter import apply_live_solar_nowcast, build_solar_forecast
+from .solar_adapter import align_solar_forecast, apply_live_solar_nowcast, build_solar_forecast
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -227,6 +227,11 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self._history_store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{STORAGE_KEY_CHART_HISTORY}_{entry.entry_id}"
         )
+        # Track active 3-hour deferred save timers so 15-min ticks neither starve the
+        # 3-hour flush (by resetting the debounce) nor clear is_dirty before disk write.
+        self._habit_save_pending: bool = False
+        self._savings_save_pending: bool = False
+        self._history_save_pending: bool = False
 
         # Runtime one-shot daily event toggles (auto-reset at midnight)
         self.no_cooking_tonight: bool = False
@@ -564,7 +569,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         new_idx = max(0, min(len(valid_offsets) - 1, idx - int(delta)))
         self.set_chart_day_offset(valid_offsets[new_idx])
 
-    def _prune_chart_history(self, today: date) -> None:
+    def _prune_chart_history(self, today: date) -> bool:
         """Keep only today and the last CHART_HISTORY_RETENTION_DAYS (7) days."""
         cutoff = today - timedelta(days=CHART_HISTORY_RETENTION_DAYS)
         stale = []
@@ -578,6 +583,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 stale.append(day_str)
         for k in stale:
             del self._chart_history[k]
+        return bool(stale)
 
     def _export_chart_history_dict(self) -> dict[str, Any]:
         return {"days": self._chart_history}
@@ -620,13 +626,13 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         if isinstance(history_data, dict):
             self._load_chart_history_dict(history_data, dt_util.now().date())
 
-        # Cold-start Recorder bootstrap (runs once, non-blocking)
+        # Cold-start Recorder bootstrap (runs once, non-blocking; also runs 7-day chart backfill)
         if not self.forecaster.is_bootstrapped and self.forecaster.total_observations == 0:
             self.hass.async_create_task(
                 self.async_bootstrap_habits(days=DEFAULT_BOOTSTRAP_DAYS)
             )
-        # One-time read-only Recorder backfill for past 7 days + Today's chart history
-        if self.min_chart_day_offset() == 0:
+        elif self.min_chart_day_offset() == 0:
+            # Already bootstrapped habits, but no past chart days yet -> single read-only backfill
             self.hass.async_create_task(
                 self.async_backfill_chart_history(days=CHART_HISTORY_RETENTION_DAYS)
             )
@@ -709,32 +715,55 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
     async def _handle_ha_started(self, _event: Event) -> None:
         await self.async_request_refresh()
 
+    def _dump_habits_on_save(self) -> dict[str, Any]:
+        self._habit_save_pending = False
+        self.forecaster.mark_saved()
+        return self.forecaster.to_dict()
+
+    def _dump_savings_on_save(self) -> dict[str, Any]:
+        self._savings_save_pending = False
+        self.savings.mark_saved()
+        return self.savings.to_dict()
+
+    def _dump_history_on_save(self) -> dict[str, Any]:
+        self._history_save_pending = False
+        self._chart_history_dirty = False
+        return self._export_chart_history_dict()
+
     def _schedule_deferred_save(self) -> None:
-        """Schedule 3-hour deferred .storage/ writes (SD-card friendly)."""
-        if self.forecaster.is_dirty:
+        """Schedule a single 3-hour deferred .storage/ write per dirty store (SD-card friendly).
+
+        Does NOT call async_delay_save again while a timer is already pending, so 15-min
+        updates do not indefinitely reset the 3-hour debounce timer, and keeps is_dirty=True
+        until the write actually executes so shutdown/reload flushes never drop data.
+        """
+        if self.forecaster.is_dirty and not self._habit_save_pending:
+            self._habit_save_pending = True
             self._habit_store.async_delay_save(
-                self.forecaster.to_dict, STORAGE_SAVE_DELAY_SECONDS
+                self._dump_habits_on_save, STORAGE_SAVE_DELAY_SECONDS
             )
-            self.forecaster.mark_saved()
-        if self.savings.is_dirty:
+        if self.savings.is_dirty and not self._savings_save_pending:
+            self._savings_save_pending = True
             self._savings_store.async_delay_save(
-                self.savings.to_dict, STORAGE_SAVE_DELAY_SECONDS
+                self._dump_savings_on_save, STORAGE_SAVE_DELAY_SECONDS
             )
-            self.savings.mark_saved()
-        if self._chart_history_dirty:
+        if self._chart_history_dirty and not self._history_save_pending:
+            self._history_save_pending = True
             self._history_store.async_delay_save(
-                self._export_chart_history_dict, STORAGE_SAVE_DELAY_SECONDS
+                self._dump_history_on_save, STORAGE_SAVE_DELAY_SECONDS
             )
-            self._chart_history_dirty = False
 
     async def _async_flush_stores_now(self, force: bool = False) -> None:
         if force or self.forecaster.is_dirty:
+            self._habit_save_pending = False
             await self._habit_store.async_save(self.forecaster.to_dict())
             self.forecaster.mark_saved()
         if force or self.savings.is_dirty:
+            self._savings_save_pending = False
             await self._savings_store.async_save(self.savings.to_dict())
             self.savings.mark_saved()
         if force or self._chart_history_dirty:
+            self._history_save_pending = False
             await self._history_store.async_save(self._export_chart_history_dict())
             self._chart_history_dirty = False
 
@@ -909,7 +938,6 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 shadow_mode=self.controller.config.shadow_mode,
                 shadow_planned_savings_eur=self._last_slot_planned_savings,
             )
-            self._schedule_deferred_save()
 
             # Record completed slot in persisted 7-day chart history (left of Now line)
             pv_mode = str(self._cfg.get(CONF_PV_COUPLING_MODE, PV_COUPLING_AC))
@@ -925,6 +953,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             bucket_local = dt_util.as_local(self._bucket_start)
             bucket_day = bucket_local.date().isoformat()
             bucket_key = bucket_local.isoformat()
+            is_new_day = bucket_day not in self._chart_history
             day_map = self._chart_history.setdefault(bucket_day, {})
             day_map[bucket_key] = build_chart_history_slot(
                 slot_start_iso=bucket_key,
@@ -936,6 +965,8 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             self._prune_chart_history(bucket_local.date())
             self._chart_history_dirty = True
             self._schedule_deferred_save()
+            if is_new_day:
+                self._notify_chart_day()
 
         self._bucket_samples.clear()
         self._bucket_start = dt_util.as_local(now).replace(
@@ -949,9 +980,11 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         changed = self.no_cooking_tonight or self.away_today
         self.no_cooking_tonight = False
         self.away_today = False
-        self._prune_chart_history(dt_util.as_local(now).date())
-        self._chart_history_dirty = True
-        self._schedule_deferred_save()
+        if self._prune_chart_history(dt_util.as_local(now).date()):
+            self._chart_history_dirty = True
+            self._schedule_deferred_save()
+        self._notify_chart_day()
+        self._notify_savings_browser()
         if changed:
             _LOGGER.info("Auto-reset daily event toggles at midnight")
             await self.async_request_refresh()
@@ -1306,19 +1339,29 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         # Solar PV forecast (primary Forecast.Solar / Solcast -> weather.* fallback)
         solar_ent = self._cfg.get(CONF_SOLAR_FORECAST_ENTITY)
         solar_state = self.hass.states.get(solar_ent) if solar_ent else None
+        solar_attrs = (
+            dict(solar_state.attributes)
+            if (solar_state is not None and solar_state.state not in ("unknown", "unavailable"))
+            else None
+        )
+        primary_solar = align_solar_forecast(intervals, solar_attrs)
         weather_forecasts = None
-        if solar_state is None and self._cfg.get(CONF_WEATHER_FALLBACK_ENTITY):
+        if primary_solar is None and self._cfg.get(CONF_WEATHER_FALLBACK_ENTITY):
             weather_forecasts = await self._async_get_weather_forecasts()
 
-        solar_forecast_w = build_solar_forecast(
-            slot_intervals=intervals,
-            solar_attributes=dict(solar_state.attributes) if solar_state else None,
-            weather_forecasts=weather_forecasts,
-            latitude=self.hass.config.latitude,
-            longitude=self.hass.config.longitude,
-            pv_peak_kwp=float(self._cfg.get(CONF_PV_PEAK_KWP, 0.0)),
-            pv_tilt_deg=float(self._cfg.get(CONF_PV_TILT_DEG, DEFAULT_PV_TILT_DEG)),
-            pv_azimuth_deg=float(self._cfg.get(CONF_PV_AZIMUTH_DEG, DEFAULT_PV_AZIMUTH_DEG)),
+        solar_forecast_w = (
+            primary_solar
+            if primary_solar is not None
+            else build_solar_forecast(
+                slot_intervals=intervals,
+                solar_attributes=None,
+                weather_forecasts=weather_forecasts,
+                latitude=self.hass.config.latitude,
+                longitude=self.hass.config.longitude,
+                pv_peak_kwp=float(self._cfg.get(CONF_PV_PEAK_KWP, 0.0)),
+                pv_tilt_deg=float(self._cfg.get(CONF_PV_TILT_DEG, DEFAULT_PV_TILT_DEG)),
+                pv_azimuth_deg=float(self._cfg.get(CONF_PV_AZIMUTH_DEG, DEFAULT_PV_AZIMUTH_DEG)),
+            )
         )
         if self._latest_breakdown is not None:
             # If P1 is actively exporting while battery isn't discharging, treat as live PV surplus
@@ -1795,9 +1838,14 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         payload: dict[str, Any] | None = None,
     ) -> dict[str, int]:
         if payload is None:
+            cfg_root = Path(self.hass.config.config_dir).resolve()
             path_obj = Path(
                 file_path if file_path else self.hass.config.path(DEFAULT_BACKUP_FILENAME)
-            )
+            ).resolve()
+            if not path_obj.is_relative_to(cfg_root):
+                raise ValueError(
+                    "Restore backup path must stay inside the Home Assistant /config/ directory"
+                )
             payload = await self.hass.async_add_executor_job(read_backup_file, path_obj)
 
         stats = validate_and_restore_backup(payload, self.forecaster, self.savings)
@@ -1838,6 +1886,14 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             self.no_cooking_tonight = False
             self.away_today = False
         await self._async_fast_reoptimize()
+
+    async def async_restore_vacation_mode(self) -> None:
+        """Restore persisted Vacation Mode after HA restart and re-solve immediately."""
+        if not self.vacation_mode:
+            self.vacation_mode = True
+            self.no_cooking_tonight = False
+            self.away_today = False
+            await self._async_fast_reoptimize()
 
     def set_show_tomorrow(self, enabled: bool) -> None:
         self.set_chart_day_offset(1 if enabled else 0)

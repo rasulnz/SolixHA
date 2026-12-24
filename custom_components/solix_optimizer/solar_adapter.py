@@ -202,7 +202,10 @@ def solar_position_deg(dt: datetime, latitude_deg: float, longitude_deg: float) 
         return elev_deg, 180.0
 
     # Solar azimuth measured clockwise from North (180° = South)
-    cos_az = (math.sin(decl) - math.sin(lat_rad) * sin_elev) / (math.cos(lat_rad) * cos_elev)
+    denom = math.cos(lat_rad) * cos_elev
+    if abs(denom) <= 1e-6:
+        return elev_deg, 180.0
+    cos_az = (math.sin(decl) - math.sin(lat_rad) * sin_elev) / denom
     cos_az = max(-1.0, min(1.0, cos_az))
     az_deg = math.degrees(math.acos(cos_az))
     if hour_angle_deg > 0.0:

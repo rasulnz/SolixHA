@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from .const import (
@@ -338,12 +338,10 @@ class HabitForecaster:
             else slot_start
         )
 
-        # Average baseline across constituent 15-min sub-slots
+        # Average baseline across constituent 15-min sub-slots (using timedelta handles midnight)
         sub_vals: list[float] = []
-        base_minutes = slot_local.hour * 60 + slot_local.minute
         for k in range(n_sub):
-            total_min = (base_minutes + k * 15) % (24 * 60)
-            sub_dt = slot_local.replace(hour=total_min // 60, minute=total_min % 60, second=0)
+            sub_dt = (slot_local + timedelta(minutes=k * 15)).replace(second=0, microsecond=0)
             sub_vals.append(self.predict_slot_baseline(sub_dt))
         baseline_w = sum(sub_vals) / len(sub_vals)
 

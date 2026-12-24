@@ -17,11 +17,11 @@ It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. 
    - Any large array (`schedule`, `forecast_24h`), per-tick transient attribute (`status_note`, `solve_time_ms`, `battery_temperature_c`, `terminal_soc_pct`, `terminal_price_eur_kwh`, `total_observations`, `timestamp`), **or** secondary breakdown dict (`SolixReconstructedLoadSensor`, `SolixExpectedSavingsSensor`, `SolixPeriodSavingsSensor`, `SolixSavingsBrowserSensor`) **MUST** stay in `_unrecorded_attributes = frozenset(...)`.
    - Lovelace / ApexCharts reads `extra_state_attributes` live from RAM, while HA Recorder skips writing new `state_attributes` JSON rows to `home-assistant_v2.db` on the SD card.
 2. **Deferred `.storage/` Writes (`coordinator.py`, `const.py`)**:
-   - `_habit_store` (~45 KB), `_savings_store` (~45 KB for 400 daily buckets + ~1.3 KB/year for permanent `"YYYY-MM"` monthly rollups), and `_history_store` (~150 KB max for 7-day chart history) **MUST** flush via `Store.async_delay_save(..., STORAGE_SAVE_DELAY_SECONDS)` (`10800`s = 3 hours) plus `EVENT_HOMEASSISTANT_STOP` dirty-only shutdown flush (`_async_flush_stores_now(force=False)`). Never call `async_save` on 1-minute or 15-minute ticks.
+   - `_habit_store` (~45 KB), `_savings_store` (~45 KB for 400 daily buckets + ~1.3 KB/year for permanent `"YYYY-MM"` monthly rollups), and `_history_store` (~150 KB max for 7-day chart history) **MUST** flush via single-shot `Store.async_delay_save(..., STORAGE_SAVE_DELAY_SECONDS)` (`10800`s = 3 hours, guarded by `_habit_save_pending` / `_savings_save_pending` / `_history_save_pending` so 15-minute updates never reset the timer and `is_dirty` stays `True` until disk write) plus `EVENT_HOMEASSISTANT_STOP` dirty-only shutdown flush (`_async_flush_stores_now(force=False)`). Never call `async_save` on 1-minute or 15-minute ticks.
 3. **In-RAM Telemetry & Throttled State Pushes (`coordinator.py`, `sensor.py`, `switch.py`, `button.py`, `select.py`)**:
    - 60-second telemetry (`_bucket_samples`), Chart Day browser navigation (`chart_day_offset`), and Euro Savings browser navigation (`savings_browse_period`, `savings_browse_offset`) live strictly in RAM.
-   - `SolixReconstructedLoadSensor` overrides `_handle_coordinator_update` as a no-op so 15-minute solves & UI toggles never bypass its `>= 25 W` AND `>= 300 s` state-write throttle.
-   - UI-only controls (`SolixShowTomorrowSwitch`, all `ButtonEntity` classes, and `SolixSavingsPeriodSelect`) avoid 15-minute `CoordinatorEntity` fan-out broadcasts (`O(1)` updates).
+   - `SolixReconstructedLoadSensor` overrides `_handle_coordinator_update` as a no-op so 15-minute solves & UI toggles never bypass its `>= 25 W` AND `>= 300 s` state-write throttle, and excludes all 7 `LoadBreakdown` keys (including `battery_net_w`) in `_unrecorded_attributes`.
+   - UI-only controls (`SolixShowTomorrowSwitch`, all `ButtonEntity` classes, `SolixSavingsPeriodSelect`, and `SolixChartDaySelect`) inherit their plain entity base (NOT `CoordinatorEntity`) to avoid 15-minute fan-out broadcasts (`O(1)` updates via targeted listeners).
 
 ### C. Hardware Power Guardrails (`models.py`, `controller.py`, `config_flow.py`)
 - A single 16A AC battery circuit allows at most **`3,500 W`** (`max_power_per_unit_w`, user-configurable).
@@ -46,7 +46,7 @@ It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. 
 ### F. Config Flow, HACS & Hassfest Hygiene (`config_flow.py`, `manifest.json`, `hacs.json`)
 - Optional/advanced setup fields in `config_flow.py` live inside collapsed `homeassistant.data_entry_flow.section(..., {"collapsed": True})` blocks (`tariff_options`, `advanced_sensors`, `weather_fallback`, `advanced_battery`, `live_control`) and are flattened via `_flatten_input()` into flat `entry.data` / `entry.options` keys.
 - **Translation Parity**: Whenever editing `strings.json` (including section keys under `step.<id>.sections.<section_key>`), **always** copy `strings.json` verbatim to `translations/en.json`.
-- **Manifest & HACS**: Keep `manifest.json` keys in strict Hassfest order (`domain`, `name`, then alphabetical) with `"requirements": []`, and keep `hacs.json` limited to valid HACS keys (`name`, `render_readme`, `homeassistant`).
+- **Manifest, Brand Assets & HACS**: Keep `manifest.json` keys in strict Hassfest order (`domain`, `name`, then alphabetical) with `"after_dependencies": ["file_upload", "lovelace"]`, `"categories": ["energy"]`, `"dependencies": ["recorder"]`, and `"requirements": []`; keep local brand icons at `custom_components/solix_optimizer/brand/icon.png` (256×256) and `icon@2x.png` (512×512) for HA 2026.3+ & HACS validation; keep `hacs.json` limited to valid HACS keys (`name`, `render_readme`, `homeassistant`); keep `[tool.setuptools.packages.find]` `include = ["custom_components*"]` in `pyproject.toml`.
 
 ---
 
@@ -105,3 +105,26 @@ Whenever the user asks to **make a release** or **do a release** (e.g., `"make r
    - Commit all changes cleanly, create the matching Git tag (`vX.Y.Z`), and push both `main` and the new tag to `origin`.
 4. **Provide Copy-Paste GitHub Release Notes**:
    - End with a ready-to-copy **Release Title**, **Markdown Release Notes**, and the direct GitHub release link (`https://github.com/rasulnz/SolixHA/releases/new`) so the user can publish the release in one paste.
+
+---
+
+## 5. Global Audit Workflow Rule ("do a global audit" / "global review")
+
+Whenever the user asks to **do a global audit** or **global review** (e.g., `"do a global audit"`, `"global review"`, `"global audit"`), ALWAYS perform a full end-to-end project review covering all of the following:
+
+1. **Correctness, Bugs & Optimization**:
+   - Review the entire codebase (`custom_components/solix_optimizer/`, `tests/`, `.github/workflows/`, `manifest.json`, `hacs.json`, `pyproject.toml`, `strings.json`, `translations/en.json`).
+   - Check for logic bugs, edge cases, race conditions, timezone/DST hazards, mathematical/LP inconsistencies, hardware safety/degradation issues, and CPU/RAM performance bottlenecks.
+2. **Raspberry Pi 4 & SD-Card Wear Protection**:
+   - Audit every disk read/write and Home Assistant Recorder/state write path to ensure there are **no unreasonable or avoidable reads/writes**:
+     - `_unrecorded_attributes` covers all large arrays, transient per-tick attributes, and secondary breakdown dicts.
+     - All `.storage/` files flush strictly via 3-hour deferred `async_delay_save` + dirty-only `EVENT_HOMEASSISTANT_STOP` shutdown flush (never on 1-min or 15-min ticks).
+     - UI navigation, 60-second telemetry buckets, and fast toggle re-solves stay strictly in RAM; frequent sensors are properly throttled; UI-only entities avoid unnecessary `CoordinatorEntity` fan-out.
+     - Startup Recorder queries (`async_bootstrap_habits`, `async_backfill_chart_history`) remain read-only, bounded, and non-blocking.
+3. **Documentation, Comments & Test Coverage**:
+   - Check that modules, non-obvious algorithms, and invariants are clearly documented and commented where helpful.
+   - Verify unit test coverage across all modules and edge cases, adding missing tests where gaps exist.
+   - Confirm **`README.md`** and **`AGENTS.md`** accurately reflect the current state of the project (features, config steps, sensors, architecture, CI/brand assets, and invariants).
+4. **Fix, Verify & Report**:
+   - Fix confirmed bugs, inefficiencies, SD-card/wear issues, doc drift, and test gaps (or highlight tradeoffs clearly if a change requires a user decision).
+   - Run full verification (`ruff check`, `python -m compileall`, `pytest -v`, and Hassfest/HACS manifest/translation parity checks) and present a clear, structured audit summary of findings and changes made.

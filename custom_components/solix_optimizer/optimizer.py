@@ -676,7 +676,6 @@ def optimize_schedule(opt_input: OptimizationInput) -> OptimizationResult:
         e_curr = e_next
 
     # Include net terminal stored-energy value change when computing expected savings
-    e_init = max(e_min, min(e_max, bat.capacity_kwh * (opt_input.initial_soc_pct / 100.0)))
     terminal_delta_value = eff_term_unit_val * (e_curr - e_init)
     expected_savings = (baseline_total_cost - total_cost) + terminal_delta_value
 

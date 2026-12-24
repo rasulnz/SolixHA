@@ -64,6 +64,7 @@ class SolixController:
         self._last_mode_switch_at: datetime | None = None
         self._last_applied_mode: str | None = None
         self._last_applied_w: float | None = None
+        self._last_applied_reserve_soc: int | None = None
         self._override_until: datetime | None = None
 
     @property
@@ -78,6 +79,7 @@ class SolixController:
         self._override_until = None
         self._last_applied_mode = None
         self._last_applied_w = None
+        self._last_applied_reserve_soc = None
 
     def _mode_for_action(self, action: str) -> str | None:
         mapping = {
@@ -127,6 +129,7 @@ class SolixController:
             self._override_until = None
             self._last_applied_mode = None
             self._last_applied_w = None
+            self._last_applied_reserve_soc = None
             return False
 
         if (
@@ -237,9 +240,19 @@ class SolixController:
 
         # Cooldown & deadband check
         mode_changed = target_mode is not None and target_mode != self._last_applied_mode
-        watt_changed = (
-            self._last_applied_w is None
-            or abs(signed_total_w - self._last_applied_w) >= self.config.wattage_deadband_w
+        # In Self-Consumption, hardware tracks live household load natively — forecast wattage
+        # changes alone should not trigger redundant cloud API calls while already in that mode.
+        if action == ACTION_SELF_CONSUMPTION and not mode_changed and self._last_applied_w is not None:
+            watt_changed = False
+        else:
+            watt_changed = (
+                self._last_applied_w is None
+                or abs(signed_total_w - self._last_applied_w) >= self.config.wattage_deadband_w
+            )
+        reserve_pct = round(battery.min_soc_pct)
+        reserve_changed = bool(
+            self.config.reserve_soc_entities
+            and reserve_pct != self._last_applied_reserve_soc
         )
 
         if mode_changed and self._last_mode_switch_at is not None:
@@ -258,7 +271,7 @@ class SolixController:
                 self._last_command = cmd
                 return cmd
 
-        if not mode_changed and not watt_changed:
+        if not mode_changed and not watt_changed and not reserve_changed:
             cmd = ControlCommand(
                 timestamp=now,
                 action=action,
@@ -272,8 +285,8 @@ class SolixController:
             self._last_command = cmd
             return cmd
 
-        # Execute live commands across configured battery entities
-        if target_mode and self.config.mode_select_entities:
+        # Execute live commands across configured battery entities (only send what changed)
+        if mode_changed and target_mode and self.config.mode_select_entities:
             for ent_id in self.config.mode_select_entities:
                 await call_service(
                     "select",
@@ -283,38 +296,39 @@ class SolixController:
             self._last_applied_mode = target_mode
             self._last_mode_switch_at = now
 
-        if action == ACTION_DISCHARGE_EXPORT and self.config.discharge_number_entities:
-            for idx, ent_id in enumerate(self.config.discharge_number_entities):
-                unit_w = per_unit_w[idx] if idx < len(per_unit_w) else per_unit_w[-1]
-                await call_service(
-                    "number",
-                    "set_value",
-                    {"entity_id": ent_id, "value": round(unit_w)},
-                )
-        elif action == ACTION_IDLE and self.config.discharge_number_entities:
-            for ent_id in self.config.discharge_number_entities:
-                await call_service(
-                    "number",
-                    "set_value",
-                    {"entity_id": ent_id, "value": 0},
-                )
-        elif action == ACTION_CHARGE and self.config.charge_number_entities:
-            for idx, ent_id in enumerate(self.config.charge_number_entities):
-                unit_w = per_unit_w[idx] if idx < len(per_unit_w) else per_unit_w[-1]
-                await call_service(
-                    "number",
-                    "set_value",
-                    {"entity_id": ent_id, "value": round(unit_w)},
-                )
+        if mode_changed or watt_changed:
+            if action == ACTION_DISCHARGE_EXPORT and self.config.discharge_number_entities:
+                for idx, ent_id in enumerate(self.config.discharge_number_entities):
+                    unit_w = per_unit_w[idx] if idx < len(per_unit_w) else per_unit_w[-1]
+                    await call_service(
+                        "number",
+                        "set_value",
+                        {"entity_id": ent_id, "value": round(unit_w)},
+                    )
+            elif action == ACTION_IDLE and self.config.discharge_number_entities:
+                for ent_id in self.config.discharge_number_entities:
+                    await call_service(
+                        "number",
+                        "set_value",
+                        {"entity_id": ent_id, "value": 0},
+                    )
+            elif action == ACTION_CHARGE and self.config.charge_number_entities:
+                for idx, ent_id in enumerate(self.config.charge_number_entities):
+                    unit_w = per_unit_w[idx] if idx < len(per_unit_w) else per_unit_w[-1]
+                    await call_service(
+                        "number",
+                        "set_value",
+                        {"entity_id": ent_id, "value": round(unit_w)},
+                    )
 
-        if self.config.reserve_soc_entities:
-            reserve_pct = round(battery.min_soc_pct)
+        if reserve_changed:
             for ent_id in self.config.reserve_soc_entities:
                 await call_service(
                     "number",
                     "set_value",
                     {"entity_id": ent_id, "value": reserve_pct},
                 )
+            self._last_applied_reserve_soc = reserve_pct
 
         self._last_applied_w = signed_total_w
         cmd = ControlCommand(

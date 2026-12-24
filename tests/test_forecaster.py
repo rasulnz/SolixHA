@@ -237,3 +237,20 @@ def test_build_chart_history_slot_from_reconstructed_telemetry() -> None:
     assert s_exp["self_consumption_w"] == -600
     assert s_exp["export_w"] == -2000
     assert s_exp["grid_import_w"] == 0
+
+
+def test_forecast_interval_crossing_midnight_advances_weekday() -> None:
+    """Multi-quarter interval crossing midnight looks up the next day-of-week after 00:00."""
+    fc = HabitForecaster()
+    # Monday 23:30/23:45 = 200 W; Tuesday 00:00/00:15 = 1,000 W (train 5 weeks so prior shrinks)
+    mon = datetime(2026, 6, 1, 23, 30, tzinfo=UTC)
+    for w in range(5):
+        off = timedelta(days=7 * w)
+        fc.observe(mon + off, 200.0)
+        fc.observe(mon + off + timedelta(minutes=15), 200.0)
+        fc.observe(mon + off + timedelta(minutes=30), 1000.0)  # Tuesday 00:00
+        fc.observe(mon + off + timedelta(minutes=45), 1000.0)  # Tuesday 00:15
+
+    # 60-min slot spanning Mon 23:30 -> Tue 00:30 averages Mon 23:30/23:45 (200W) and Tue 00:00/00:15 (1000W)
+    pred = fc.forecast_interval(mon + timedelta(days=35), mon + timedelta(days=35, hours=1))
+    assert 500.0 < pred < 700.0

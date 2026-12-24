@@ -152,6 +152,30 @@ def test_energy_provider_fees_eb_vat_and_saldering_modes() -> None:
     assert buy4 == pytest.approx(0.2662)
     assert sell4 == pytest.approx(0.2178, abs=1e-5)
 
+    # Mode 5: Derived sell matches spot formula even when apply_vat_to_sell=False with saldering ON
+    cfg_spot_novat = TariffConfig(
+        pricing_mode=PRICING_MODE_SPOT_FORMULA,
+        vat_rate=0.21,
+        energy_tax_ex_vat=0.10,
+        buy_fee_ex_vat=0.02,
+        sell_fee_ex_vat=0.02,
+        apply_vat_to_sell=False,
+        saldering_enabled=True,
+    )
+    cfg_derived_novat = TariffConfig(
+        pricing_mode=PRICING_MODE_BUY_ALL_IN_DERIVED_SELL,
+        vat_rate=0.21,
+        energy_tax_ex_vat=0.10,
+        buy_fee_ex_vat=0.02,
+        sell_fee_ex_vat=0.02,
+        apply_vat_to_sell=False,
+        saldering_enabled=True,
+    )
+    b_spot, s_spot = compute_effective_prices(0.10, None, cfg_spot_novat)
+    b_der, s_der = compute_effective_prices(b_spot, None, cfg_derived_novat)
+    assert b_der == pytest.approx(b_spot, abs=1e-6)
+    assert s_der == pytest.approx(s_spot, abs=1e-6)
+
 
 def test_solar_forecast_primary_and_weather_fallback() -> None:
     """Tests Forecast.Solar alignment and weather.* cloud-cover + sun-elevation fallback."""

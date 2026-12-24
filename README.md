@@ -1,6 +1,6 @@
 # SolixFlow — Deterministic LP Battery Optimizer & 7-Day Habit Forecaster
 
-A hardware-agnostic **Home Assistant Custom Integration** (installable via **Home Assistant Marketplace** or manually) for **any Home Assistant-connected home battery** (single or multi-unit setups) on dynamic electricity contracts (**Nord Pool**, ENTSO-E, EnergyZero/ANWB, Tibber, Zonneplan, or any  dynamic Energy Provider) with PV solar integration.
+A hardware-agnostic **Home Assistant Custom Integration** (installable via **Home Assistant Marketplace** or manually) for **any Home Assistant-connected home battery** (single or multi-unit setups) on dynamic electricity contracts (**Nord Pool**, ENTSO-E, EnergyZero/ANWB, Tibber, Zonneplan, or any dynamic Energy Provider) with PV solar integration.
 
 ## Highlights
 
@@ -10,9 +10,11 @@ A hardware-agnostic **Home Assistant Custom Integration** (installable via **Hom
 - **Connection-Group Power Guardrails & Seamless 1 → 2+ Battery Scaling**: Separate configurable **Max Charge Power (W)** and **Max Discharge Power (W)** variables, bounded by `connection_groups × max_power_per_unit_w` (default `3,500 W` per 16A connection group; scales to `7,000 W` for 2 batteries on 2 separate connection groups with automatic per-unit splitting & clamping).
 - **Hierarchical 7-Day-of-Week Habit Forecaster**: Learns individual 15-minute load curves for **Monday through Sunday** (7 × 96 slots) from your P1 meter while subtracting live & historical battery AC charge/discharge power and AC-coupled PV. Configurable rolling window (default **4 weeks / 28 days**).
 - **Event & Vacation Toggles**: Built-in **No Cooking Tonight (Takeout / Uber Eats / Thuisbezorgd)** and **Away / Low Usage Today** switches auto-reset at midnight, while **Vacation Mode (Profit Arbitrage)** stays ON until manually cancelled (survives reboots), expects a low flat baseload across today & tomorrow, skips pointless low-wattage trickle discharges (< 300 W), collects solar/cheap power, and exports at profitable peaks — all while pausing habit learning so your 7-day baseline stays clean.
-- **Multi-Period Euro Savings Tracker**: Persisted realized savings for **Today, This Week, This Month, This Year, and Lifetime Total (€)** plus Shadow Mode simulated savings.
-- **Raspberry Pi SD-Card Wear Protection**: Uses Home Assistant's `_unrecorded_attributes` so large schedule JSON arrays are **never** written to SQLite, plus 3-hour deferred `.storage/` flushes (< 0.5 MB/day).
-- **One-Click Backup & Restore**: Download your full 7-day habit profiles + euro savings history via HA Diagnostics or `button.solix_optimizer_export_backup`, and restore instantly after a reinstall or SD card swap via `solix_optimizer.restore_backup`.
+- **Anti-Chatter Relay Protection & Planner-Only Cold Derating**: Bellman-guided anti-chatter smoothing eliminates unprofitable 15-minute mode blips (default `< €0.015`) while preserving high-value spikes. Optional outdoor LFP cold-weather derating applies strictly to the LP planner for realistic timing/capacity estimates while letting your battery's own hardware BMS ramp live power smoothly as cells warm up.
+- **Multi-Period Euro Savings Tracker & Browser**: Persisted realized savings for **Today, This Week, This Month, This Year, and Lifetime Total (€)** plus Shadow Mode simulated savings, interactive Day/Week/Month/Year browser, 400-day daily retention, and automatic permanent `"YYYY-MM"` monthly rollups.
+- **7-Day Persisted Chart History & Recorder Backfill**: Browse **Tomorrow**, **Today**, **Yesterday**, and up to **7 days ago** directly in the sidebar dashboard, with automatic read-only Home Assistant Recorder backfill on startup.
+- **Raspberry Pi SD-Card Wear Protection**: Uses `_unrecorded_attributes` across all large arrays, transient per-tick fields, and breakdown dicts so HA Recorder never writes them to SQLite; single-shot 3-hour deferred `.storage/` flushes + dirty-only shutdown flushes; RAM-only telemetry & UI navigation.
+- **One-Click Backup & UI Restore**: Download your 7-day habit profiles + euro savings history via HA Diagnostics or `button.solixflow_export_habits_savings_backup`, and restore directly in the Home Assistant UI (**Settings → Devices & Services → SolixFlow → Configure → Restore Backup**) or via `solix_optimizer.restore_backup`.
 
 ---
 
@@ -68,16 +70,16 @@ docker compose -f dev/docker-compose.yml up
 ## Built-In Sidebar Dashboard
 
 SolixFlow **automatically registers a dedicated `SolixFlow` dashboard in your Home Assistant sidebar** (`/solix-optimizer`) — no manual YAML setup required:
-- Auto-resolves your exact entity IDs (even if assigned to an Area) and auto-scales the power axis (`±3,500 W` for 1 group, `±7,000 W` for 2 groups).
-- Includes a **Today / Tomorrow** 24-hour toggle switching both the **Battery Plan** (Charge, Self-Consumption, Grid Export, Grid Consumption, Planned SoC %) and **15-Minute Dynamic Electricity Prices** (Current & Average Buy/Sell to 5 decimals), plus the **Euro Savings Summary**.
-- Install **[ApexCharts Card](https://github.com/RomRider/apexcharts-card)** via HACS Frontend for the interactive charts (falls back cleanly to a built-in Markdown schedule table until installed).
+- Auto-resolves your exact entity IDs (even if assigned to an Area) and auto-scales the power axis (`±4,500 W` for 1 group, `±8,000 W` for 2 groups, with `+1,000 W` headroom for Grid Consumption).
+- Includes a **7-Day Chart Day Browser** (`Tomorrow`, `Today`, `Yesterday`, up to `7 days ago`) switching both the **Battery Plan / History** (Solar Charge, Grid Charge, Self-Consumption, Grid Export, Grid Consumption, Planned SoC %) and **15-Minute Dynamic Electricity Prices** (Current & Average Buy/Sell to 5 decimals), plus **Quick Toggles** and the interactive **Euro Savings Browser** (`Day / Week / Month / Year`).
+- Install **[ApexCharts Card](https://github.com/RomRider/apexcharts-card)** via Home Assistant Marketplace / Frontend for the interactive charts (falls back cleanly to a built-in Markdown schedule table until installed).
 
 ---
 
 ## Backup & Restore (SD-Card Safety)
 
-- **Export**: Press `button.SolixFlow_battery_optimizer_export_habits_savings_backup` (writes `/config/solix_optimizer_backup.json`) **or** go to *Settings → Devices & Services → SolixFlow → ⋮ → Download Diagnostics* to download directly in your browser.
-- **Restore**: Copy your JSON backup to `/config/solix_optimizer_backup.json` on your fresh Home Assistant install and run the action `solix_optimizer.restore_backup` in *Developer Tools → Actions*. Both your 7-day habit profiles and multi-period euro savings history resume immediately!
+- **Export**: Press `button.solixflow_export_habits_savings_backup` (writes `/config/solix_optimizer_backup.json`) **or** go to *Settings → Devices & Services → SolixFlow → ⋮ → Download Diagnostics* to download directly in your browser.
+- **Restore**: Go to *Settings → Devices & Services → SolixFlow → Configure → Restore Backup* and upload your JSON (or Diagnostics) file directly in the UI — or run `solix_optimizer.restore_backup` in *Developer Tools → Actions*. Both your 7-day habit profiles and multi-period euro savings history resume immediately!
 
 ---
 

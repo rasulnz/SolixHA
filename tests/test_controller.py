@@ -217,3 +217,83 @@ async def test_wattage_deadband_skips_minor_power_jitter() -> None:
     )
     assert c2.applied is False
     assert len(calls) == 0
+
+
+async def test_controller_avoids_redundant_mode_and_reserve_api_calls() -> None:
+    """Only sends changed entities: skips duplicate select/reserve calls and Self-Consumption load jitter."""
+    calls: list[tuple[str, str, dict[str, Any]]] = []
+
+    async def _svc(domain: str, service: str, data: dict[str, Any]) -> None:
+        calls.append((domain, service, data))
+
+    ctrl = SolixController(
+        ControllerConfig(
+            mode_select_entities=["select.battery_mode"],
+            discharge_number_entities=["number.battery_out"],
+            reserve_soc_entities=["number.battery_reserve"],
+            mode_self_consumption="Self-Consumption",
+            mode_discharge_export="Manual Output",
+            shadow_mode=False,
+            wattage_deadband_w=100.0,
+        )
+    )
+    bat = BatteryConfig(min_soc_pct=10.0)
+    t0 = datetime(2026, 6, 15, 18, 0, tzinfo=UTC)
+
+    # 1. Initial export applies mode + wattage + reserve SoC
+    c1 = await ctrl.apply_slot(
+        _make_slot(ACTION_DISCHARGE_EXPORT, discharge_w=2000.0), bat, t0, call_service=_svc
+    )
+    assert c1.applied is True
+    assert len(calls) == 3
+    calls.clear()
+
+    # 2. Same export mode with +500 W change: updates ONLY discharge wattage (no duplicate select or reserve!)
+    c2 = await ctrl.apply_slot(
+        _make_slot(ACTION_DISCHARGE_EXPORT, discharge_w=2500.0),
+        bat,
+        t0 + timedelta(minutes=15),
+        call_service=_svc,
+    )
+    assert c2.applied is True
+    assert calls == [
+        ("number", "set_value", {"entity_id": "number.battery_out", "value": 2500})
+    ]
+    calls.clear()
+
+    # 3. Switch to Self-Consumption (after cooldown): sends ONLY select_option (reserve unchanged)
+    c3 = await ctrl.apply_slot(
+        _make_slot(ACTION_SELF_CONSUMPTION, discharge_w=600.0),
+        bat,
+        t0 + timedelta(minutes=30),
+        call_service=_svc,
+    )
+    assert c3.applied is True
+    assert calls == [
+        ("select", "select_option", {"entity_id": "select.battery_mode", "option": "Self-Consumption"})
+    ]
+    calls.clear()
+
+    # 4. Stay in Self-Consumption while forecasted load jumps +800 W: ZERO API calls (hardware tracks load locally)
+    c4 = await ctrl.apply_slot(
+        _make_slot(ACTION_SELF_CONSUMPTION, discharge_w=1400.0),
+        bat,
+        t0 + timedelta(minutes=45),
+        call_service=_svc,
+    )
+    assert c4.applied is False
+    assert c4.reason == "within_deadband"
+    assert calls == []
+
+    # 5. User changes min_soc_pct to 15%: sends ONLY reserve_soc update
+    bat_updated = BatteryConfig(min_soc_pct=15.0)
+    c5 = await ctrl.apply_slot(
+        _make_slot(ACTION_SELF_CONSUMPTION, discharge_w=1400.0),
+        bat_updated,
+        t0 + timedelta(minutes=60),
+        call_service=_svc,
+    )
+    assert c5.applied is True
+    assert calls == [
+        ("number", "set_value", {"entity_id": "number.battery_reserve", "value": 15})
+    ]

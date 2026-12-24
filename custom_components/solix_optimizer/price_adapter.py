@@ -199,8 +199,11 @@ def compute_effective_prices(
     # Back out spot price from all-in buy price
     spot_est = (buy_p / vat_mult) - tariff.buy_fee_ex_vat - tariff.energy_tax_ex_vat
     if tariff.saldering_enabled:
-        # Under saldering, feed-in offsets EB + spot, minus Energy Provider's feed-in fee
-        sell_p = (spot_est - tariff.sell_fee_ex_vat + tariff.energy_tax_ex_vat) * sell_vat_mult
+        # Under saldering, feed-in offsets EB (always incl. VAT) + spot, minus feed-in fee
+        sell_p = (
+            (spot_est - tariff.sell_fee_ex_vat) * sell_vat_mult
+            + tariff.energy_tax_ex_vat * vat_mult
+        )
     else:
         # Non-saldering: no EB refund, only spot minus feed-in fee (with configurable VAT)
         sell_p = (spot_est - tariff.sell_fee_ex_vat) * sell_vat_mult

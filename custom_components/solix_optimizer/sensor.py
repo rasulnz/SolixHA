@@ -190,8 +190,17 @@ class SolixAveragePriceSensor(_BaseSolixSensor):
         res = self.coordinator.data
         if res is None or not res.slots:
             return None
-        vals = [s.buy_price if self._is_buy else s.sell_price for s in res.slots]
-        return round(sum(vals) / len(vals), 5)
+        total_h = 0.0
+        weighted = 0.0
+        for s in res.slots:
+            dt = max(0.0, (s.end - s.start).total_seconds() / 3600.0)
+            if dt <= 0.0:
+                continue
+            weighted += (s.buy_price if self._is_buy else s.sell_price) * dt
+            total_h += dt
+        if total_h <= 0.0:
+            return None
+        return round(weighted / total_h, 5)
 
 
 class SolixExpectedSavingsSensor(_BaseSolixSensor):
@@ -275,6 +284,7 @@ class SolixReconstructedLoadSensor(_BaseSolixSensor):
             "pv_w",
             "battery_charge_w",
             "battery_discharge_w",
+            "battery_net_w",
             "reconstructed_load_w",
             "pv_included_in_balance",
         }
