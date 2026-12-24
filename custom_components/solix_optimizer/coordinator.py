@@ -1372,9 +1372,12 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 ),
             )
 
-        # Apply optional LFP cold-weather BMS power & capacity derating (for outdoor batteries)
+        # Keep un-derated base_battery for live hardware commands; apply cold-weather BMS
+        # derating ONLY to the LP planner so timing/capacity estimates stay realistic while
+        # the battery's own BMS controls safe live wattage in real time as cells warm up.
+        base_battery = opt_battery
         opt_battery = apply_temperature_derating(
-            opt_battery, self.read_battery_temperature_c(), self._build_cold_derating_config()
+            base_battery, self.read_battery_temperature_c(), self._build_cold_derating_config()
         )
 
         opt_input = OptimizationInput(
@@ -1393,6 +1396,25 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             self._last_slot_sell_price = curr.sell_price
             self._last_slot_planned_savings = curr.baseline_cost_eur - curr.slot_cost_eur
 
+            # During full-speed cold charge/discharge slots, send the un-derated configured
+            # ceiling so the battery's own BMS can ramp smoothly as self-heating warms cells
+            # without waiting 15 minutes for the next SolixFlow cycle.
+            dispatch_slot = curr
+            if (
+                curr.action == "charge"
+                and opt_battery.max_charge_power_w < base_battery.max_charge_power_w
+                and opt_battery.max_charge_power_w > 0
+                and curr.charge_w >= 0.95 * opt_battery.max_charge_power_w
+            ):
+                dispatch_slot = replace(curr, charge_w=base_battery.max_charge_power_w)
+            elif (
+                curr.action == "discharge_export"
+                and opt_battery.max_discharge_power_w < base_battery.max_discharge_power_w
+                and opt_battery.max_discharge_power_w > 0
+                and curr.discharge_w >= 0.95 * opt_battery.max_discharge_power_w
+            ):
+                dispatch_slot = replace(curr, discharge_w=base_battery.max_discharge_power_w)
+
             # Dispatch 4-mode supervisory command (no-op in Shadow Mode)
             async def _call_svc(domain: str, service: str, data: dict[str, Any]) -> None:
                 await self.hass.services.async_call(domain, service, data, blocking=False)
@@ -1402,8 +1424,8 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 return st.state if st else None
 
             await self.controller.apply_slot(
-                slot=curr,
-                battery=opt_battery,
+                slot=dispatch_slot,
+                battery=base_battery,
                 now=now,
                 call_service=_call_svc,
                 read_state=_read_st,

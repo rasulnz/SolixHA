@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "solix-optimizer"
-version = "1.0.4"
+version = "1.0.5"
 description = "Deterministic LP home battery optimizer and 7-day habit load forecaster for Home Assistant"
 readme = "README.md"
 requires-python = ">=3.11"

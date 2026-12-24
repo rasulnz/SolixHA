@@ -28,6 +28,7 @@ It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. 
 - Total system ceiling is `hard_max_power_w = connection_groups * max_power_per_unit_w` (e.g., `3,500 W` for 1 group; `7,000 W` for 2 batteries on 2 independent connection groups).
 - When dispatching across `N` units, `SolixController.split_and_clamp_power` splits wattage evenly and clamps **each individual unit** to `<= max_power_per_unit_w`.
 - **Shadow Mode (`shadow_mode=True` by default)** must **never** call `hass.services.async_call` on battery control entities.
+- **Cold-Weather Derating (`models.py`, `coordinator.py`)**: Cold-weather LFP derating applies **strictly to the LP planner** (`optimize_schedule`) for realistic timing/capacity estimation; live full-speed charge/discharge commands pass the un-derated configured ceiling so the battery's own hardware BMS ramps smoothly in real time as self-heating warms the cells.
 
 ### D. LP Mathematical Consistency (`optimizer.py`)
 - `optimizer.py` solves the deterministic multi-period battery LP to exact global optimality (~2–5 ms for 192 slots) via **Exact Convex Piecewise-Linear Dynamic Programming** (infimal convolution of convex Bellman value functions $V_t(e)$ over 1D SoC state $e \in [E_{\min}, E_{\max}]$).
