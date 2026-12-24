@@ -1,6 +1,6 @@
 # SolixFlow — Deterministic LP Battery Optimizer & 7-Day Habit Forecaster
 
-A hardware-agnostic **Home Assistant Custom Integration** (installable via **Home Assistant Marketplace** or manually) for **any Home Assistant-connected home battery** (single or multi-unit setups) on dynamic electricity contracts (**Nord Pool**, ENTSO-E, EnergyZero/ANWB, Tibber, Zonneplan, or any dynamic Energy Provider) with PV solar integration.
+A hardware-agnostic **Home Assistant Custom Integration** (installable via **Home Assistant Marketplace** or manually) for **any Home Assistant-connected home battery** (single or multi-unit setups) on dynamic electricity contracts (**Nord Pool**, ENTSO-E, EnergyZero/ANWB, Tibber, Zonneplan, or any  dynamic Energy Provider) with PV solar integration.
 
 ## Highlights
 
