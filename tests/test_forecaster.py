@@ -9,6 +9,7 @@ import pytest
 from custom_components.solix_optimizer.const import PV_COUPLING_AC, PV_COUPLING_DC_BATTERY
 from custom_components.solix_optimizer.forecaster import (
     HabitForecaster,
+    build_chart_history_slot,
     habit_window_to_alpha,
     reconstruct_gross_load,
 )
@@ -216,3 +217,23 @@ def test_no_cooking_modifier_respects_baseload_floor_and_local_timezone() -> Non
         active_modifiers=[mod],
     )
     assert pred_20 == pytest.approx(450.0)
+
+
+def test_build_chart_history_slot_from_reconstructed_telemetry() -> None:
+    """Converts P1 + battery + solar telemetry into compact ApexCharts history slots."""
+    # Case 1: Overnight grid charging (P1=+2900W, batt=+2400W, PV=0W -> home=500W)
+    bd_ch = reconstruct_gross_load(p1_net_w=2900.0, pv_w=0.0, battery_charge_w=2400.0)
+    s_ch = build_chart_history_slot("2026-12-23T03:00:00+01:00", bd_ch, 45.2, 0.18, 0.14)
+    assert s_ch["action"] == "charge"
+    assert s_ch["grid_charge_w"] == 2400
+    assert s_ch["solar_charge_w"] == 0
+    assert s_ch["grid_import_w"] == 2900
+    assert s_ch["soc_start_pct"] == 45.2
+
+    # Case 2: Evening peak export (P1=-2000W, batt_dis=2600W, PV=0W -> home=600W, export=2000W)
+    bd_exp = reconstruct_gross_load(p1_net_w=-2000.0, pv_w=0.0, battery_discharge_w=2600.0)
+    s_exp = build_chart_history_slot("2026-12-23T18:00:00+01:00", bd_exp, 72.0, 0.44, 0.40)
+    assert s_exp["action"] == "discharge_export"
+    assert s_exp["self_consumption_w"] == -600
+    assert s_exp["export_w"] == -2000
+    assert s_exp["grid_import_w"] == 0

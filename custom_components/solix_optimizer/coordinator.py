@@ -149,7 +149,7 @@ from .const import (
     TELEMETRY_SAMPLE_INTERVAL_SECONDS,
 )
 from .controller import ControllerConfig, SolixController
-from .forecaster import HabitForecaster, reconstruct_gross_load
+from .forecaster import HabitForecaster, build_chart_history_slot, reconstruct_gross_load
 from .models import (
     BatteryConfig,
     ColdDeratingConfig,
@@ -164,6 +164,7 @@ from .optimizer import optimize_schedule
 from .price_adapter import (
     TariffConfig,
     build_price_slots,
+    compute_effective_prices,
     convert_nordpool_service_response,
 )
 from .savings import SavingsTracker
@@ -624,6 +625,11 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             self.hass.async_create_task(
                 self.async_bootstrap_habits(days=DEFAULT_BOOTSTRAP_DAYS)
             )
+        # One-time read-only Recorder backfill for past 7 days + Today's chart history
+        if self.min_chart_day_offset() == 0:
+            self.hass.async_create_task(
+                self.async_backfill_chart_history(days=CHART_HISTORY_RETENTION_DAYS)
+            )
 
         # 60-second in-RAM telemetry sampler
         self._unsubs.append(
@@ -905,40 +911,28 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             )
             self._schedule_deferred_save()
 
-            # Record completed slot in today's in-RAM chart history (left of Now line)
-            home_need = max(0.0, avg_load - pv_ac_for_savings)
-            batt_to_home = min(avg_dis, home_need)
-            batt_to_grid = max(0.0, avg_dis - batt_to_home)
-            hist_action = (
-                "charge"
-                if avg_ch >= 5.0
-                else "discharge_export"
-                if batt_to_grid >= 5.0
-                else "self_consumption"
-                if avg_dis >= 5.0
-                else "idle"
+            # Record completed slot in persisted 7-day chart history (left of Now line)
+            pv_mode = str(self._cfg.get(CONF_PV_COUPLING_MODE, PV_COUPLING_AC))
+            avg_bd = LoadBreakdown(
+                p1_net_w=avg_p1,
+                pv_w=avg_pv,
+                battery_charge_w=avg_ch,
+                battery_discharge_w=avg_dis,
+                battery_net_w=avg_ch - avg_dis,
+                reconstructed_load_w=avg_load,
+                pv_included_in_balance=(pv_mode == PV_COUPLING_AC),
             )
-            pv_surplus_hist = max(0.0, pv_ac_for_savings - avg_load)
-            hist_solar_ch = min(avg_ch, pv_surplus_hist) if avg_ch > 0 else 0.0
-            hist_grid_ch = max(0.0, avg_ch - hist_solar_ch) if avg_ch > 0 else 0.0
             bucket_local = dt_util.as_local(self._bucket_start)
             bucket_day = bucket_local.date().isoformat()
             bucket_key = bucket_local.isoformat()
             day_map = self._chart_history.setdefault(bucket_day, {})
-            day_map[bucket_key] = {
-                "start": bucket_key,
-                "action": hist_action,
-                "solar_charge_w": round(hist_solar_ch),
-                "grid_charge_w": round(hist_grid_ch),
-                "self_consumption_w": round(-batt_to_home) if batt_to_home > 0 else 0,
-                "export_w": round(-batt_to_grid) if batt_to_grid > 0 else 0,
-                "grid_import_w": round(max(0.0, avg_p1)),
-                "target_w": round(avg_ch - avg_dis),
-                "soc_start_pct": round(self._read_current_soc_pct(), 1),
-                "soc_pct": round(self._read_current_soc_pct(), 1),
-                "buy_price": round(self._last_slot_buy_price, 5),
-                "sell_price": round(self._last_slot_sell_price, 5),
-            }
+            day_map[bucket_key] = build_chart_history_slot(
+                slot_start_iso=bucket_key,
+                breakdown=avg_bd,
+                soc_pct=self._read_current_soc_pct(),
+                buy_price=self._last_slot_buy_price,
+                sell_price=self._last_slot_sell_price,
+            )
             self._prune_chart_history(bucket_local.date())
             self._chart_history_dirty = True
             self._schedule_deferred_save()
@@ -1551,7 +1545,203 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self.forecaster.mark_bootstrapped()
         self._schedule_deferred_save()
         _LOGGER.info("Bootstrapped %d 15-min habit slots from Recorder", inserted)
+        await self.async_backfill_chart_history(days=CHART_HISTORY_RETENTION_DAYS)
         return inserted
+
+    async def async_backfill_chart_history(
+        self, days: int = CHART_HISTORY_RETENTION_DAYS
+    ) -> int:
+        """Backfill missing past 7-day + Today chart history from HA Recorder statistics.
+
+        Read-only Recorder query using existing P1, battery SoC, charge/discharge, solar,
+        and price sensors (zero new config fields required, zero SQLite writes). Never
+        overwrites exact 15-minute live slots already recorded by SolixFlow.
+        """
+        try:
+            from homeassistant.components.recorder import get_instance
+            from homeassistant.components.recorder.statistics import statistics_during_period
+        except ImportError:
+            _LOGGER.debug("Recorder statistics unavailable; skipping chart history backfill")
+            return 0
+
+        now_local = dt_util.as_local(dt_util.now())
+        today = now_local.date()
+        lookback = max(1, min(CHART_HISTORY_RETENTION_DAYS, int(days)))
+        start_time = now_local.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(
+            days=lookback
+        )
+
+        p1_net_ent = self._cfg.get(CONF_P1_NET_POWER_ENTITY)
+        p1_imp_ent = self._cfg.get(CONF_P1_IMPORT_POWER_ENTITY)
+        p1_exp_ent = self._cfg.get(CONF_P1_EXPORT_POWER_ENTITY)
+        pv_ent = self._cfg.get(CONF_PV_POWER_ENTITY)
+        soc_ents: list[str] = list(self._cfg.get(CONF_BATTERY_SOC_ENTITIES, []))
+        batt_signed_ents: list[str] = list(self._cfg.get(CONF_BATTERY_POWER_ENTITIES, []))
+        batt_ch_ents: list[str] = list(self._cfg.get(CONF_BATTERY_CHARGE_POWER_ENTITIES, []))
+        batt_dis_ents: list[str] = list(self._cfg.get(CONF_BATTERY_DISCHARGE_POWER_ENTITIES, []))
+        price_buy_ent = self._cfg.get(CONF_PRICE_BUY_ENTITY)
+        price_sell_ent = self._cfg.get(CONF_PRICE_SELL_ENTITY)
+
+        stat_ids = {
+            e
+            for e in [
+                p1_net_ent,
+                p1_imp_ent,
+                p1_exp_ent,
+                pv_ent,
+                *soc_ents,
+                *batt_signed_ents,
+                *batt_ch_ents,
+                *batt_dis_ents,
+                price_buy_ent,
+                price_sell_ent,
+            ]
+            if e
+        }
+        if not stat_ids:
+            return 0
+
+        try:
+            stats = await get_instance(self.hass).async_add_executor_job(
+                statistics_during_period,
+                self.hass,
+                start_time,
+                now_local,
+                stat_ids,
+                "hour",
+                None,
+                {"mean"},
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Recorder chart history backfill query failed: %s", err)
+            return 0
+
+        power_ents = {
+            e
+            for e in [
+                p1_net_ent,
+                p1_imp_ent,
+                p1_exp_ent,
+                pv_ent,
+                *batt_signed_ents,
+                *batt_ch_ents,
+                *batt_dis_ents,
+            ]
+            if e
+        }
+        price_ents = {e for e in (price_buy_ent, price_sell_ent) if e}
+
+        # Check if price_buy_ent is official HA Core Nord Pool (raw wholesale spot)
+        is_nordpool = False
+        if price_buy_ent:
+            from homeassistant.helpers import entity_registry as er
+
+            reg_ent = er.async_get(self.hass).async_get(price_buy_ent)
+            is_nordpool = reg_ent is not None and reg_ent.platform == "nordpool"
+
+        tariff_cfg = self._build_tariff_config()
+        if is_nordpool:
+            from .const import PRICING_MODE_SPOT_FORMULA
+
+            tariff_cfg = replace(tariff_cfg, pricing_mode=PRICING_MODE_SPOT_FORMULA)
+
+        by_ts: dict[float, dict[str, float]] = {}
+        for ent_id, rows in stats.items():
+            st_obj = self.hass.states.get(ent_id)
+            unit = str(st_obj.attributes.get("unit_of_measurement", "")).strip().lower() if st_obj else ""
+            for row in rows:
+                mean_val = row.get("mean")
+                ts = row.get("start")
+                if mean_val is None or ts is None:
+                    continue
+                val = float(mean_val)
+                if ent_id in power_ents and unit == "kw":
+                    val *= 1000.0
+                elif ent_id in price_ents and ("mwh" in unit or abs(val) > 5.0):
+                    val /= 1000.0
+                ts_f = ts.timestamp() if isinstance(ts, datetime) else float(ts)
+                by_ts.setdefault(ts_f, {})[ent_id] = val
+
+        invert_sign = bool(self._cfg.get(CONF_INVERT_BATTERY_POWER_SIGN, False))
+        pv_mode = str(self._cfg.get(CONF_PV_COUPLING_MODE, PV_COUPLING_AC))
+        fallback_soc = self._read_current_soc_pct()
+        backfilled = 0
+
+        for ts_f in sorted(by_ts.keys()):
+            row_map = by_ts[ts_f]
+            if p1_net_ent and p1_net_ent in row_map:
+                p1_net = row_map[p1_net_ent]
+            elif (p1_imp_ent and p1_imp_ent in row_map) or (
+                p1_exp_ent and p1_exp_ent in row_map
+            ):
+                p1_net = row_map.get(p1_imp_ent or "", 0.0) - row_map.get(
+                    p1_exp_ent or "", 0.0
+                )
+            else:
+                continue
+
+            pv_w = row_map.get(pv_ent, 0.0) if pv_ent else 0.0
+            batt_signed = (
+                sum(row_map.get(e, 0.0) for e in batt_signed_ents)
+                if batt_signed_ents
+                else None
+            )
+            batt_ch = sum(row_map.get(e, 0.0) for e in batt_ch_ents)
+            batt_dis = sum(row_map.get(e, 0.0) for e in batt_dis_ents)
+            bd = reconstruct_gross_load(
+                p1_net_w=p1_net,
+                pv_w=pv_w,
+                battery_signed_w=batt_signed,
+                battery_charge_w=batt_ch,
+                battery_discharge_w=batt_dis,
+                invert_battery_sign=invert_sign,
+                pv_coupling_mode=pv_mode,
+            )
+
+            soc_vals = [row_map[e] for e in soc_ents if e in row_map]
+            soc_pct = (sum(soc_vals) / len(soc_vals)) if soc_vals else fallback_soc
+
+            raw_buy = row_map.get(price_buy_ent) if price_buy_ent else None
+            raw_sell = row_map.get(price_sell_ent) if price_sell_ent else None
+            if raw_buy is not None:
+                buy_p, sell_p = compute_effective_prices(raw_buy, raw_sell, tariff_cfg)
+            else:
+                buy_p, sell_p = self._last_slot_buy_price, self._last_slot_sell_price
+
+            hour_dt = dt_util.as_local(datetime.fromtimestamp(ts_f, tz=dt_util.UTC))
+            day_str = hour_dt.date().isoformat()
+            day_map = self._chart_history.setdefault(day_str, {})
+
+            for m in (0, 15, 30, 45):
+                slot_dt = hour_dt.replace(minute=m, second=0, microsecond=0)
+                if slot_dt + timedelta(minutes=15) > now_local:
+                    continue
+                key = slot_dt.isoformat()
+                existing = day_map.get(key)
+                # Never overwrite exact 15-min live telemetry already recorded by SolixFlow
+                if existing is not None and (
+                    existing.get("action") != "idle"
+                    or existing.get("grid_import_w", 0) > 0
+                    or existing.get("solar_charge_w", 0) > 0
+                ):
+                    continue
+                slot_dict = build_chart_history_slot(
+                    slot_start_iso=key,
+                    breakdown=bd,
+                    soc_pct=soc_pct,
+                    buy_price=existing["buy_price"] if (existing and existing.get("buy_price")) else buy_p,
+                    sell_price=existing["sell_price"] if (existing and existing.get("sell_price")) else sell_p,
+                )
+                day_map[key] = slot_dict
+                backfilled += 1
+
+        if backfilled > 0:
+            self._prune_chart_history(today)
+            self._chart_history_dirty = True
+            self._schedule_deferred_save()
+            self._notify_chart_day()
+            _LOGGER.info("Backfilled %d 15-min chart history slots from Recorder", backfilled)
+        return backfilled
 
     # ------------------------------------------------------------------
     # Backup & Restore

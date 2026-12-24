@@ -95,6 +95,47 @@ def reconstruct_gross_load(
     )
 
 
+def build_chart_history_slot(
+    slot_start_iso: str,
+    breakdown: LoadBreakdown,
+    soc_pct: float,
+    buy_price: float,
+    sell_price: float,
+) -> dict[str, Any]:
+    """Build a compact ApexCharts-ready history slot dict from reconstructed telemetry."""
+    pv_ac = breakdown.pv_w if breakdown.pv_included_in_balance else 0.0
+    home_need = max(0.0, breakdown.reconstructed_load_w - pv_ac)
+    batt_to_home = min(breakdown.battery_discharge_w, home_need)
+    batt_to_grid = max(0.0, breakdown.battery_discharge_w - batt_to_home)
+    action = (
+        "charge"
+        if breakdown.battery_charge_w >= 5.0
+        else "discharge_export"
+        if batt_to_grid >= 5.0
+        else "self_consumption"
+        if breakdown.battery_discharge_w >= 5.0
+        else "idle"
+    )
+    pv_surplus = max(0.0, pv_ac - breakdown.reconstructed_load_w)
+    solar_ch = min(breakdown.battery_charge_w, pv_surplus) if breakdown.battery_charge_w > 0 else 0.0
+    grid_ch = max(0.0, breakdown.battery_charge_w - solar_ch) if breakdown.battery_charge_w > 0 else 0.0
+    soc_r = round(max(0.0, min(100.0, float(soc_pct))), 1)
+    return {
+        "start": slot_start_iso,
+        "action": action,
+        "solar_charge_w": round(solar_ch),
+        "grid_charge_w": round(grid_ch),
+        "self_consumption_w": round(-batt_to_home) if batt_to_home > 0 else 0,
+        "export_w": round(-batt_to_grid) if batt_to_grid > 0 else 0,
+        "grid_import_w": round(max(0.0, breakdown.p1_net_w)),
+        "target_w": round(breakdown.battery_charge_w - breakdown.battery_discharge_w),
+        "soc_start_pct": soc_r,
+        "soc_pct": soc_r,
+        "buy_price": round(float(buy_price), 5),
+        "sell_price": round(float(sell_price), 5),
+    }
+
+
 @dataclass(slots=True)
 class _SlotStats:
     """EWMA mean, variance, and observation count for a single time slot."""

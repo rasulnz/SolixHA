@@ -38,7 +38,7 @@ It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. 
 ### E. Battery- & PV-Aware Habit Learning (`forecaster.py`, `coordinator.py`)
 - P1 smart meters measure **net grid exchange**, not household consumption. Always reconstruct gross household load via `reconstruct_gross_load`:
   $$P_{\text{load}} = \max(0,\; P_{\text{p1,net}} + P_{\text{pv,ac}} - P_{\text{batt,ac}})$$
-  in **both** live 60s sampling and 28-day Recorder Long-Term Statistics bootstrapping (`async_bootstrap_habits`).
+  in **both** live 60s sampling and Recorder Long-Term Statistics bootstrapping (`async_bootstrap_habits` for 28-day habits + `async_backfill_chart_history` for 7-day chart history backfill using the already-configured P1, battery SoC/power, solar, and price sensors).
 - If `pv_coupling_mode == "dc_coupled_in_battery"`, omit $P_{\text{pv}}$ from the P1 equation because DC solar going to the home is already included in the battery's AC port power.
 - **Local-Timezone Alignment & Baseload Floors**: `HabitForecaster.forecast_interval` converts UTC Nord Pool slot timestamps to `now`'s local timezone before 7-day habit lookups and daily event windows (`17:00–20:00`). One-shot overrides (`no_cooking_tonight`, `away_today` — auto-reset at midnight; `vacation_mode` — persistent via `RestoreEntity` until cancelled) are **mutually exclusive**, pause EWMA habit updates (`pause_habit_learning=True`), and enforce realistic `min_load_w` baseload floors (`>= max(200 W, vacation_baseload_w)` for `no_cooking_tonight`; `>= vacation_baseload_w` for `away_today`) so load never clamps unrealistically to `0 W`.
 
@@ -86,3 +86,21 @@ For UI / Config Flow / ApexCharts testing in the disposable Windows Docker Home 
 docker compose -f dev/docker-compose.yml up -d
 docker restart solixha-test-ha
 ```
+
+---
+
+## 4. Release Workflow Rule ("make release" / "do release")
+
+Whenever the user asks to **make a release** or **do a release** (e.g., `"make release"`, `"do release"`, `"release vX.Y.Z"`), ALWAYS execute these steps in order:
+
+1. **Audit & Optimize First**:
+   - Review all changes since the previous release tag (`git diff <last_tag>..HEAD`).
+   - Check code structure, cleanliness, performance, Raspberry Pi 4 & **SD-card wear** (`_unrecorded_attributes`, 3-hour deferred `.storage/` flushes, dirty-only shutdown flushes, RAM-only navigation/telemetry), and **hardware/battery degradation protection** (anti-chatter, cold derating, guardrails, cooldowns).
+   - Apply any worthwhile improvements and ensure unit test coverage is solid.
+   - Verify `AGENTS.md` is up to date with the current implementation and run `ruff check`, `compileall`, `pytest`, and Hassfest/HACS checks (`manifest.json` key order, `hacs.json`, `strings.json == translations/en.json`).
+2. **Bump Version**:
+   - Update `"version"` in `custom_components/solix_optimizer/manifest.json` and `version` in `pyproject.toml` to the new release version (next patch/minor tag unless specified).
+3. **Commit, Tag & Push**:
+   - Commit all changes cleanly, create the matching Git tag (`vX.Y.Z`), and push both `main` and the new tag to `origin`.
+4. **Provide Copy-Paste GitHub Release Notes**:
+   - End with a ready-to-copy **Release Title**, **Markdown Release Notes**, and the direct GitHub release link (`https://github.com/rasulnz/SolixHA/releases/new`) so the user can publish the release in one paste.
