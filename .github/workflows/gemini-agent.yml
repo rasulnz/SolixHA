@@ -1,2 +1,85 @@
-# Uncomment and set the exact Gemini 4 Neon model ID from Google AI Studio
-gemini_model: "gemini-4-neon"
+name: Gemini Agent (Issue to PR)
+
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+
+# Prevent two runs from colliding on the same issue discussion
+concurrency:
+  group: gemini-issue-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  gemini-work:
+    # Defense-in-depth: strictly run only when rasulnz opens/comments on an issue
+    if: |
+      github.repository == 'rasulnz/SolixHA' &&
+      github.actor == 'rasulnz' &&
+      !github.event.issue.pull_request &&
+      github.event.issue.user.login == 'rasulnz' &&
+      (
+        github.event_name == 'issues' ||
+        (github.event_name == 'issue_comment' && github.event.comment.user.login == 'rasulnz')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Configure Git identity
+        run: |
+          git config user.name "gemini-agent[bot]"
+          git config user.email "gemini-agent[bot]@users.noreply.github.com"
+
+      - name: Run Gemini CLI Agent
+        uses: google-github-actions/run-gemini-cli@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        with:
+          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+          gemini_model: "gemini-4-neon"
+          prompt: |
+            You are an autonomous software engineer maintaining the Home Assistant custom integration repo `rasulnz/SolixHA`.
+
+            You were triggered on GitHub Issue #${{ github.event.issue.number }}.
+
+            First, read ONLY `rasulnz`'s issue/comments and the bot's own comments using:
+            `gh issue view ${{ github.event.issue.number }} --json title,body,comments --jq '{title, body, comments: [.comments[] | select(.author.login == "rasulnz" or .author.login == "github-actions")]}'`
+
+            Decide which phase this issue is in:
+
+            ### PHASE 1: Clarification Needed
+            If the issue is a feature request, design suggestion, or ambiguous bug where important technical/UX details are missing or ambiguous, AND the comment history does not yet resolve them:
+            1. Do NOT edit any files, create any branch, or open a PR.
+            2. Post a concise, numbered list of clarifying questions directly to the issue using:
+               `gh issue comment ${{ github.event.issue.number }} --body "..."`
+            3. End your comment with: "Reply here with your answers (or say 'go ahead') and I will implement this and open a PR."
+
+            ### PHASE 2: Ready to Implement
+            If the issue is a clear bug fix, small well-scoped task, OR all previous clarifying questions have been answered by `rasulnz` in the comments:
+            1. Inspect the relevant files in the repository.
+            2. Create a new branch from main: `git checkout -b gemini/issue-${{ github.event.issue.number }}`.
+            3. Implement the minimal, clean fix or feature following `GEMINI.md` and existing repo conventions. Do NOT touch `.github/workflows/`.
+            4. Run available checks/tests (e.g., `pytest` if configured).
+            5. Commit your changes with a clear message referencing `#${{ github.event.issue.number }}`.
+            6. Push the branch:
+               `git remote set-url origin https://x-access-token:${GITHUB_TOKEN}@github.com/rasulnz/SolixHA.git`
+               `git push -u origin gemini/issue-${{ github.event.issue.number }}`
+            7. Open a Pull Request with:
+               `gh pr create --title "..." --body "Fixes #${{ github.event.issue.number }}\n\n<summary of changes and tests run>"`
+            8. Comment on the issue with a link to the newly created PR.
+
+            Do NOT merge the PR. Leave merging to `rasulnz`.
