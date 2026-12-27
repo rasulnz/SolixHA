@@ -188,6 +188,7 @@ CONF_COLD_CAPACITY_FACTOR_0C = "cold_capacity_factor_0c"
 CONF_CUSTOM_LOAD_MODIFIERS = "custom_load_modifiers"
 
 CONF_BATTERY_MODE_SELECT_ENTITIES = "battery_mode_select_entities"
+CONF_BATTERY_FLOW_SELECT_ENTITIES = "battery_flow_select_entities"
 CONF_BATTERY_DISCHARGE_NUMBER_ENTITIES = "battery_discharge_number_entities"
 CONF_BATTERY_CHARGE_NUMBER_ENTITIES = "battery_charge_number_entities"
 CONF_BATTERY_RESERVE_SOC_ENTITIES = "battery_reserve_soc_entities"
@@ -196,6 +197,10 @@ CONF_MODE_SELF_CONSUMPTION = "mode_self_consumption"
 CONF_MODE_IDLE = "mode_idle"
 CONF_MODE_CHARGE = "mode_charge"
 CONF_MODE_DISCHARGE_EXPORT = "mode_discharge_export"
+
+CONF_FLOW_CHARGE = "flow_charge"
+CONF_FLOW_DISCHARGE = "flow_discharge"
+CONF_FLOW_IDLE = "flow_idle"
 
 CONF_SHADOW_MODE = "shadow_mode"
 CONF_ALLOW_GRID_EXPORT = "allow_grid_export"

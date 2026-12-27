@@ -2,371 +2,382 @@
   "config": {
     "step": {
       "user": {
-        "title": "Step 1 of 4: Meters, Battery & Electricity Prices",
-        "description": "Select your 4 core sensors below. Energy Provider fees/taxes and optional extra sensors are neatly tucked into the collapsed sections below.",
+        "title": "Step 1 of 3: Smart Meter & Battery Sensors",
+        "description": "Connect your smart meter and battery sensors so SolixFlow can measure your real household consumption (by subtracting battery charge/discharge from your P1 meter). Only P1 Net Power and Battery SoC are required.",
         "data": {
           "p1_net_power_entity": "P1 Meter Net Grid Power Sensor",
-          "battery_soc_entities": "Battery SoC Sensor(s) (%)",
-          "battery_power_entities": "Battery AC Power Sensor(s)",
-          "price_buy_entity": "Electricity Price Sensor (Nord Pool / Energy Provider)"
+          "battery_soc_entities": "Battery State of Charge (SoC) Sensor(s)",
+          "battery_charge_power_entities": "Battery Charging Power Sensor(s) (Optional)",
+          "battery_discharge_power_entities": "Battery Discharging Power Sensor(s) (Optional)",
+          "battery_temperature_entity": "Battery Temperature Sensor (Optional)"
         },
         "data_description": {
-          "p1_net_power_entity": "Smart meter net power in W/kW (e.g. HomeWizard P1 / DSMR). Positive = importing, negative = exporting.",
-          "battery_soc_entities": "Battery State of Charge (%) sensor. Add 2+ sensors if you expand to multiple batteries.",
-          "battery_power_entities": "Battery AC power sensor (+ charging, - discharging) so battery cycles don't distort your household habit baseline.",
-          "price_buy_entity": "Pick Nord Pool NL Current Price (auto-fetches 15-min prices!) or any dynamic Energy Provider price sensor."
+          "p1_net_power_entity": "Your smart meter's net grid power in W or kW (+ importing from grid, - exporting to grid).",
+          "battery_soc_entities": "Current battery charge level (%) sensor. Select multiple sensors if you have 2+ battery units.",
+          "battery_charge_power_entities": "Select this if your battery integration reports Charging Power (W) as its own positive sensor. Leave blank if using a single signed AC power sensor below.",
+          "battery_discharge_power_entities": "Select this if your battery integration reports Discharging Power (W) as its own positive sensor. Leave blank if using a single signed AC power sensor below.",
+          "battery_temperature_entity": "Optional internal cell temperature (°C) for outdoor batteries so winter schedules account for cold-weather charging limits."
         },
         "sections": {
-          "tariff_options": {
-            "name": "Energy Provider Fees, Taxes & VAT (Dutch Defaults Pre-Filled)",
-            "description": "Adjust Energy Provider fees, annual Dutch Energiebelasting, 21% BTW, and Saldering.",
+          "alt_sensors": {
+            "name": "Alternative Sensor Layouts (Single Signed Battery / Split P1)",
+            "description": "Only open this if your battery has a single +/- AC power sensor instead of separate Charge/Discharge sensors, or if your P1 meter has separate Import and Export sensors.",
             "data": {
-              "pricing_mode": "How to calculate all-in Buy & Sell prices",
-              "vat_rate": "VAT / BTW Rate",
-              "energy_tax_ex_vat": "Dutch Energiebelasting (ex BTW)",
-              "buy_fee_ex_vat": "Energy Provider Buy Markup Fee (ex BTW)",
-              "sell_fee_ex_vat": "Energy Provider Feed-In / Sell Fee (ex BTW)",
-              "apply_vat_to_sell": "Apply VAT / BTW to feed-in price",
-              "saldering_enabled": "Net-metering (Saldering) enabled"
+              "battery_power_entities": "Battery AC Power Sensor(s) (Single Signed +/- W)",
+              "invert_battery_power_sign": "Invert Signed Battery Power Sign",
+              "p1_import_power_entity": "P1 Grid Import Power Sensor (if no Net sensor)",
+              "p1_export_power_entity": "P1 Grid Export Power Sensor (if no Net sensor)"
             },
             "data_description": {
-              "pricing_mode": "Use 'spot_formula' for Nord Pool (adds Dutch EB + Energy Provider fees + 21% BTW).",
-              "vat_rate": "Dutch BTW as a decimal: 0.21 = 21%.",
-              "energy_tax_ex_vat": "Dutch Energiebelasting per kWh BEFORE BTW (2027 Schijf 1 default: 0.08802 €/kWh).",
-              "buy_fee_ex_vat": "Energy Provider purchase markup (inkoopvergoeding) BEFORE BTW (e.g. 0.015 €/kWh).",
-              "sell_fee_ex_vat": "Energy Provider feed-in fee (terugleverkosten) BEFORE BTW (e.g. 0.015 €/kWh, or 0 if waived).",
-              "apply_vat_to_sell": "Keep ON if 21% BTW applies to feed-in prices.",
-              "saldering_enabled": "Keep ON while Dutch net-metering (saldering) applies; turn OFF if net annual exporter or post-saldering."
-            }
-          },
-          "advanced_sensors": {
-            "name": "Advanced Sensor Options (Split P1, Outdoor Temperature, Separate Sell)",
-            "description": "Only needed if your P1 or battery integration splits import/export into separate sensors, or if your battery is outdoors.",
-            "data": {
-              "p1_import_power_entity": "P1 Import Power Sensor (optional)",
-              "p1_export_power_entity": "P1 Export Power Sensor (optional)",
-              "battery_charge_power_entities": "Separate Battery AC Charge Power Sensor(s)",
-              "battery_discharge_power_entities": "Separate Battery AC Discharge Power Sensor(s)",
-              "battery_temperature_entity": "Battery Temperature Sensor (outdoor use)",
-              "invert_battery_power_sign": "Invert battery power sign",
-              "price_sell_entity": "Separate Feed-In / Sell Price Sensor",
-              "sell_sensor_is_ex_vat": "Sell sensor reports ex-BTW prices",
-              "sell_sensor_extra_fee": "Extra sell fee to subtract"
-            },
-            "data_description": {
-              "p1_import_power_entity": "Leave blank if you selected a single Net Grid Power sensor above.",
-              "p1_export_power_entity": "Leave blank if you selected a single Net Grid Power sensor above.",
-              "battery_charge_power_entities": "Leave blank if you selected a signed Battery AC Power sensor above.",
-              "battery_discharge_power_entities": "Leave blank if you selected a signed Battery AC Power sensor above.",
-              "battery_temperature_entity": "Optional: for outdoor batteries in Dutch winters. Automatically derates LFP charge speed and capacity below 15°C.",
-              "invert_battery_power_sign": "Turn ON only if your battery sensor is positive when discharging (default OFF for official battery).",
-              "price_sell_entity": "Leave blank when using Nord Pool.",
-              "sell_sensor_is_ex_vat": "Only applies to 'separate_all_in' mode.",
-              "sell_sensor_extra_fee": "Only applies to 'separate_all_in' mode."
+              "battery_power_entities": "Use ONLY if your battery exposes one combined AC power sensor (+ charging, - discharging) instead of separate Charging/Discharging sensors above.",
+              "invert_battery_power_sign": "Turn ON only if your single signed battery sensor shows negative Watts when charging.",
+              "p1_import_power_entity": "Positive-only grid import power sensor (leave blank if you already selected P1 Net Grid Power above).",
+              "p1_export_power_entity": "Positive-only grid export power sensor (leave blank if you already selected P1 Net Grid Power above)."
             }
           }
         }
       },
-      "solar": {
-        "title": "Step 2 of 4: Solar Production & Forecast",
-        "description": "Optional: connect your Battery solar power sensor and Forecast.Solar / Solcast, or expand the Weather Fallback section below.",
+      "prices_solar": {
+        "title": "Step 2 of 3: Dynamic Electricity Prices & Solar",
+        "description": "Select your dynamic electricity price sensor (e.g., Home Assistant's built-in Nord Pool integration). Solar fields are completely optional — leave them blank if you don't have solar panels.",
         "data": {
-          "pv_power_entity": "Live Solar Production Power Sensor (optional)",
-          "solar_forecast_entity": "Solar Forecast Sensor — Forecast.Solar / Solcast (optional)"
+          "price_buy_entity": "Electricity Price Sensor (Nord Pool / Energy Provider)",
+          "pv_power_entity": "Live Solar (PV) Power Sensor (Optional)",
+          "solar_forecast_entity": "Solar Forecast Sensor (Optional)"
         },
         "data_description": {
-          "pv_power_entity": "Your battery solar power sensor (no inverter Modbus needed).",
-          "solar_forecast_entity": "Recommended: HA's built-in Forecast.Solar or Solcast sensor for 48h PV predictions."
+          "price_buy_entity": "Official Nord Pool NL Current Price (auto-fetches 15-minute prices) or any dynamic provider price sensor.",
+          "pv_power_entity": "Live solar inverter output in W/kW so SolixFlow separates solar generation from your home usage. Leave blank if no PV.",
+          "solar_forecast_entity": "Forecast.Solar or Solcast sensor so SolixFlow leaves battery headroom for free sunshine. Leave blank if unused."
         },
         "sections": {
-          "weather_fallback": {
-            "name": "Weather Fallback & Roof Geometry (Optional)",
-            "description": "Used automatically if no Forecast.Solar / Solcast sensor is configured above.",
+          "tariff_options": {
+            "name": "Energy Provider Fees, Taxes & VAT (Pre-filled: NL 2027)",
+            "description": "Already pre-filled with Dutch 2027 defaults (21% BTW, €0.08802 EB, €0.015 provider fee). Only expand if your electricity contract uses different taxes or fees.",
             "data": {
-              "weather_fallback_entity": "Fallback Weather Entity",
-              "pv_peak_kwp": "Solar Panel Total Peak Power (kWp)",
-              "pv_tilt_deg": "Roof / Panel Tilt Angle (°)",
-              "pv_azimuth_deg": "Panel Orientation / Azimuth (°)",
-              "pv_coupling_mode": "How Solar Panels Are Wired"
+              "pricing_mode": "Pricing Calculation Mode",
+              "vat_rate": "VAT / BTW Rate (0.21 = 21%)",
+              "energy_tax_ex_vat": "Energy Tax (EB) ex VAT (€/kWh)",
+              "buy_fee_ex_vat": "Provider Buy Surcharge ex VAT (€/kWh)",
+              "sell_fee_ex_vat": "Provider Feed-In Fee ex VAT (€/kWh)",
+              "apply_vat_to_sell": "Apply VAT (BTW) to Feed-In Price",
+              "saldering_enabled": "Saldering Enabled (Export refunds Energy Tax)"
             },
             "data_description": {
-              "weather_fallback_entity": "Estimates solar from hourly cloud coverage + sun position.",
-              "pv_peak_kwp": "Roof array peak size in kWp (e.g. 3.8 kWp).",
-              "pv_tilt_deg": "Roof pitch angle in degrees (default 35° for Dutch pitched roof).",
-              "pv_azimuth_deg": "Compass direction panels face: 180° = due South (default), 90° = East, 270° = West.",
-              "pv_coupling_mode": "'ac_coupled' for a separate roof solar inverter (default); 'dc_coupled_in_battery' only if panels plug into the battery."
+              "pricing_mode": "Use 'spot_formula' for raw wholesale Nord Pool sensors (adds EB + fees + VAT). Use 'buy_all_in_derived_sell' if your price sensor already includes taxes & fees.",
+              "vat_rate": "Decimal tax rate (0.21 = 21% Dutch BTW).",
+              "energy_tax_ex_vat": "Government electricity tax excluding VAT (€/kWh).",
+              "buy_fee_ex_vat": "Your energy supplier's purchasing markup per kWh, excluding VAT.",
+              "sell_fee_ex_vat": "Feed-in cost deducted by your supplier when exporting to the grid, excluding VAT.",
+              "apply_vat_to_sell": "Enable if your supplier credits VAT on exported power.",
+              "saldering_enabled": "Enable if net metering (saldering) refunds Energy Tax on exported kWh; turn OFF for post-saldering feed-in pricing."
             }
           }
         }
       },
       "battery": {
-        "title": "Step 3 of 4: Battery Capacity & Power Limits",
-        "description": "Set your battery capacity, independent battery connection groups (1 = max 3,500 W; 2 = max 7,000 W), and power limits. Fine-tuning economics, toggles, and cold derating are tucked below.",
+        "title": "Step 3 of 3: Battery Size & Power Guardrails",
+        "description": "Enter your battery's usable size and safe charge/discharge speeds. SolixFlow starts safely in Shadow Mode (dry-run — zero commands sent) so you can verify plans first, then enable Live Control anytime under Configure.",
         "data": {
-          "capacity_kwh": "Total Usable Battery Capacity (kWh)",
-          "connection_groups": "Independent Battery Connection Groups",
+          "capacity_kwh": "Total Battery Capacity (kWh)",
+          "connection_groups": "Independent 16A AC Connection Groups",
           "max_charge_power_w": "Max AC Charge Power (W)",
           "max_discharge_power_w": "Max AC Discharge Power (W)",
           "min_soc_pct": "Minimum Reserve SoC (%)",
-          "allow_grid_export": "Allow Profitable Grid Export Arbitrage (Sell to Grid)"
+          "allow_grid_export": "Allow Profitable Grid Export (Arbitrage)"
         },
         "data_description": {
-          "capacity_kwh": "7.0 kWh for one a 7 kWh home battery (14.0 kWh for two).",
-          "connection_groups": "Battery units on separate 16A circuits: 1 = 3,500 W max; 2 = 7,000 W max.",
-          "max_charge_power_w": "Max AC charging speed (W) — also adjustable live from device controls.",
-          "max_discharge_power_w": "Max AC discharging speed (W) — also adjustable live from device controls.",
-          "min_soc_pct": "Battery will never intentionally discharge below this reserve %.",
-          "allow_grid_export": "When ON, sells surplus battery energy to the grid at peak prices when net profit beats RTE + degradation."
-        },
-        "sections": {
-          "advanced_battery": {
-            "name": "Advanced Economics, Habit Window, Toggles & Outdoor Cold Derating",
-            "description": "Pre-tuned for LFP home batteries and Dutch seasons — expand only if you want to customize.",
-            "data": {
-              "max_power_per_unit_w": "Hardware Guardrail per Connection Group (W)",
-              "round_trip_efficiency": "AC-to-AC Round-Trip Efficiency",
-              "max_soc_pct": "Maximum Charge SoC (%)",
-              "degradation_cost_eur_kwh": "Battery Cycle Degradation Cost (€/kWh)",
-              "min_profit_margin_eur_kwh": "Extra Minimum Profit Margin (€/kWh)",
-              "min_switch_gain_eur": "Anti-Chatter Min Gain for 15-Min Blips (€)",
-              "habit_window_weeks": "Habit Learning Rolling Window (weeks)",
-              "no_cooking_start_hour": "'No Cooking Tonight' Start Hour (0–23)",
-              "no_cooking_end_hour": "'No Cooking Tonight' End Hour (0–23)",
-              "no_cooking_reduction_w": "'No Cooking Tonight' Load Reduction (W)",
-              "away_scale_factor": "'Away Today' Load Scale Factor",
-              "home_all_day_scale_factor": "'Home All Day' Daytime Load Scale Factor",
-              "vacation_baseload_w": "'Vacation Mode' Flat Baseload (W)",
-              "vacation_min_discharge_w": "'Vacation Mode' Min Useful Discharge (W)",
-              "cold_derating_start_c": "Cold Derating Start Temperature (°C)",
-              "cold_charge_factor_5c": "Cold Charge Speed Factor at 5°C",
-              "cold_charge_factor_0c": "Cold Charge Speed Factor at 0°C",
-              "cold_discharge_factor_0c": "Cold Discharge Speed Factor at 0°C",
-              "cold_capacity_factor_0c": "Cold Usable Capacity Factor at 0°C"
-            },
-            "data_description": {
-              "max_power_per_unit_w": "Safety ceiling per single 16A AC circuit (default 3,500 W).",
-              "round_trip_efficiency": "Typical AC-to-AC efficiency is 0.88 (88%).",
-              "max_soc_pct": "Maximum charge target (default 100%).",
-              "degradation_cost_eur_kwh": "Wear cost per kWh charged/discharged (default €0.025/kWh = €0.05 round-trip for 6,000-cycle LFP).",
-              "min_profit_margin_eur_kwh": "Optional extra arbitrage margin hurdle (€/kWh).",
-              "min_switch_gain_eur": "Suppresses isolated 15-minute Idle↔Active mode flips worth less than this amount (default €0.03) to reduce inverter relay wear and wake-up losses. Set 0 to disable.",
-              "habit_window_weeks": "Default 4 weeks (28 days): ~60% weight from the last 4 occurrences of each weekday — smooths weekly noise while adapting to Dutch seasons.",
-              "no_cooking_start_hour": "Start hour (default 17 = 17:00).",
-              "no_cooking_end_hour": "End hour (default 19 = 19:00).",
-              "no_cooking_reduction_w": "Watts subtracted during cooking window (default 650 W).",
-              "away_scale_factor": "Load multiplier for 'Away Today' (default 0.45 = 45%, floored at baseload).",
-              "home_all_day_scale_factor": "Daytime (08:00–22:00) load multiplier for 'Home All Day' (default 2.0 = 200%, e.g. heavy baking or laundry days). Toggling at or after 18:00 applies to today & tomorrow.",
-              "vacation_baseload_w": "Flat standby load in Vacation Mode (default 250 W).",
-              "vacation_min_discharge_w": "Skips trickle discharges below this wattage in Vacation Mode (default 300 W).",
-              "cold_derating_start_c": "Temperature below which LFP cold derating begins (default 15°C).",
-              "cold_charge_factor_5c": "Charge power multiplier at 5°C (default 0.50 = 50%).",
-              "cold_charge_factor_0c": "Charge power multiplier at 0°C with built-in self-heating (default 0.25 = 25%).",
-              "cold_discharge_factor_0c": "Discharge power multiplier at 0°C (default 0.80 = 80%).",
-              "cold_capacity_factor_0c": "Usable capacity multiplier at 0°C (default 0.88 = 88%)."
-            }
-          }
-        }
-      },
-      "control": {
-        "title": "Step 4 of 4: Shadow Mode & Battery Control",
-        "description": "Keep Shadow Mode ON to safely verify schedules and learn your 7-day habits first. Expand Live Hardware Control only when you're ready to link battery control entities.",
-        "data": {
-          "shadow_mode": "Shadow / Dry-Run Mode (Recommended: ON)"
-        },
-        "data_description": {
-          "shadow_mode": "When ON, zero commands are sent to your home battery."
-        },
-        "sections": {
-          "live_control": {
-            "name": "Live Hardware Control Entities & Mode Names (Optional)",
-            "description": "Map your official battery select/number entities when ready for automated control.",
-            "data": {
-              "battery_mode_select_entities": "Battery Usage Mode Select Entity(s)",
-              "battery_discharge_number_entities": "Battery Manual Output / Discharge Power Entity(s)",
-              "battery_charge_number_entities": "Battery AC Charge Power Entity(s)",
-              "battery_reserve_soc_entities": "Battery Reserve SoC Entity(s)",
-              "mode_self_consumption": "Mode Name: Self-Consumption (variable home load)",
-              "mode_idle": "Mode Name: Idle / Hold SoC (0 W output)",
-              "mode_charge": "Mode Name: AC Grid Charging",
-              "mode_discharge_export": "Mode Name: Manual Grid Export / Sell"
-            },
-            "data_description": {
-              "battery_mode_select_entities": "Your battery mode select entity (add 2+ for multi-unit).",
-              "battery_discharge_number_entities": "Manual output wattage entity (split evenly across units and clamped <= 3,500 W each).",
-              "battery_charge_number_entities": "Optional AC charge wattage entity.",
-              "battery_reserve_soc_entities": "Optional reserve SoC entity.",
-              "mode_self_consumption": "Exact option string for smart-meter self-consumption.",
-              "mode_idle": "Exact option string for holding SoC (0 W output).",
-              "mode_charge": "Exact option string for AC grid charging.",
-              "mode_discharge_export": "Exact option string for manual grid export."
-            }
-          }
+          "capacity_kwh": "Total usable energy capacity across all connected battery units (e.g. 7.0 kWh).",
+          "connection_groups": "Hard electrical safety ceiling: 1 group = 3,500 W max; 2 batteries on 2 separate 16A circuits = 7,000 W max.",
+          "max_charge_power_w": "Maximum AC charging speed from the grid (cannot exceed connection groups × 3,500 W).",
+          "max_discharge_power_w": "Maximum AC discharging/export speed (cannot exceed connection groups × 3,500 W).",
+          "min_soc_pct": "Minimum battery percentage floor — SolixFlow will not plan discharge below this level.",
+          "allow_grid_export": "Allow selling stored energy back to the grid during profitable peak price spikes (in addition to covering your home)."
         }
       }
     },
     "error": {
-      "p1_sensor_required": "Please select a P1 Net Grid Power sensor (or a P1 Import Power sensor under Advanced Sensor Options).",
-      "exceeds_group_guardrail": "Power exceeds connection_groups × max_power_per_unit_w hardware guardrail.",
+      "p1_sensor_required": "Please select a P1 Net Grid Power sensor (or a P1 Import Power sensor under Alternative Sensor Layouts).",
+      "exceeds_group_guardrail": "Power exceeds connection_groups × max_power_per_unit_w hardware safety guardrail.",
       "invalid_soc_range": "Minimum SoC must be strictly lower than Maximum SoC."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "SolixFlow Options",
-        "description": "Choose whether to adjust your SolixFlow settings or restore a previously downloaded Habits & Savings backup.",
+        "title": "SolixFlow Settings",
+        "description": "{status}",
         "menu_options": {
-          "settings": "Configure Settings (Meters, Solar, Battery & Control)",
-          "restore_backup": "Restore Habits & Savings Backup (Upload JSON File)"
+          "meters": "1. Smart Meter & Battery Sensors",
+          "tariff": "2. Electricity Prices, Fees & Taxes",
+          "solar": "3. Solar Panels & Forecast",
+          "battery": "4. Battery Capacity, Power & Economics",
+          "control": "5. Live Battery Control (Shadow / Live Mode)",
+          "habits": "6. Habits & Quick Toggle Tuning",
+          "restore_backup": "7. Restore Habits & Savings Backup (Upload JSON)",
+          "save": "✅ Save & Apply Changes"
         }
       },
-      "restore_backup": {
-        "title": "Restore Habits & Savings Backup",
-        "description": "Select your downloaded Diagnostics JSON (or solix_optimizer_backup.json) file below and click Submit. Your 7-day habits and euro savings history will be restored immediately.",
-        "data": {
-          "backup_file": "Backup / Diagnostics JSON File"
-        },
-        "data_description": {
-          "backup_file": "Choose the .json file downloaded from SolixFlow 'Download Diagnostics' or 'Export Habits & Savings Backup'."
-        }
-      },
-      "settings": {
-        "title": "Step 1 of 4: Meters, Battery & Electricity Prices",
-        "description": "Update sensors, add a 2nd battery, or expand the collapsed sections below to adjust Energy Provider fees/taxes or advanced sensors.",
+      "meters": {
+        "title": "Smart Meter & Battery Sensors",
+        "description": "Connect your smart meter and battery sensors so SolixFlow can accurately reconstruct true household demand and track real battery cycling.",
         "data": {
           "p1_net_power_entity": "P1 Meter Net Grid Power Sensor",
-          "battery_soc_entities": "Battery SoC Sensor(s) (%)",
-          "battery_power_entities": "Battery AC Power Sensor(s)",
-          "price_buy_entity": "Electricity Price Sensor (Nord Pool / Energy Provider)"
+          "battery_soc_entities": "Battery State of Charge (SoC) Sensor(s)",
+          "battery_charge_power_entities": "Battery Charging Power Sensor(s)",
+          "battery_discharge_power_entities": "Battery Discharging Power Sensor(s)",
+          "battery_temperature_entity": "Battery Temperature Sensor (Optional)"
         },
         "data_description": {
-          "p1_net_power_entity": "Smart meter net power in W/kW (positive = importing, negative = exporting).",
-          "battery_soc_entities": "Battery State of Charge (%) sensor(s).",
-          "battery_power_entities": "Battery AC power sensor (+ charging, - discharging).",
-          "price_buy_entity": "Nord Pool NL Current Price or any dynamic Energy Provider price sensor."
+          "p1_net_power_entity": "Net grid power in W or kW (+ importing from grid, - exporting to grid).",
+          "battery_soc_entities": "Battery State of Charge (%) sensor(s). Select multiple for multi-unit setups.",
+          "battery_charge_power_entities": "Separate positive Battery Charging Power sensor(s) in W. Leave blank if using a single signed sensor below.",
+          "battery_discharge_power_entities": "Separate positive Battery Discharging Power sensor(s) in W. Leave blank if using a single signed sensor below.",
+          "battery_temperature_entity": "Optional internal battery temperature (°C) used for outdoor cold-weather planner estimates."
         },
         "sections": {
-          "tariff_options": {
-            "name": "Energy Provider Fees, Taxes & VAT",
+          "alt_sensors": {
+            "name": "Alternative Sensor Layouts (Single Signed Battery / Split P1)",
+            "description": "Only needed if your battery has a single +/- AC power sensor, or if your P1 meter uses separate Import and Export sensors.",
             "data": {
-              "pricing_mode": "How to calculate all-in Buy & Sell prices",
-              "vat_rate": "VAT / BTW Rate",
-              "energy_tax_ex_vat": "Dutch Energiebelasting (ex BTW)",
-              "buy_fee_ex_vat": "Energy Provider Buy Markup Fee (ex BTW)",
-              "sell_fee_ex_vat": "Energy Provider Feed-In / Sell Fee (ex BTW)",
-              "apply_vat_to_sell": "Apply VAT / BTW to feed-in price",
-              "saldering_enabled": "Net-metering (Saldering) enabled"
+              "battery_power_entities": "Battery AC Power Sensor(s) (Single Signed +/- W)",
+              "invert_battery_power_sign": "Invert Signed Battery Power Sign",
+              "p1_import_power_entity": "P1 Grid Import Power Sensor (if no Net sensor)",
+              "p1_export_power_entity": "P1 Grid Export Power Sensor (if no Net sensor)"
             },
             "data_description": {
-              "pricing_mode": "Use 'spot_formula' for Nord Pool.",
-              "vat_rate": "Dutch BTW as a decimal: 0.21 = 21%.",
-              "energy_tax_ex_vat": "Dutch Energiebelasting per kWh BEFORE BTW (update each January).",
-              "buy_fee_ex_vat": "Energy Provider purchase fee (inkoopvergoeding) BEFORE BTW.",
-              "sell_fee_ex_vat": "Energy Provider feed-in fee (terugleverkosten) BEFORE BTW.",
-              "apply_vat_to_sell": "Keep ON if 21% BTW applies to feed-in prices.",
-              "saldering_enabled": "ON while net-metering applies; OFF if net exporter or post-saldering."
+              "battery_power_entities": "Use ONLY if your battery exposes one combined AC power sensor (+ charging, - discharging) instead of separate Charge/Discharge sensors.",
+              "invert_battery_power_sign": "Enable if your single signed battery sensor reports negative Watts while charging.",
+              "p1_import_power_entity": "Positive-only grid import sensor (used only if P1 Net Power is blank).",
+              "p1_export_power_entity": "Positive-only grid export sensor (used only if P1 Net Power is blank)."
             }
-          },
-          "advanced_sensors": {
-            "name": "Advanced Sensor Options (Split P1, Outdoor Temperature, Separate Sell)",
+          }
+        }
+      },
+      "tariff": {
+        "title": "Electricity Prices, Fees & Taxes",
+        "description": "Configure how SolixFlow turns your electricity price sensor into exact all-in Buy and Sell/Feed-In €/kWh prices.",
+        "data": {
+          "price_buy_entity": "Electricity Price Sensor (Nord Pool / Energy Provider)",
+          "pricing_mode": "Pricing Calculation Mode",
+          "vat_rate": "VAT / BTW Rate (0.21 = 21%)",
+          "energy_tax_ex_vat": "Energy Tax (EB) ex VAT (€/kWh)",
+          "buy_fee_ex_vat": "Provider Buy Surcharge ex VAT (€/kWh)",
+          "sell_fee_ex_vat": "Provider Feed-In Fee ex VAT (€/kWh)",
+          "apply_vat_to_sell": "Apply VAT (BTW) to Feed-In Price",
+          "saldering_enabled": "Saldering Enabled (Export refunds Energy Tax)"
+        },
+        "data_description": {
+          "price_buy_entity": "Official Nord Pool NL Current Price or any dynamic energy provider price sensor.",
+          "pricing_mode": "'spot_formula' adds EB + fees + VAT to raw wholesale spot prices; 'buy_all_in_derived_sell' derives sell from an all-in buy sensor; 'separate_buy_sell' uses a dedicated sell sensor below.",
+          "vat_rate": "Decimal VAT rate (0.21 = 21% Dutch BTW).",
+          "energy_tax_ex_vat": "Statutory electricity tax excluding VAT (€/kWh).",
+          "buy_fee_ex_vat": "Your energy provider's purchasing surcharge excluding VAT (€/kWh).",
+          "sell_fee_ex_vat": "Your energy provider's feed-in fee deducted on export, excluding VAT (€/kWh).",
+          "apply_vat_to_sell": "Enable if your provider credits VAT on exported energy.",
+          "saldering_enabled": "Enable if net metering (saldering) refunds Energy Tax on exported kWh."
+        },
+        "sections": {
+          "sell_sensor": {
+            "name": "Separate Feed-In / Sell Price Sensor (Optional)",
+            "description": "Only needed if your provider exposes a separate Sell/Feed-In price entity instead of deriving it from the buy/spot price.",
             "data": {
-              "p1_import_power_entity": "P1 Import Power Sensor",
-              "p1_export_power_entity": "P1 Export Power Sensor",
-              "battery_charge_power_entities": "Separate Battery AC Charge Power Sensor(s)",
-              "battery_discharge_power_entities": "Separate Battery AC Discharge Power Sensor(s)",
-              "battery_temperature_entity": "Battery Temperature Sensor (outdoor use)",
-              "invert_battery_power_sign": "Invert battery power sign",
               "price_sell_entity": "Separate Feed-In / Sell Price Sensor",
-              "sell_sensor_is_ex_vat": "Sell sensor reports ex-BTW prices",
-              "sell_sensor_extra_fee": "Extra sell fee to subtract"
+              "sell_sensor_is_ex_vat": "Sell Sensor Excludes VAT",
+              "sell_sensor_extra_fee": "Extra Feed-In Fee Deduction (€/kWh)"
             },
             "data_description": {
-              "battery_temperature_entity": "Optional: derates outdoor LFP charge speed and capacity below 15°C."
+              "price_sell_entity": "Dedicated feed-in price sensor (used when Pricing Mode is 'separate_buy_sell').",
+              "sell_sensor_is_ex_vat": "Enable if your separate sell sensor reports prices excluding VAT.",
+              "sell_sensor_extra_fee": "Optional extra per-kWh fee subtracted from the separate sell price sensor."
             }
           }
         }
       },
       "solar": {
-        "title": "Step 2 of 4: Solar Production & Forecast",
+        "title": "Solar Panels & Forecast",
+        "description": "Connect your live PV power and solar forecast so SolixFlow leaves battery room for free sunshine and doesn't confuse solar generation with lower home usage.",
         "data": {
-          "pv_power_entity": "Live Solar Production Power Sensor (optional)",
-          "solar_forecast_entity": "Solar Forecast Sensor — Forecast.Solar / Solcast (optional)"
+          "pv_power_entity": "Live Solar (PV) Power Sensor (Optional)",
+          "solar_forecast_entity": "Solar Forecast Sensor (Optional)",
+          "pv_coupling_mode": "Solar / Battery Coupling Topology"
+        },
+        "data_description": {
+          "pv_power_entity": "Live solar inverter output in W or kW (leave blank if you have no solar panels).",
+          "solar_forecast_entity": "Forecast.Solar or Solcast sensor for tomorrow's hourly solar prediction.",
+          "pv_coupling_mode": "Choose 'ac_coupled' if your roof inverter is separate from the battery; choose 'dc_coupled_in_battery' only if panels plug directly into the battery DC inputs."
         },
         "sections": {
           "weather_fallback": {
-            "name": "Weather Fallback & Roof Geometry (Optional)",
+            "name": "Weather-Based Solar Fallback (Optional)",
+            "description": "Only used if you don't have a Forecast.Solar / Solcast sensor — estimates solar production from cloud cover and your roof geometry.",
             "data": {
-              "weather_fallback_entity": "Fallback Weather Entity",
-              "pv_peak_kwp": "Solar Panel Total Peak Power (kWp)",
-              "pv_tilt_deg": "Roof / Panel Tilt Angle (°)",
-              "pv_azimuth_deg": "Panel Orientation / Azimuth (°)",
-              "pv_coupling_mode": "How Solar Panels Are Wired"
+              "weather_fallback_entity": "Weather Entity (Hourly Forecast)",
+              "pv_peak_kwp": "Solar Array Peak Power (kWp)",
+              "pv_tilt_deg": "Roof / Panel Tilt (degrees)",
+              "pv_azimuth_deg": "Panel Compass Azimuth (180° = South)"
+            },
+            "data_description": {
+              "weather_fallback_entity": "Any Home Assistant weather.* entity supporting hourly forecasts.",
+              "pv_peak_kwp": "Total installed solar panel peak power in kWp (e.g. 4.8).",
+              "pv_tilt_deg": "Panel tilt angle from horizontal (0° = flat roof, 35° = typical pitched roof).",
+              "pv_azimuth_deg": "Direction panels face: 90° = East, 180° = South, 270° = West."
             }
           }
         }
       },
       "battery": {
-        "title": "Step 3 of 4: Battery Capacity & Power Limits",
+        "title": "Battery Capacity, Power & Economics",
+        "description": "Adjust battery capacity, 16A circuit safety guardrails, cycling wear cost, anti-chatter smoothing, and optional winter cold-weather planner estimates.",
         "data": {
-          "capacity_kwh": "Total Usable Battery Capacity (kWh)",
-          "connection_groups": "Independent Battery Connection Groups",
+          "capacity_kwh": "Total Battery Capacity (kWh)",
+          "connection_groups": "Independent 16A AC Connection Groups",
           "max_charge_power_w": "Max AC Charge Power (W)",
           "max_discharge_power_w": "Max AC Discharge Power (W)",
           "min_soc_pct": "Minimum Reserve SoC (%)",
-          "allow_grid_export": "Allow Profitable Grid Export Arbitrage (Sell to Grid)"
+          "allow_grid_export": "Allow Profitable Grid Export (Arbitrage)"
+        },
+        "data_description": {
+          "capacity_kwh": "Total usable energy capacity across all connected battery units.",
+          "connection_groups": "1 group = 3,500 W safety ceiling; 2 batteries on 2 separate 16A circuits = 7,000 W.",
+          "max_charge_power_w": "Maximum AC charging speed (clamped to connection groups × per-unit ceiling).",
+          "max_discharge_power_w": "Maximum AC discharging/export speed (clamped to connection groups × per-unit ceiling).",
+          "min_soc_pct": "Minimum reserve SoC floor (%) — also synced to Discharge Limit in Live Mode.",
+          "allow_grid_export": "Allow exporting stored energy to the grid when peak feed-in spreads beat efficiency + wear costs."
         },
         "sections": {
-          "advanced_battery": {
-            "name": "Advanced Economics, Habit Window, Toggles & Outdoor Cold Derating",
+          "economics": {
+            "name": "Cycling Economics & Anti-Chatter",
+            "description": "Controls when a price spread is profitable enough to cycle the battery and how aggressively to suppress short 15-minute mode blips.",
             "data": {
-              "max_power_per_unit_w": "Hardware Guardrail per Connection Group (W)",
-              "round_trip_efficiency": "AC-to-AC Round-Trip Efficiency",
+              "max_power_per_unit_w": "Max Power per 16A Unit (W)",
+              "round_trip_efficiency": "AC-AC Round-Trip Efficiency (0.60–0.98)",
               "max_soc_pct": "Maximum Charge SoC (%)",
-              "degradation_cost_eur_kwh": "Battery Cycle Degradation Cost (€/kWh)",
-              "min_profit_margin_eur_kwh": "Extra Minimum Profit Margin (€/kWh)",
-              "min_switch_gain_eur": "Anti-Chatter Min Gain for 15-Min Blips (€)",
-              "habit_window_weeks": "Habit Learning Rolling Window (weeks)",
-              "no_cooking_start_hour": "'No Cooking Tonight' Start Hour (0–23)",
-              "no_cooking_end_hour": "'No Cooking Tonight' End Hour (0–23)",
-              "no_cooking_reduction_w": "'No Cooking Tonight' Load Reduction (W)",
-              "away_scale_factor": "'Away Today' Load Scale Factor",
-              "home_all_day_scale_factor": "'Home All Day' Daytime Load Scale Factor",
-              "vacation_baseload_w": "'Vacation Mode' Flat Baseload (W)",
-              "vacation_min_discharge_w": "'Vacation Mode' Min Useful Discharge (W)",
-              "cold_derating_start_c": "Cold Derating Start Temperature (°C)",
-              "cold_charge_factor_5c": "Cold Charge Speed Factor at 5°C",
-              "cold_charge_factor_0c": "Cold Charge Speed Factor at 0°C",
-              "cold_discharge_factor_0c": "Cold Discharge Speed Factor at 0°C",
-              "cold_capacity_factor_0c": "Cold Usable Capacity Factor at 0°C"
+              "degradation_cost_eur_kwh": "Battery Wear / Degradation Cost (€/kWh per leg)",
+              "min_profit_margin_eur_kwh": "Extra Profit Margin Hurdle (€/kWh)",
+              "min_switch_gain_eur": "Anti-Chatter Min Switch Gain (€)"
+            },
+            "data_description": {
+              "max_power_per_unit_w": "Hard electrical safety limit per single 16A unit (default 3,500 W).",
+              "round_trip_efficiency": "Measured AC-in to AC-out efficiency (typical AC-coupled LFP battery: 0.85–0.88).",
+              "max_soc_pct": "Upper SoC ceiling planned by the optimizer (default 100%).",
+              "degradation_cost_eur_kwh": "Wear cost per kWh charged/discharged (default €0.025/kWh per leg = €0.05 round-trip for 6,000-cycle LFP).",
+              "min_profit_margin_eur_kwh": "Optional extra profit buffer required on top of efficiency loss and wear cost.",
+              "min_switch_gain_eur": "Eliminates isolated 15-minute mode blips worth less than this amount (default €0.03)."
+            }
+          },
+          "cold_derating": {
+            "name": "Cold-Weather LFP Planner Derating (Outdoor Batteries)",
+            "description": "Applies ONLY to LP schedule estimates so winter timing stays realistic. Live charge/discharge commands still send your normal ceiling so your battery's BMS ramps smoothly as self-heating warms the cells.",
+            "data": {
+              "cold_derating_start_c": "Derating Start Temperature (°C)",
+              "cold_charge_factor_5c": "Charge Speed Factor at 5°C",
+              "cold_charge_factor_0c": "Charge Speed Factor at 0°C",
+              "cold_discharge_factor_0c": "Discharge Speed Factor at 0°C",
+              "cold_capacity_factor_0c": "Usable Capacity Factor at 0°C"
+            },
+            "data_description": {
+              "cold_derating_start_c": "Battery temperature below which LFP cold derating starts (default 10°C).",
+              "cold_charge_factor_5c": "Expected fraction of max charge power at 5°C (e.g. 0.50 = 50%).",
+              "cold_charge_factor_0c": "Expected fraction of max charge power at 0°C (e.g. 0.25 = 25%).",
+              "cold_discharge_factor_0c": "Expected fraction of max discharge power at 0°C (e.g. 0.75 = 75%).",
+              "cold_capacity_factor_0c": "Expected fraction of usable kWh capacity at 0°C (e.g. 0.85 = 85%)."
             }
           }
         }
       },
       "control": {
-        "title": "Step 4 of 4: Shadow Mode & Battery Control",
+        "title": "Live Battery Control (Shadow / Live Mode)",
+        "description": "Map your battery's Home Assistant control entities and exact mode names. Keep Shadow Mode ON while verifying plans; turn it OFF when ready for automated 4-mode control.",
         "data": {
           "shadow_mode": "Shadow / Dry-Run Mode (No hardware commands)"
         },
+        "data_description": {
+          "shadow_mode": "When ON, SolixFlow only simulates and never calls any battery control services."
+        },
         "sections": {
-          "live_control": {
-            "name": "Live Hardware Control Entities & Mode Names (Optional)",
+          "control_entities": {
+            "name": "1. Battery Control Entities",
+            "description": "Select the control entities exposed by your battery integration. Save once first if you want step 2 below to auto-populate dropdown options.",
             "data": {
-              "battery_mode_select_entities": "Battery Usage Mode Select Entity(s)",
-              "battery_discharge_number_entities": "Battery Manual Output / Discharge Power Entity(s)",
-              "battery_charge_number_entities": "Battery AC Charge Power Entity(s)",
-              "battery_reserve_soc_entities": "Battery Reserve SoC Entity(s)",
-              "mode_self_consumption": "Mode Name: Self-Consumption",
-              "mode_idle": "Mode Name: Idle / Hold SoC",
-              "mode_charge": "Mode Name: AC Grid Charging",
-              "mode_discharge_export": "Mode Name: Manual Grid Export"
+              "battery_mode_select_entities": "Operating Mode Select Entity(s)",
+              "battery_flow_select_entities": "Grid Flow / Direction Select Entity(s) (Optional)",
+              "battery_discharge_number_entities": "Discharge / Output Power Control Entity(s) (W)",
+              "battery_charge_number_entities": "Charge Power Control Entity(s) (W)",
+              "battery_reserve_soc_entities": "Discharge Limit / Reserve SoC Entity(s) (%)"
+            },
+            "data_description": {
+              "battery_mode_select_entities": "Main operating mode select entity (e.g. Operating Mode).",
+              "battery_flow_select_entities": "Optional secondary direction select entity for batteries that use a single external-control mode plus a Grid Flow selector.",
+              "battery_discharge_number_entities": "Power control entity in Watts used for Grid Export and Idle (0 W). Split evenly across units and clamped <= 3,500 W.",
+              "battery_charge_number_entities": "Power control entity in Watts used for AC Grid Charging (can be the exact same shared Power Control entity).",
+              "battery_reserve_soc_entities": "Hardware minimum SoC floor entity (e.g. Discharge Limit %)."
+            }
+          },
+          "control_options": {
+            "name": "2. Mode & Flow Option Names",
+            "description": "Pick or type the exact option strings from your battery's select entities. For batteries with Grid Flow, map Idle/Charge/Export to your external-control mode and set the Grid Flow options below.",
+            "data": {
+              "mode_self_consumption": "Mode: Self-Consumption (native meter tracking)",
+              "mode_idle": "Mode: Idle / Hold SoC (0 W)",
+              "mode_charge": "Mode: AC Grid Charging",
+              "mode_discharge_export": "Mode: Grid Export / Sell",
+              "flow_charge": "Grid Flow: Charge from Grid (Optional)",
+              "flow_discharge": "Grid Flow: Discharge / Export to Grid (Optional)",
+              "flow_idle": "Grid Flow: Idle / Standby (Optional)"
+            },
+            "data_description": {
+              "mode_self_consumption": "Exact option string for native self-consumption (e.g. 'Self-Consumption Mode'). Grid Flow is not touched in this mode.",
+              "mode_idle": "Exact option string for holding SoC at 0 W (e.g. 'Third-Party Controlled').",
+              "mode_charge": "Exact option string for AC grid charging (e.g. 'Third-Party Controlled').",
+              "mode_discharge_export": "Exact option string for grid export (e.g. 'Third-Party Controlled').",
+              "flow_charge": "Exact Grid Flow option for charging from the grid (e.g. 'Grid-to-Battery Charge Power').",
+              "flow_discharge": "Exact Grid Flow option for discharging/exporting to the grid (e.g. 'On-Grid Port Output Power').",
+              "flow_idle": "Optional Grid Flow option when holding idle at 0 W — leave blank if setting Power Control = 0 W is sufficient."
             }
           }
+        }
+      },
+      "habits": {
+        "title": "Habits & Quick Toggle Tuning",
+        "description": "Fine-tune how quickly SolixFlow adapts to seasonal load changes and how each Quick Toggle adjusts your household demand forecast.",
+        "data": {
+          "habit_window_weeks": "Habit Learning Window (weeks)",
+          "no_cooking_start_hour": "'No Cooking Tonight' Start Hour (0–23)",
+          "no_cooking_end_hour": "'No Cooking Tonight' End Hour (0–23)",
+          "no_cooking_reduction_w": "'No Cooking Tonight' Load Reduction (W)",
+          "away_scale_factor": "'Away Today' Load Scale Factor",
+          "home_all_day_scale_factor": "'Home All Day' Daytime Scale Factor",
+          "vacation_baseload_w": "'Vacation Mode' Flat Baseload (W)",
+          "vacation_min_discharge_w": "'Vacation Mode' Min Useful Discharge (W)"
+        },
+        "data_description": {
+          "habit_window_weeks": "Rolling per-weekday EWMA memory (default 4 weeks = 28 days — smooths noisy weeks while tracking Dutch seasons).",
+          "no_cooking_start_hour": "Local start hour of your typical evening cooking window (default 17 = 17:00).",
+          "no_cooking_end_hour": "Local end hour of your typical evening cooking window (default 19 = 19:00).",
+          "no_cooking_reduction_w": "Watts subtracted during the cooking window when 'No Cooking' is ON (never drops below your baseload floor).",
+          "away_scale_factor": "Multiplier applied to normal load when 'Away Today' is ON (e.g. 0.40 = 40% of normal).",
+          "home_all_day_scale_factor": "Daytime (08:00–22:00) load multiplier when 'Home All Day' is ON (e.g. 1.30 = +30% extra daytime usage).",
+          "vacation_baseload_w": "Expected flat standby load (W) while away on vacation (fridge, router, cameras).",
+          "vacation_min_discharge_w": "In Vacation Mode, skips inefficient low-W trickle discharge below this Watt threshold and focuses on peak arbitrage."
+        }
+      },
+      "restore_backup": {
+        "title": "Restore Habits & Savings Backup",
+        "description": "Upload a downloaded Diagnostics JSON (or solix_optimizer_backup.json) file to restore your 7-day habits and Euro Savings history, or turn ON 'Go back to menu without restoring' and click Submit.",
+        "data": {
+          "go_back": "Go back to menu without restoring",
+          "backup_file": "Backup / Diagnostics JSON File"
+        },
+        "data_description": {
+          "go_back": "Turn ON and click Submit to return to the settings menu without restoring a backup.",
+          "backup_file": "Select a .json file downloaded from SolixFlow Diagnostics or solix_optimizer.export_backup."
         }
       }
     },
     "error": {
-      "p1_sensor_required": "Please select a P1 Net Grid Power sensor (or a P1 Import Power sensor under Advanced Sensor Options).",
-      "exceeds_group_guardrail": "Power exceeds connection_groups × max_power_per_unit_w hardware guardrail.",
+      "p1_sensor_required": "Please select a P1 Net Grid Power sensor (or a P1 Import Power sensor under Alternative Sensor Layouts).",
+      "exceeds_group_guardrail": "Power exceeds connection_groups × max_power_per_unit_w hardware safety guardrail.",
       "invalid_soc_range": "Minimum SoC must be strictly lower than Maximum SoC.",
       "invalid_backup_json": "Invalid backup JSON or unsupported schema version. Upload a .json file downloaded from SolixFlow Diagnostics or Export Backup.",
       "integration_not_loaded": "SolixFlow is not currently loaded; please reload the integration and try again."

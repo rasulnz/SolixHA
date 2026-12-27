@@ -39,15 +39,22 @@ class ControllerConfig:
     """Entity mapping and safety guardrails for home battery control."""
 
     mode_select_entities: list[str] = field(default_factory=list)
+    flow_select_entities: list[str] = field(default_factory=list)
     discharge_number_entities: list[str] = field(default_factory=list)
     charge_number_entities: list[str] = field(default_factory=list)
     reserve_soc_entities: list[str] = field(default_factory=list)
 
-    # User-mapped option strings matching the selected battery select.* entity
+    # User-mapped option strings matching the selected battery mode select.* entity
     mode_self_consumption: str = ""
     mode_idle: str = ""
     mode_charge: str = ""
     mode_discharge_export: str = ""
+
+    # Optional secondary flow/direction select.* options (for hardware using a single
+    # external-control mode + separate charge/discharge flow selector + shared power number)
+    flow_charge: str = ""
+    flow_discharge: str = ""
+    flow_idle: str = ""
 
     shadow_mode: bool = True
     cooldown_seconds: int = DEFAULT_CONTROLLER_COOLDOWN_SECONDS
@@ -63,6 +70,7 @@ class SolixController:
         self._last_command: ControlCommand | None = None
         self._last_mode_switch_at: datetime | None = None
         self._last_applied_mode: str | None = None
+        self._last_applied_flow: str | None = None
         self._last_applied_w: float | None = None
         self._last_applied_reserve_soc: int | None = None
         self._override_until: datetime | None = None
@@ -78,6 +86,7 @@ class SolixController:
     def clear_manual_override(self) -> None:
         self._override_until = None
         self._last_applied_mode = None
+        self._last_applied_flow = None
         self._last_applied_w = None
         self._last_applied_reserve_soc = None
 
@@ -87,6 +96,15 @@ class SolixController:
             ACTION_IDLE: self.config.mode_idle,
             ACTION_CHARGE: self.config.mode_charge,
             ACTION_DISCHARGE_EXPORT: self.config.mode_discharge_export,
+        }
+        val = mapping.get(action, "")
+        return val if val else None
+
+    def _flow_for_action(self, action: str) -> str | None:
+        mapping = {
+            ACTION_CHARGE: self.config.flow_charge,
+            ACTION_DISCHARGE_EXPORT: self.config.flow_discharge,
+            ACTION_IDLE: self.config.flow_idle,
         }
         val = mapping.get(action, "")
         return val if val else None
@@ -128,6 +146,7 @@ class SolixController:
             # and re-sends the scheduled mode instead of re-triggering on the user's manual mode.
             self._override_until = None
             self._last_applied_mode = None
+            self._last_applied_flow = None
             self._last_applied_w = None
             self._last_applied_reserve_soc = None
             return False
@@ -239,10 +258,20 @@ class SolixController:
             return cmd
 
         # Cooldown & deadband check
+        target_flow = self._flow_for_action(action)
         mode_changed = target_mode is not None and target_mode != self._last_applied_mode
+        flow_changed = bool(
+            self.config.flow_select_entities
+            and target_flow is not None
+            and (target_flow != self._last_applied_flow or mode_changed)
+        )
         # In Self-Consumption, hardware tracks live household load natively — forecast wattage
         # changes alone should not trigger redundant cloud API calls while already in that mode.
-        if action == ACTION_SELF_CONSUMPTION and not mode_changed and self._last_applied_w is not None:
+        if (
+            action == ACTION_SELF_CONSUMPTION
+            and not mode_changed
+            and self._last_applied_w is not None
+        ):
             watt_changed = False
         else:
             watt_changed = (
@@ -255,7 +284,7 @@ class SolixController:
             and reserve_pct != self._last_applied_reserve_soc
         )
 
-        if mode_changed and self._last_mode_switch_at is not None:
+        if (mode_changed or flow_changed) and self._last_mode_switch_at is not None:
             elapsed = (now - self._last_mode_switch_at).total_seconds()
             if elapsed < self.config.cooldown_seconds:
                 cmd = ControlCommand(
@@ -271,7 +300,7 @@ class SolixController:
                 self._last_command = cmd
                 return cmd
 
-        if not mode_changed and not watt_changed and not reserve_changed:
+        if not mode_changed and not flow_changed and not watt_changed and not reserve_changed:
             cmd = ControlCommand(
                 timestamp=now,
                 action=action,
@@ -285,7 +314,8 @@ class SolixController:
             self._last_command = cmd
             return cmd
 
-        # Execute live commands across configured battery entities (only send what changed)
+        # Execute live commands in strict hardware-safe order:
+        # 1) Operating Mode select -> 2) Grid Flow / Direction select -> 3) Power W -> 4) Reserve SoC
         if mode_changed and target_mode and self.config.mode_select_entities:
             for ent_id in self.config.mode_select_entities:
                 await call_service(
@@ -295,8 +325,21 @@ class SolixController:
                 )
             self._last_applied_mode = target_mode
             self._last_mode_switch_at = now
+            if target_flow is None:
+                # Leaving external-control mode may make flow select unavailable/reset
+                self._last_applied_flow = None
 
-        if mode_changed or watt_changed:
+        if flow_changed and target_flow and self.config.flow_select_entities:
+            for ent_id in self.config.flow_select_entities:
+                await call_service(
+                    "select",
+                    "select_option",
+                    {"entity_id": ent_id, "option": target_flow},
+                )
+            self._last_applied_flow = target_flow
+            self._last_mode_switch_at = now
+
+        if mode_changed or flow_changed or watt_changed:
             if action == ACTION_DISCHARGE_EXPORT and self.config.discharge_number_entities:
                 for idx, ent_id in enumerate(self.config.discharge_number_entities):
                     unit_w = per_unit_w[idx] if idx < len(per_unit_w) else per_unit_w[-1]
@@ -305,8 +348,16 @@ class SolixController:
                         "set_value",
                         {"entity_id": ent_id, "value": round(unit_w)},
                     )
-            elif action == ACTION_IDLE and self.config.discharge_number_entities:
-                for ent_id in self.config.discharge_number_entities:
+            elif action == ACTION_IDLE:
+                idle_entities = list(
+                    dict.fromkeys(
+                        [
+                            *self.config.discharge_number_entities,
+                            *self.config.charge_number_entities,
+                        ]
+                    )
+                )
+                for ent_id in idle_entities:
                     await call_service(
                         "number",
                         "set_value",

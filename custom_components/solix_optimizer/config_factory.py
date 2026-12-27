@@ -12,6 +12,7 @@ from .const import (
     CONF_AWAY_SCALE_FACTOR,
     CONF_BATTERY_CHARGE_NUMBER_ENTITIES,
     CONF_BATTERY_DISCHARGE_NUMBER_ENTITIES,
+    CONF_BATTERY_FLOW_SELECT_ENTITIES,
     CONF_BATTERY_MODE_SELECT_ENTITIES,
     CONF_BATTERY_RESERVE_SOC_ENTITIES,
     CONF_BUY_FEE_EX_VAT,
@@ -24,6 +25,9 @@ from .const import (
     CONF_CONNECTION_GROUPS,
     CONF_DEGRADATION_COST,
     CONF_ENERGY_TAX_EX_VAT,
+    CONF_FLOW_CHARGE,
+    CONF_FLOW_DISCHARGE,
+    CONF_FLOW_IDLE,
     CONF_HOME_ALL_DAY_SCALE_FACTOR,
     CONF_MAX_CHARGE_POWER_W,
     CONF_MAX_DISCHARGE_POWER_W,
@@ -142,6 +146,7 @@ def build_controller_config(cfg: Mapping[str, Any]) -> ControllerConfig:
     """Build ControllerConfig dataclass from merged config entry data/options."""
     return ControllerConfig(
         mode_select_entities=list(cfg.get(CONF_BATTERY_MODE_SELECT_ENTITIES, [])),
+        flow_select_entities=list(cfg.get(CONF_BATTERY_FLOW_SELECT_ENTITIES, [])),
         discharge_number_entities=list(
             cfg.get(CONF_BATTERY_DISCHARGE_NUMBER_ENTITIES, [])
         ),
@@ -151,6 +156,9 @@ def build_controller_config(cfg: Mapping[str, Any]) -> ControllerConfig:
         mode_idle=str(cfg.get(CONF_MODE_IDLE, "")),
         mode_charge=str(cfg.get(CONF_MODE_CHARGE, "")),
         mode_discharge_export=str(cfg.get(CONF_MODE_DISCHARGE_EXPORT, "")),
+        flow_charge=str(cfg.get(CONF_FLOW_CHARGE, "")),
+        flow_discharge=str(cfg.get(CONF_FLOW_DISCHARGE, "")),
+        flow_idle=str(cfg.get(CONF_FLOW_IDLE, "")),
         shadow_mode=bool(cfg.get(CONF_SHADOW_MODE, True)),
     )
 

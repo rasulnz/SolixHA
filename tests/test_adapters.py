@@ -247,3 +247,34 @@ def test_live_solar_nowcast_captures_unforecasted_sunshine() -> None:
     # Next slot is blended upward, decaying smoothly back to forecast by 1.5h+
     assert 500.0 < updated[1] < 1800.0
     assert updated[6] == pytest.approx(100.0)
+
+
+def test_stale_primary_solar_forecast_triggers_weather_fallback() -> None:
+    """Stale Forecast.Solar data from days ago returns None so weather.* fallback kicks in."""
+    from custom_components.solix_optimizer.solar_adapter import align_solar_forecast
+
+    t0 = datetime(2026, 12, 27, 11, 0, tzinfo=UTC)
+    intervals = [(t0 + timedelta(hours=h), t0 + timedelta(hours=h + 1)) for h in range(3)]
+    stale_attrs = {
+        "watts": {
+            "2026-12-22T11:00:00+00:00": 900,
+            "2026-12-22T12:00:00+00:00": 1100,
+        }
+    }
+    assert align_solar_forecast(intervals, stale_attrs) is None
+
+    sunny_wx = [
+        {"datetime": (t0 + timedelta(hours=h)).isoformat(), "cloud_coverage": 10}
+        for h in range(3)
+    ]
+    fallback = build_solar_forecast(
+        slot_intervals=intervals,
+        solar_attributes=stale_attrs,
+        weather_forecasts=sunny_wx,
+        latitude=52.0,
+        longitude=5.0,
+        pv_peak_kwp=4.0,
+        pv_tilt_deg=35.0,
+        pv_azimuth_deg=180.0,
+    )
+    assert max(fallback) > 500.0

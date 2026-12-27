@@ -297,3 +297,106 @@ async def test_controller_avoids_redundant_mode_and_reserve_api_calls() -> None:
     assert calls == [
         ("number", "set_value", {"entity_id": "number.battery_reserve", "value": 15})
     ]
+
+
+@pytest.mark.asyncio
+async def test_controller_secondary_flow_select_and_shared_power_control() -> None:
+    """Mode select + secondary Grid Flow select + shared Power Control dispatch in strict order."""
+    calls: list[tuple[str, str, dict]] = []
+
+    async def _svc(domain: str, service: str, data: dict) -> None:
+        calls.append((domain, service, data))
+
+    bat = BatteryConfig(
+        capacity_kwh=7.0,
+        connection_groups=1,
+        max_power_per_unit_w=3500.0,
+        max_charge_power_w=3000.0,
+        max_discharge_power_w=3000.0,
+        min_soc_pct=5.0,
+    )
+    ctrl = SolixController(
+        ControllerConfig(
+            mode_select_entities=["select.battery_operating_mode"],
+            flow_select_entities=["select.battery_grid_flow"],
+            charge_number_entities=["number.battery_power_control"],
+            discharge_number_entities=["number.battery_power_control"],
+            reserve_soc_entities=["number.battery_discharge_limit"],
+            mode_self_consumption="Self-Consumption Mode",
+            mode_idle="Third-Party Controlled",
+            mode_charge="Third-Party Controlled",
+            mode_discharge_export="Third-Party Controlled",
+            flow_charge="Grid-to-Battery Charge Power",
+            flow_discharge="On-Grid Port Output Power",
+            shadow_mode=False,
+            cooldown_seconds=300,
+        )
+    )
+    t0 = datetime(2026, 12, 28, 3, 0, tzinfo=UTC)
+
+    # 1. Charge: Mode -> Flow -> Power -> Reserve SoC in strict order
+    c1 = await ctrl.apply_slot(
+        _make_slot(ACTION_CHARGE, charge_w=3000.0), bat, t0, call_service=_svc
+    )
+    assert c1.applied is True
+    assert calls == [
+        ("select", "select_option", {"entity_id": "select.battery_operating_mode", "option": "Third-Party Controlled"}),
+        ("select", "select_option", {"entity_id": "select.battery_grid_flow", "option": "Grid-to-Battery Charge Power"}),
+        ("number", "set_value", {"entity_id": "number.battery_power_control", "value": 3000}),
+        ("number", "set_value", {"entity_id": "number.battery_discharge_limit", "value": 5}),
+    ]
+    calls.clear()
+
+    # 2. Switch to Grid Export (same Operating Mode, different Grid Flow): Flow -> Power only
+    c2 = await ctrl.apply_slot(
+        _make_slot(ACTION_DISCHARGE_EXPORT, discharge_w=2500.0),
+        bat,
+        t0 + timedelta(minutes=15),
+        call_service=_svc,
+    )
+    assert c2.applied is True
+    assert calls == [
+        ("select", "select_option", {"entity_id": "select.battery_grid_flow", "option": "On-Grid Port Output Power"}),
+        ("number", "set_value", {"entity_id": "number.battery_power_control", "value": 2500}),
+    ]
+    calls.clear()
+
+    # 3. Switch to Idle: sets shared Power Control to 0 W ONCE (no duplicate call)
+    c3 = await ctrl.apply_slot(
+        _make_slot(ACTION_IDLE),
+        bat,
+        t0 + timedelta(minutes=30),
+        call_service=_svc,
+    )
+    assert c3.applied is True
+    assert calls == [
+        ("number", "set_value", {"entity_id": "number.battery_power_control", "value": 0}),
+    ]
+    calls.clear()
+
+    # 4. Switch to Self-Consumption: sets Operating Mode only (never touches unavailable Grid Flow)
+    c4 = await ctrl.apply_slot(
+        _make_slot(ACTION_SELF_CONSUMPTION, discharge_w=600.0),
+        bat,
+        t0 + timedelta(minutes=45),
+        call_service=_svc,
+    )
+    assert c4.applied is True
+    assert calls == [
+        ("select", "select_option", {"entity_id": "select.battery_operating_mode", "option": "Self-Consumption Mode"}),
+    ]
+    calls.clear()
+
+    # 5. Return to Grid Export from Self-Consumption: re-applies BOTH Mode and Flow before Power
+    c5 = await ctrl.apply_slot(
+        _make_slot(ACTION_DISCHARGE_EXPORT, discharge_w=2000.0),
+        bat,
+        t0 + timedelta(minutes=60),
+        call_service=_svc,
+    )
+    assert c5.applied is True
+    assert calls == [
+        ("select", "select_option", {"entity_id": "select.battery_operating_mode", "option": "Third-Party Controlled"}),
+        ("select", "select_option", {"entity_id": "select.battery_grid_flow", "option": "On-Grid Port Output Power"}),
+        ("number", "set_value", {"entity_id": "number.battery_power_control", "value": 2000}),
+    ]

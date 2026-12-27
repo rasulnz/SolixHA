@@ -33,7 +33,7 @@ input_number:
     min: 5
     max: 80
     step: 5
-    initial: 10
+    initial: 5
     unit_of_measurement: "%"
 
   mock_battery_temperature:
@@ -48,13 +48,74 @@ input_select:
   mock_battery_mode:
     name: Mock Battery Usage Mode
     options:
-      - Self-Consumption
-      - Manual Output
-      - AC Backup Charge
-      - Time of Use
-    initial: Self-Consumption
+      - Self-Consumption Mode
+      - Third-Party Controlled
+      - Custom Mode
+      - Smart Mode
+    initial: Self-Consumption Mode
+
+  mock_battery_grid_flow:
+    name: Mock Battery Grid Flow
+    options:
+      - Grid-to-Battery Charge Power
+      - On-Grid Port Output Power
+    initial: Grid-to-Battery Charge Power
 
 template:
+  - select:
+      - name: "Mock Battery Operating Mode"
+        unique_id: mock_battery_operating_mode
+        state: "{{ states('input_select.mock_battery_mode') }}"
+        options: >
+          {{ ['Self-Consumption Mode', 'Third-Party Controlled', 'Custom Mode', 'Smart Mode'] }}
+        select_option:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.mock_battery_mode
+            data:
+              option: "{{ option }}"
+
+      - name: "Mock Battery Grid Flow"
+        unique_id: mock_battery_grid_flow
+        state: "{{ states('input_select.mock_battery_grid_flow') }}"
+        options: >
+          {{ ['Grid-to-Battery Charge Power', 'On-Grid Port Output Power'] }}
+        select_option:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.mock_battery_grid_flow
+            data:
+              option: "{{ option }}"
+
+  - number:
+      - name: "Mock Battery Power Control"
+        unique_id: mock_battery_power_control
+        unit_of_measurement: "W"
+        min: 0
+        max: 3500
+        step: 100
+        state: "{{ states('input_number.mock_battery_discharge_power') | float(0) }}"
+        set_value:
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.mock_battery_discharge_power
+            data:
+              value: "{{ value }}"
+
+      - name: "Mock Battery Discharge Limit"
+        unique_id: mock_battery_discharge_limit
+        unit_of_measurement: "%"
+        min: 5
+        max: 80
+        step: 1
+        state: "{{ states('input_number.mock_battery_reserve_soc') | float(5) }}"
+        set_value:
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.mock_battery_reserve_soc
+            data:
+              value: "{{ value }}"
+
   - sensor:
       - name: "Mock P1 Net Power"
         unique_id: mock_p1_net_power
@@ -75,12 +136,40 @@ template:
         state_class: measurement
         state: "{{ states('input_number.mock_battery_soc') | float(100) }}"
 
+      - name: "Mock Battery Charging Power"
+        unique_id: mock_battery_charging_power
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        state: >
+          {% if is_state('select.mock_battery_operating_mode', 'Third-Party Controlled')
+                and is_state('select.mock_battery_grid_flow', 'Grid-to-Battery Charge Power') %}
+            {{ states('number.mock_battery_power_control') | float(0) | round(0) }}
+          {% else %}
+            0
+          {% endif %}
+
+      - name: "Mock Battery Discharging Power"
+        unique_id: mock_battery_discharging_power
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        state: >
+          {% if is_state('select.mock_battery_operating_mode', 'Third-Party Controlled')
+                and is_state('select.mock_battery_grid_flow', 'On-Grid Port Output Power') %}
+            {{ states('number.mock_battery_power_control') | float(0) | round(0) }}
+          {% else %}
+            0
+          {% endif %}
+
       - name: "Mock Battery AC Power"
         unique_id: mock_battery_ac_power
         unit_of_measurement: "W"
         device_class: power
         state_class: measurement
-        state: "0"
+        state: >
+          {{ (states('sensor.mock_battery_charging_power') | float(0)
+              - states('sensor.mock_battery_discharging_power') | float(0)) | round(0) }}
 
       - name: "Mock Battery Temperature"
         unique_id: mock_battery_temperature_sensor

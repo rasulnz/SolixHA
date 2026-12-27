@@ -63,11 +63,13 @@ docker compose -f dev/docker-compose.yml up
 2. Restart Home Assistant (**Settings → System → Restart**).
 
 ### Initial Configuration (UI Setup Wizard)
+> **Full field-by-field guide:** See **[CONFIGURATION.md](CONFIGURATION.md)** for detailed explanations and recommended values for every setting.
+
 1. Go to **Settings → Devices & Services → Add Integration** → search **SolixFlow**.
-2. **Step 1 (Meters & Tariff)**: Select your P1 power sensor, battery SoC & AC power sensor(s), and Nord Pool NL current price sensor (with `spot_formula` default). Enter your Energy Provider's buy/sell fees, Dutch *energiebelasting* (EB), 21% BTW, and *saldering* mode.
-3. **Step 2 (Solar & Forecast)**: Select your live solar power sensor (`pv_coupling_mode = ac_coupled` if your roof inverter is on a separate circuit), plus Forecast.Solar / Solcast (or fallback `weather.*` entity + panel kWp).
-4. **Step 3 (Battery, Guardrails & Habit Window)**: Set capacity (`7.0 kWh`), connection groups (`1` = 3,500 W max; `2` = 7,000 W max), max charge/discharge power (`3,000 W`), RTE (`0.88`), min/max SoC (`5–100%`), degradation cost (`€0.025/kWh`), and habit rolling window (`4 weeks` default).
-5. **Step 4 (Control Mapping — Optional during Shadow Mode)**: Leave blank to run purely in Shadow Mode while building history, or map your battery's mode `select.*` and output `number.*` entities. **Shadow Mode starts ON by default.**
+2. **Step 1 of 3 (Smart Meter & Battery Sensors)**: Select your P1 Net Power sensor, Battery SoC sensor(s), and separate Charging/Discharging Power sensors (or expand *Alternative Sensor Layouts* for a single signed battery sensor / split P1).
+3. **Step 2 of 3 (Dynamic Electricity Prices & Solar)**: Select your Nord Pool / dynamic provider price sensor (pre-filled with NL 2027 taxes & fees), plus optional live Solar Power & Solar Forecast sensors.
+4. **Step 3 of 3 (Battery Size & Power Guardrails)**: Set capacity (`7.0 kWh`), connection groups (`1` = 3,500 W max; `2` = 7,000 W max), max charge/discharge power (`3,000 W`), min SoC (`5%`), and grid export toggle. **Shadow Mode starts ON by default.**
+5. **Reconfigure anytime (`Configure`)**: Opens a direct **7-item Settings menu** (*Meters*, *Prices & Taxes*, *Solar*, *Battery & Economics*, *Live Battery Control*, *Habits & Toggles*, *Restore Backup*) — edit as many sections as you like and click **`✅ Save & Apply Changes`** once at the end.
 
 ---
 

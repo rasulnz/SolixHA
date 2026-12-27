@@ -116,6 +116,17 @@ def align_solar_forecast(
         (p[0].timestamp() if p[0].tzinfo else p[0].replace(tzinfo=UTC).timestamp(), p[1])
         for p in points
     ]
+    if slot_intervals:
+        first_start = slot_intervals[0][0]
+        first_s = (
+            first_start.timestamp()
+            if first_start.tzinfo
+            else first_start.replace(tzinfo=UTC).timestamp()
+        )
+        # If the newest primary forecast point is already before our horizon (stale outage cache),
+        # return None so SolixFlow falls back to weather.* instead of returning all zeros.
+        if pt_secs[-1][0] < first_s:
+            return None
 
     for start, end in slot_intervals:
         mid = start + (end - start) / 2
