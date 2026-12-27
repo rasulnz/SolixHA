@@ -20,7 +20,9 @@ from .const import (
     CHART_HISTORY_RETENTION_DAYS,
     DEFAULT_FALLBACK_LOAD_W,
     DEFAULT_HABIT_WINDOW_WEEKS,
+    DEFAULT_HOME_ALL_DAY_END_HOUR,
     DEFAULT_HOME_ALL_DAY_EVENING_CUTOFF_HOUR,
+    DEFAULT_HOME_ALL_DAY_START_HOUR,
     DEFAULT_NO_COOKING_END_HOUR,
     DEFAULT_NO_COOKING_START_HOUR,
     DEFAULT_NOWCAST_TAU_HOURS,
@@ -347,12 +349,13 @@ class HabitForecaster:
                 self._rebuild_from_base()
 
     def get_day_flags(self, day: date | str) -> dict[str, bool]:
-        """Return {'away': bool, 'no_cooking': bool} for the given date."""
+        """Return {'away': bool, 'no_cooking': bool, 'home_all_day': bool} for the given date."""
         key = day.isoformat() if isinstance(day, date) else str(day)
         raw = self._day_flags.get(key)
         return {
             "away": bool(raw.get("away", False)) if raw else False,
             "no_cooking": bool(raw.get("no_cooking", False)) if raw else False,
+            "home_all_day": bool(raw.get("home_all_day", False)) if raw else False,
         }
 
     def get_all_day_flags(self) -> dict[str, dict[str, bool]]:
@@ -361,9 +364,10 @@ class HabitForecaster:
             d: {
                 "away": bool(f.get("away", False)),
                 "no_cooking": bool(f.get("no_cooking", False)),
+                "home_all_day": bool(f.get("home_all_day", False)),
             }
             for d, f in sorted(self._day_flags.items())
-            if f.get("away") or f.get("no_cooking")
+            if f.get("away") or f.get("no_cooking") or f.get("home_all_day")
         }
 
     def set_day_flags(
@@ -372,19 +376,29 @@ class HabitForecaster:
         *,
         away: bool | None = None,
         no_cooking: bool | None = None,
+        home_all_day: bool | None = None,
     ) -> bool:
-        """Retroactively set/clear 'away' and/or 'no_cooking' for a date and rebuild baseline."""
+        """Retroactively set/clear 'away', 'no_cooking', and/or 'home_all_day' and rebuild baseline."""
         key = day.isoformat() if isinstance(day, date) else str(day)
         date.fromisoformat(key)
 
         cur = self.get_day_flags(key)
         new_away = cur["away"] if away is None else bool(away)
         new_no_cooking = cur["no_cooking"] if no_cooking is None else bool(no_cooking)
-        if new_away == cur["away"] and new_no_cooking == cur["no_cooking"]:
+        new_home_all_day = cur["home_all_day"] if home_all_day is None else bool(home_all_day)
+        if (
+            new_away == cur["away"]
+            and new_no_cooking == cur["no_cooking"]
+            and new_home_all_day == cur["home_all_day"]
+        ):
             return False
 
-        if new_away or new_no_cooking:
-            self._day_flags[key] = {"away": new_away, "no_cooking": new_no_cooking}
+        if new_away or new_no_cooking or new_home_all_day:
+            self._day_flags[key] = {
+                "away": new_away,
+                "no_cooking": new_no_cooking,
+                "home_all_day": new_home_all_day,
+            }
         else:
             self._day_flags.pop(key, None)
 
@@ -398,12 +412,17 @@ class HabitForecaster:
             return False
         if flags.get("away"):
             return True
-        if flags.get("no_cooking"):
-            hour = slot_idx // 4
-            return _hour_in_window(
+        hour = slot_idx // 4
+        if flags.get("home_all_day") and _hour_in_window(
+            hour, DEFAULT_HOME_ALL_DAY_START_HOUR, DEFAULT_HOME_ALL_DAY_END_HOUR
+        ):
+            return True
+        return bool(
+            flags.get("no_cooking")
+            and _hour_in_window(
                 hour, self._no_cooking_start_hour, self._no_cooking_end_hour
             )
-        return False
+        )
 
     def _apply_slot_to(
         self,
@@ -816,10 +835,12 @@ class HabitForecaster:
                 if isinstance(flag_map, dict):
                     away_v = bool(flag_map.get("away", False))
                     no_cook_v = bool(flag_map.get("no_cooking", False))
-                    if away_v or no_cook_v:
+                    home_v = bool(flag_map.get("home_all_day", False))
+                    if away_v or no_cook_v or home_v:
                         parsed_flags[str(day_str)] = {
                             "away": away_v,
                             "no_cooking": no_cook_v,
+                            "home_all_day": home_v,
                         }
         self._day_flags = parsed_flags
 
@@ -890,6 +911,7 @@ class HabitForecaster:
 # Pure-Python Home Assistant Recorder History / Statistics Backfill Helpers
 # ---------------------------------------------------------------------------
 _SLOT_SECONDS = 900
+_DEFAULT_P1_MAX_HOLD_SECONDS = 6 * 3600.0  # Don't stretch a single P1 reading across multi-day HA outages
 _INVALID_STATE_VALUES = frozenset({"", "unknown", "unavailable", "none"})
 
 
@@ -1137,8 +1159,13 @@ def bucket_state_history_to_15m(
     end_time: datetime,
     *,
     entity_kinds: Mapping[str, str] | None = None,
+    entity_max_hold_seconds: Mapping[str, float] | None = None,
 ) -> dict[int, dict[str, float]]:
-    """Convert HA Recorder state history events into time-weighted 15-minute slot means."""
+    """Convert HA Recorder state history events into time-weighted 15-minute slot means.
+
+    When `entity_max_hold_seconds` specifies a cap for an entity (e.g., 6h for P1 meters),
+    a single stale state is never stretched across multi-day Home Assistant outages.
+    """
     window_start = start_time.timestamp()
     window_end = end_time.timestamp()
     if window_end <= window_start:
@@ -1148,6 +1175,7 @@ def bucket_state_history_to_15m(
     for ent_id, states in state_history.items():
         fallback_unit = entity_units.get(ent_id)
         kind = entity_kinds.get(ent_id, "power") if entity_kinds else "power"
+        max_hold = entity_max_hold_seconds.get(ent_id) if entity_max_hold_seconds else None
         events: list[tuple[float, float | None]] = []
         for item in states:
             parsed = _extract_state_event(item, fallback_unit, kind=kind)
@@ -1161,6 +1189,8 @@ def bucket_state_history_to_15m(
             if val is None:
                 continue
             next_ts = events[idx + 1][0] if idx + 1 < len(events) else window_end
+            if max_hold is not None and max_hold > 0.0:
+                next_ts = min(next_ts, ev_ts + max_hold)
             if next_ts <= ev_ts:
                 continue
             _accumulate_segment(
@@ -1192,8 +1222,21 @@ def reconstruct_backfill_samples(
             statistics, sensor_config.entity_units, start_time, end_time
         )
     if state_history:
+        p1_hold_caps = {
+            e: _DEFAULT_P1_MAX_HOLD_SECONDS
+            for e in (
+                sensor_config.p1_net_entity,
+                sensor_config.p1_import_entity,
+                sensor_config.p1_export_entity,
+            )
+            if e
+        }
         hist_slots = bucket_state_history_to_15m(
-            state_history, sensor_config.entity_units, start_time, end_time
+            state_history,
+            sensor_config.entity_units,
+            start_time,
+            end_time,
+            entity_max_hold_seconds=p1_hold_caps,
         )
         for slot_epoch, ent_map in hist_slots.items():
             merged.setdefault(slot_epoch, {}).update(ent_map)
@@ -1332,8 +1375,22 @@ def reconstruct_chart_history_slots(
             statistics, units, start_time, end_time, entity_kinds=kinds
         )
     if state_history:
+        p1_hold_caps = {
+            e: _DEFAULT_P1_MAX_HOLD_SECONDS
+            for e in (
+                config.sensors.p1_net_entity,
+                config.sensors.p1_import_entity,
+                config.sensors.p1_export_entity,
+            )
+            if e
+        }
         hist_slots = bucket_state_history_to_15m(
-            state_history, units, start_time, end_time, entity_kinds=kinds
+            state_history,
+            units,
+            start_time,
+            end_time,
+            entity_kinds=kinds,
+            entity_max_hold_seconds=p1_hold_caps,
         )
         for slot_epoch, ent_map in hist_slots.items():
             merged.setdefault(slot_epoch, {}).update(ent_map)

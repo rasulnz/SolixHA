@@ -211,7 +211,11 @@ async def test_coordinator_retroactive_past_day_flags_persist_and_trigger_refres
     # Verify flags persisted alongside daily chart history and round-trip into a fresh coordinator
     exported_history = coord._export_chart_history_dict()
     assert exported_history["day_flags"] == {
-        yesterday_dt.date().isoformat(): {"away": True, "no_cooking": True}
+        yesterday_dt.date().isoformat(): {
+            "away": True,
+            "no_cooking": True,
+            "home_all_day": False,
+        }
     }
     exported_habits = coord.forecaster.to_dict()
 
@@ -220,7 +224,11 @@ async def test_coordinator_retroactive_past_day_flags_persist_and_trigger_refres
     coord2._load_chart_history_dict(exported_history, now.date())
     coord2._sync_day_flags_from_stores(now.date())
 
-    assert coord2.get_day_flags(yesterday_dt.date()) == {"away": True, "no_cooking": True}
+    assert coord2.get_day_flags(yesterday_dt.date()) == {
+        "away": True,
+        "no_cooking": True,
+        "home_all_day": False,
+    }
     assert coord2.forecaster.predict_slot_baseline(yesterday_dt.replace(hour=10, minute=0)) == pytest.approx(
         baseline_10
     )
@@ -231,3 +239,70 @@ async def test_coordinator_retroactive_past_day_flags_persist_and_trigger_refres
     # Rejects dates outside [today - 7d, today - 1d]
     assert await coord.async_set_past_day_flag(now.date(), away=True) is False
     assert await coord.async_set_past_day_flag(now.date() - timedelta(days=8), away=True) is False
+
+
+async def test_vacation_mode_clears_today_stale_flags_and_utc_bucket_uses_local_tz(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Switching Away -> Vacation clears stale today flags, and UTC telemetry buckets normalize to local tz."""
+    from datetime import timezone
+
+    cet = timezone(timedelta(hours=1))
+    now_local = datetime(2026, 6, 29, 0, 20, tzinfo=cet)  # 00:20 local = 23:20 UTC previous day!
+    _install_ha_stubs(monkeypatch, now_local)
+    # Override as_local stub so UTC datetimes genuinely convert to CET (+01:00)
+    dt_mod = sys.modules["homeassistant.util.dt"]
+    monkeypatch.setattr(dt_mod, "as_local", lambda dt: dt.astimezone(cet))
+
+    coord_mod = importlib.import_module("custom_components.solix_optimizer.coordinator")
+    entry = _DummyEntry()
+    coord = coord_mod.SolixOptimizerCoordinator(hass=object(), entry=entry)
+
+    async def _fake_fast_reoptimize() -> None:
+        return None
+
+    monkeypatch.setattr(coord, "_async_fast_reoptimize", _fake_fast_reoptimize)
+
+    # 1. Turn Away Today ON -> flags today; switch to Vacation Mode -> clears stale Away flag;
+    #    Home All Day ON -> sets home_all_day flag
+    await coord.async_set_away_today(True)
+    assert coord.get_day_flags(now_local.date()) == {
+        "away": True,
+        "no_cooking": False,
+        "home_all_day": False,
+    }
+    await coord.async_set_vacation_mode(True)
+    assert coord.get_day_flags(now_local.date()) == {
+        "away": False,
+        "no_cooking": False,
+        "home_all_day": False,
+    }
+    await coord.async_set_home_all_day(True)
+    assert coord.get_day_flags(now_local.date()) == {
+        "away": False,
+        "no_cooking": False,
+        "home_all_day": True,
+    }
+
+    # 2. Simulate HA async_track_time_interval passing a UTC timestamp (2026-06-28 23:20 UTC == 2026-06-29 00:20 CET)
+    from custom_components.solix_optimizer.models import LoadBreakdown
+
+    monkeypatch.setattr(
+        coord,
+        "_sample_load_breakdown",
+        lambda: LoadBreakdown(
+            p1_net_w=400.0,
+            pv_w=0.0,
+            battery_charge_w=0.0,
+            battery_discharge_w=0.0,
+            battery_net_w=0.0,
+            reconstructed_load_w=400.0,
+            pv_included_in_balance=True,
+        ),
+    )
+    utc_now = now_local.astimezone(UTC)
+    await coord._handle_telemetry_sample(utc_now)
+    assert coord._bucket_start is not None
+    assert coord._bucket_start.date() == now_local.date()
+    assert coord._bucket_start.hour == 0
+    assert coord._bucket_start.minute == 15

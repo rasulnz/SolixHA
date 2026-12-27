@@ -513,7 +513,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
     def step_savings_browse_offset(self, delta: int) -> None:
         """Step Euro Savings browser backward (+1) or forward (-1) in RAM, clamped to recorded data."""
         max_off = self.savings.max_browse_offset(
-            dt_util.now().date(), self.savings_browse_period
+            dt_util.as_local(dt_util.now()).date(), self.savings_browse_period
         )
         new_off = max(0, min(max_off, self.savings_browse_offset + int(delta)))
         if new_off != self.savings_browse_offset:
@@ -575,7 +575,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
     def valid_chart_day_offsets(self, ref_date: date | None = None) -> list[int]:
         """Return valid chart day offsets in descending order (+1, 0, and past days with data)."""
-        today = ref_date or dt_util.now().date()
+        today = ref_date or dt_util.as_local(dt_util.now()).date()
         return [1, 0] + [
             -d
             for d in range(1, CHART_HISTORY_RETENTION_DAYS + 1)
@@ -620,7 +620,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
     def needs_chart_history_backfill(self, ref_date: date | None = None) -> bool:
         """Return True when past 7-day chart history should be backfilled from Recorder."""
-        today = ref_date or dt_util.now().date()
+        today = ref_date or dt_util.as_local(dt_util.now()).date()
         if self.min_chart_day_offset(today) == 0:
             return True
         if not self._chart_history_backfilled:
@@ -704,10 +704,12 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 if isinstance(flag_map, dict):
                     away_v = bool(flag_map.get("away", False))
                     no_cook_v = bool(flag_map.get("no_cooking", False))
-                    if away_v or no_cook_v:
+                    home_v = bool(flag_map.get("home_all_day", False))
+                    if away_v or no_cook_v or home_v:
                         parsed_flags[str(day_str)] = {
                             "away": away_v,
                             "no_cooking": no_cook_v,
+                            "home_all_day": home_v,
                         }
         self._chart_day_flags = parsed_flags
 
@@ -731,11 +733,18 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                     continue
                 if d < cutoff or d > today:
                     continue
-                prev = merged.get(day_str, {"away": False, "no_cooking": False})
+                prev = merged.get(
+                    day_str, {"away": False, "no_cooking": False, "home_all_day": False}
+                )
                 away_v = prev["away"] or bool(flag_map.get("away", False))
                 no_cook_v = prev["no_cooking"] or bool(flag_map.get("no_cooking", False))
-                if away_v or no_cook_v:
-                    merged[day_str] = {"away": away_v, "no_cooking": no_cook_v}
+                home_v = prev["home_all_day"] or bool(flag_map.get("home_all_day", False))
+                if away_v or no_cook_v or home_v:
+                    merged[day_str] = {
+                        "away": away_v,
+                        "no_cooking": no_cook_v,
+                        "home_all_day": home_v,
+                    }
 
         self._chart_day_flags = merged
         for day_str, flag_map in merged.items():
@@ -743,6 +752,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 day_str,
                 away=flag_map["away"],
                 no_cooking=flag_map["no_cooking"],
+                home_all_day=flag_map["home_all_day"],
             )
         self.forecaster.mark_saved()
         self._chart_history_dirty = False
@@ -755,13 +765,14 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         return today + timedelta(days=self.chart_day_offset)
 
     def get_day_flags(self, target_date: date | str) -> dict[str, bool]:
-        """Return persisted {'away': bool, 'no_cooking': bool} flags for a calendar date."""
+        """Return persisted {'away': bool, 'no_cooking': bool, 'home_all_day': bool} flags."""
         key = target_date.isoformat() if isinstance(target_date, date) else str(target_date)
         raw = self._chart_day_flags.get(key)
         if raw is not None:
             return {
                 "away": bool(raw.get("away", False)),
                 "no_cooking": bool(raw.get("no_cooking", False)),
+                "home_all_day": bool(raw.get("home_all_day", False)),
             }
         return self.forecaster.get_day_flags(key)
 
@@ -778,8 +789,9 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         *,
         away: bool | None = None,
         no_cooking: bool | None = None,
+        home_all_day: bool | None = None,
     ) -> bool:
-        """Retroactively toggle 'away' / 'no_cooking' for a past day and refresh optimizer."""
+        """Retroactively toggle 'away' / 'no_cooking' / 'home_all_day' for a past day and refresh."""
         day_obj = (
             target_date
             if isinstance(target_date, date)
@@ -800,19 +812,30 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         cur = self.get_day_flags(day_str)
         new_away = cur["away"] if away is None else bool(away)
         new_no_cooking = cur["no_cooking"] if no_cooking is None else bool(no_cooking)
-        if new_away == cur["away"] and new_no_cooking == cur["no_cooking"]:
+        new_home_all_day = (
+            cur["home_all_day"] if home_all_day is None else bool(home_all_day)
+        )
+        if (
+            new_away == cur["away"]
+            and new_no_cooking == cur["no_cooking"]
+            and new_home_all_day == cur["home_all_day"]
+        ):
             return False
 
-        if new_away or new_no_cooking:
+        if new_away or new_no_cooking or new_home_all_day:
             self._chart_day_flags[day_str] = {
                 "away": new_away,
                 "no_cooking": new_no_cooking,
+                "home_all_day": new_home_all_day,
             }
         else:
             self._chart_day_flags.pop(day_str, None)
 
         self.forecaster.set_day_flags(
-            day_str, away=new_away, no_cooking=new_no_cooking
+            day_str,
+            away=new_away,
+            no_cooking=new_no_cooking,
+            home_all_day=new_home_all_day,
         )
         self._chart_history_dirty = True
         self._schedule_deferred_save()
@@ -825,29 +848,35 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         *,
         away: bool | None = None,
         no_cooking: bool | None = None,
+        home_all_day: bool | None = None,
     ) -> bool:
-        """Toggle 'away' / 'no_cooking' on the past day currently selected in the chart."""
+        """Toggle 'away' / 'no_cooking' / 'home_all_day' on the past day selected in the chart."""
         target = self.selected_past_chart_date()
         if target is None:
             return False
         return await self.async_set_past_day_flag(
-            target, away=away, no_cooking=no_cooking
+            target, away=away, no_cooking=no_cooking, home_all_day=home_all_day
         )
 
     def _sync_today_day_flags(self) -> None:
-        """Mirror today's proactive Away / No Cooking switches into persisted daily flags."""
+        """Mirror today's proactive override switches into persisted daily flags."""
         today_str = dt_util.as_local(dt_util.now()).date().isoformat()
         new_away = bool(self.away_today)
         new_no_cooking = bool(self.no_cooking_tonight)
-        if new_away or new_no_cooking:
+        new_home_all_day = bool(self.home_all_day)
+        if new_away or new_no_cooking or new_home_all_day:
             self._chart_day_flags[today_str] = {
                 "away": new_away,
                 "no_cooking": new_no_cooking,
+                "home_all_day": new_home_all_day,
             }
         else:
             self._chart_day_flags.pop(today_str, None)
         if self.forecaster.set_day_flags(
-            today_str, away=new_away, no_cooking=new_no_cooking
+            today_str,
+            away=new_away,
+            no_cooking=new_no_cooking,
+            home_all_day=new_home_all_day,
         ):
             self._chart_history_dirty = True
             self._schedule_deferred_save()
@@ -1117,9 +1146,10 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             return
 
         self._latest_breakdown = breakdown
+        now_local = dt_util.as_local(now)
         if self._bucket_start is None:
-            self._bucket_start = now.replace(
-                minute=(now.minute // 15) * 15, second=0, microsecond=0
+            self._bucket_start = now_local.replace(
+                minute=(now_local.minute // 15) * 15, second=0, microsecond=0
             )
         self._bucket_samples.append(breakdown)
         if len(self._bucket_samples) > 60:
@@ -1167,9 +1197,11 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             avg_ch = sum(s.battery_charge_w for s in self._bucket_samples) / n
             avg_dis = sum(s.battery_discharge_w for s in self._bucket_samples) / n
 
+            bucket_local = dt_util.as_local(self._bucket_start)
+
             # Update 7-day habit model (automatically paused if No Cooking / Away active)
             self.forecaster.observe(
-                slot_start=self._bucket_start,
+                slot_start=bucket_local,
                 gross_load_w=avg_load,
                 active_modifiers=self.active_modifiers(),
             )
@@ -1181,7 +1213,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 else 0.0
             )
             self.savings.record_interval(
-                slot_start=self._bucket_start,
+                slot_start=bucket_local,
                 duration_hours=0.25,
                 p1_net_w=avg_p1,
                 reconstructed_load_w=avg_load,
@@ -1206,7 +1238,6 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 reconstructed_load_w=avg_load,
                 pv_included_in_balance=(pv_mode == PV_COUPLING_AC),
             )
-            bucket_local = dt_util.as_local(self._bucket_start)
             bucket_day = bucket_local.date().isoformat()
             bucket_key = bucket_local.isoformat()
             is_new_day = bucket_day not in self._chart_history
@@ -1316,7 +1347,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
     def get_combined_chart_schedule(self) -> list[dict[str, Any]]:
         """Return chart slots for the active day (Today/Tomorrow OR selected past day -1..-7)."""
-        today = dt_util.now().date()
+        today = dt_util.as_local(dt_util.now()).date()
         if self.chart_day_offset < 0:
             target_day = (today + timedelta(days=self.chart_day_offset)).isoformat()
             day_map = self._chart_history.get(target_day, {})
@@ -2054,8 +2085,10 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         )
         backfilled = merge_chart_history_slots(self._chart_history, backfilled_slots)
 
-        if history_ok:
+        marked_backfilled = False
+        if history_ok and not self._chart_history_backfilled:
             self._chart_history_backfilled = True
+            marked_backfilled = True
 
         if backfilled > 0:
             self._prune_chart_history(today)
@@ -2063,6 +2096,10 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             self._schedule_deferred_save()
             self._notify_chart_day()
             _LOGGER.info("Backfilled %d 15-min chart history slots from Recorder", backfilled)
+        elif marked_backfilled:
+            # Persist backfill_version so subsequent restarts don't re-query Recorder state history
+            self._chart_history_dirty = True
+            self._schedule_deferred_save()
         return backfilled
 
     # ------------------------------------------------------------------
@@ -2179,6 +2216,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             self.away_today = False
             self.home_all_day = False
             self.home_all_day_until = None
+        self._sync_today_day_flags()
         await self._async_fast_reoptimize()
 
     async def async_restore_vacation_mode(self) -> None:
@@ -2189,6 +2227,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             self.away_today = False
             self.home_all_day = False
             self.home_all_day_until = None
+            self._sync_today_day_flags()
             await self._async_fast_reoptimize()
 
     def set_show_tomorrow(self, enabled: bool) -> None:

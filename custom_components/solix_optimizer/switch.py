@@ -35,6 +35,7 @@ async def async_setup_entry(
             SolixShowTomorrowSwitch(coord, entry),
             SolixChartDayAwaySwitch(coord, entry),
             SolixChartDayNoCookingSwitch(coord, entry),
+            SolixChartDayHomeAllDaySwitch(coord, entry),
         ]
     )
 
@@ -330,3 +331,23 @@ class SolixChartDayNoCookingSwitch(_BaseChartDayFlagSwitch):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.coordinator.async_set_selected_past_day_flag(no_cooking=False)
+
+
+class SolixChartDayHomeAllDaySwitch(_BaseChartDayFlagSwitch):
+    """Retroactively flag the selected past chart day as Home All Day (exclude daytime window)."""
+
+    def __init__(self, coordinator: SolixOptimizerCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(
+            coordinator,
+            entry,
+            "chart_day_home_all_day",
+            "Selected Past Day: Home All Day",
+            "mdi:home-lightning-bolt-outline",
+            "home_all_day",
+        )
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_selected_past_day_flag(home_all_day=True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_selected_past_day_flag(home_all_day=False)

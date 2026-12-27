@@ -414,7 +414,11 @@ def test_retroactive_away_flag_excludes_full_day_and_is_reversible() -> None:
     # Retroactively mark that past date as Away -> exact pre-outlier baseline restored everywhere
     changed = fc.set_day_flags(away_mon.date(), away=True)
     assert changed is True
-    assert fc.get_day_flags(away_mon.date()) == {"away": True, "no_cooking": False}
+    assert fc.get_day_flags(away_mon.date()) == {
+        "away": True,
+        "no_cooking": False,
+        "home_all_day": False,
+    }
     assert fc.predict_slot_baseline(base_mon.replace(hour=10, minute=0)) == pytest.approx(
         baseline_morning
     )
@@ -427,7 +431,11 @@ def test_retroactive_away_flag_excludes_full_day_and_is_reversible() -> None:
 
     # Unmarking Away cleanly re-includes the day's observations
     assert fc.set_day_flags(away_mon.date(), away=False) is True
-    assert fc.get_day_flags(away_mon.date()) == {"away": False, "no_cooking": False}
+    assert fc.get_day_flags(away_mon.date()) == {
+        "away": False,
+        "no_cooking": False,
+        "home_all_day": False,
+    }
     assert fc.predict_slot_baseline(base_mon.replace(hour=18, minute=0)) == pytest.approx(
         distorted_evening
     )
@@ -484,6 +492,42 @@ def test_retroactive_no_cooking_flag_excludes_only_evening_window() -> None:
     )
 
 
+def test_retroactive_home_all_day_flag_excludes_daytime_window_only() -> None:
+    """Flagging a past day as Home All Day excludes 08:00-22:00 high-load slots while keeping night."""
+    fc = HabitForecaster(habit_window_weeks=4)
+    base_mon = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
+
+    for w in range(4):
+        day = base_mon + timedelta(days=7 * w)
+        fc.observe(day.replace(hour=3, minute=0), 250.0)
+        fc.observe(day.replace(hour=14, minute=0), 500.0)
+        fc.observe(day.replace(hour=23, minute=0), 300.0)
+
+    baseline_14 = fc.predict_slot_baseline(base_mon.replace(hour=14, minute=0))
+
+    # Week 5 Monday: heavy baking/laundry all day (2400 W at 14:00), slightly higher night (400 W at 03:00)
+    busy_mon = base_mon + timedelta(days=28)
+    fc.observe(busy_mon.replace(hour=3, minute=0), 400.0)
+    fc.observe(busy_mon.replace(hour=14, minute=0), 2400.0)
+    fc.observe(busy_mon.replace(hour=23, minute=0), 420.0)
+
+    night_with_day = fc.predict_slot_baseline(base_mon.replace(hour=3, minute=0))
+    late_with_day = fc.predict_slot_baseline(base_mon.replace(hour=23, minute=0))
+    assert fc.predict_slot_baseline(base_mon.replace(hour=14, minute=0)) > baseline_14 + 150.0
+
+    # Retroactively flag Home All Day -> 14:00 restored to baseline, 03:00 and 23:00 preserved
+    assert fc.set_day_flags(busy_mon.date(), home_all_day=True) is True
+    assert fc.predict_slot_baseline(base_mon.replace(hour=14, minute=0)) == pytest.approx(
+        baseline_14
+    )
+    assert fc.predict_slot_baseline(base_mon.replace(hour=3, minute=0)) == pytest.approx(
+        night_with_day
+    )
+    assert fc.predict_slot_baseline(base_mon.replace(hour=23, minute=0)) == pytest.approx(
+        late_with_day
+    )
+
+
 def test_retroactive_flags_persist_roundtrip_and_survive_pruning() -> None:
     """Flags & recent days survive serialization round-trip and stay excluded when pruned."""
     fc = HabitForecaster(habit_window_weeks=4, no_cooking_start_hour=17, no_cooking_end_hour=19)
@@ -513,8 +557,16 @@ def test_retroactive_flags_persist_roundtrip_and_survive_pruning() -> None:
         habit_window_weeks=4, no_cooking_start_hour=17, no_cooking_end_hour=19
     )
     restored.load_dict(fc.to_dict())
-    assert restored.get_day_flags(mon_out.date()) == {"away": True, "no_cooking": False}
-    assert restored.get_day_flags(tue_out.date()) == {"away": False, "no_cooking": True}
+    assert restored.get_day_flags(mon_out.date()) == {
+        "away": True,
+        "no_cooking": False,
+        "home_all_day": False,
+    }
+    assert restored.get_day_flags(tue_out.date()) == {
+        "away": False,
+        "no_cooking": True,
+        "home_all_day": False,
+    }
     assert restored.predict_slot_baseline(mon_out.replace(hour=18, minute=0)) == pytest.approx(
         baseline_18
     )

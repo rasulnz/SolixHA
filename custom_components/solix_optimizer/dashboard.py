@@ -435,6 +435,7 @@ def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
     chart_next_ent = ctx.entity_map.get("chart_next_day")
     chart_day_away_ent = ctx.entity_map.get("chart_day_away")
     chart_day_no_cooking_ent = ctx.entity_map.get("chart_day_no_cooking")
+    chart_day_home_all_day_ent = ctx.entity_map.get("chart_day_home_all_day")
 
     if chart_day_ent:
         day_select_card: dict[str, Any] = {
@@ -492,28 +493,33 @@ def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
         for label, offset in day_specs:
             day_cards: list[dict[str, Any]] = []
             if offset < 0:
-                flag_entities: list[dict[str, Any]] = []
-                if chart_day_away_ent:
-                    flag_entities.append(
-                        {
-                            "entity": chart_day_away_ent,
-                            "name": "Away (Exclude full day from habit baseline)",
-                        }
-                    )
-                if chart_day_no_cooking_ent:
-                    flag_entities.append(
-                        {
-                            "entity": chart_day_no_cooking_ent,
-                            "name": "No Cooking (Exclude evening window from habit baseline)",
-                        }
-                    )
-                if flag_entities:
+                flag_buttons: list[dict[str, Any]] = []
+                for ent_id, btn_label, icon in (
+                    (chart_day_away_ent, "Exclude: Away", "mdi:home-export-outline"),
+                    (chart_day_no_cooking_ent, "Exclude: No Cooking", "mdi:food-takeout-box"),
+                    (
+                        chart_day_home_all_day_ent,
+                        "Exclude: Home All Day",
+                        "mdi:home-lightning-bolt-outline",
+                    ),
+                ):
+                    if ent_id:
+                        flag_buttons.append(
+                            {
+                                "type": "button",
+                                "entity": ent_id,
+                                "name": btn_label,
+                                "icon": icon,
+                                "icon_height": "14px",
+                                "show_state": True,
+                                "tap_action": {"action": "toggle"},
+                            }
+                        )
+                if flag_buttons:
                     day_cards.append(
                         {
-                            "type": "entities",
-                            "title": f"Exclude from Habit Forecast ({label})",
-                            "show_header_toggle": False,
-                            "entities": flag_entities,
+                            "type": "horizontal-stack",
+                            "cards": flag_buttons,
                         }
                     )
             day_cards.extend(

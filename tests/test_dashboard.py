@@ -232,7 +232,7 @@ def test_multi_tab_dashboard_renders_additional_views_with_shared_context() -> N
 
 
 def test_dashboard_config_past_day_retroactive_flag_toggles() -> None:
-    """Past days (< today) in the 7-day chart display Away and No Cooking toggles; Today/Tomorrow do not."""
+    """Past days (< today) show compact single-row Away/No Cooking/Home All Day toggle buttons."""
     ent_map = {
         "action": "sensor.solix_action",
         "average_buy_price": "sensor.solix_avg_buy",
@@ -243,6 +243,7 @@ def test_dashboard_config_past_day_retroactive_flag_toggles() -> None:
         "chart_next_day": "button.solix_chart_next",
         "chart_day_away": "switch.solix_selected_past_day_away",
         "chart_day_no_cooking": "switch.solix_selected_past_day_no_cooking",
+        "chart_day_home_all_day": "switch.solix_selected_past_day_home_all_day",
     }
     cfg = build_dashboard_config(ent_map, hard_max_power_w=3500.0, use_apexcharts=True)
     stack_cards = cfg["views"][0]["sections"][0]["cards"][0]["cards"]
@@ -261,7 +262,7 @@ def test_dashboard_config_past_day_retroactive_flag_toggles() -> None:
         assert len(sub_cards) == 2
         assert all(c["type"] == "custom:apexcharts-card" for c in sub_cards)
 
-    # Yesterday .. 7 days ago MUST include the Away and No Cooking toggle card directly in the chart view
+    # Yesterday .. 7 days ago MUST include a compact single-row horizontal-stack of 3 toggle buttons
     for idx, expected_state in (
         (2, "Yesterday"),
         (3, "2 days ago"),
@@ -270,15 +271,21 @@ def test_dashboard_config_past_day_retroactive_flag_toggles() -> None:
         assert day_conds[idx]["conditions"][0]["state"] == expected_state
         sub_cards = day_conds[idx]["card"]["cards"]
         assert len(sub_cards) == 3
-        flag_card = sub_cards[0]
-        assert flag_card["type"] == "entities"
-        assert flag_card["show_header_toggle"] is False
-        assert expected_state in flag_card["title"]
-        ent_ids = [e["entity"] for e in flag_card["entities"]]
-        assert ent_ids == [
+        flag_row = sub_cards[0]
+        assert flag_row["type"] == "horizontal-stack"
+        btns = flag_row["cards"]
+        assert [b["entity"] for b in btns] == [
             "switch.solix_selected_past_day_away",
             "switch.solix_selected_past_day_no_cooking",
+            "switch.solix_selected_past_day_home_all_day",
         ]
+        assert all(
+            b["type"] == "button"
+            and b["icon_height"] == "14px"
+            and b["show_state"] is True
+            and b["tap_action"] == {"action": "toggle"}
+            for b in btns
+        )
         assert sub_cards[1]["type"] == "custom:apexcharts-card"
         assert sub_cards[2]["type"] == "custom:apexcharts-card"
 

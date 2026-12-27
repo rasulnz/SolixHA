@@ -605,20 +605,26 @@ def test_chart_history_backfill_issue5_partial_yesterday_lts_and_missing_battery
             for h in range(18, 24)
         ]
     }
-    # Raw state history has 4 days (Dec 20..Dec 23) for P1, battery power, and SoC
+    # Raw state history has 4 days (Dec 20..Dec 23) for P1 (updating every 3h while HA is online),
+    # plus battery power and SoC
     hist_start = datetime(2026, 12, 20, 0, 0, tzinfo=tz_cet)
+    dec23_18 = datetime(2026, 12, 23, 18, 0, tzinfo=tz_cet)
+    p1_hist = [
+        _FakeHAState("500", hist_start + timedelta(hours=h))
+        for h in range(0, 90, 3)
+    ] + [
+        _FakeHAState("195", dec23_18 + timedelta(hours=h))
+        for h in range(0, 6, 3)
+    ]
     state_history = {
-        "sensor.p1_net": [
-            _FakeHAState("500", hist_start),
-            _FakeHAState("195", datetime(2026, 12, 23, 18, 0, tzinfo=tz_cet)),
-        ],
+        "sensor.p1_net": p1_hist,
         "sensor.battery_power": [
             _FakeHAState("-400", hist_start),
-            _FakeHAState("0", datetime(2026, 12, 23, 18, 0, tzinfo=tz_cet)),
+            _FakeHAState("0", dec23_18),
         ],
         "sensor.battery_soc": [
             _FakeHAState("55.0", hist_start),
-            _FakeHAState("5.0", datetime(2026, 12, 23, 18, 0, tzinfo=tz_cet)),
+            _FakeHAState("5.0", dec23_18),
         ],
     }
 
@@ -824,3 +830,34 @@ def test_chart_history_price_units_cents_and_negative_prices() -> None:
     assert day_slots[(start_utc + timedelta(minutes=15)).isoformat()]["buy_price"] == pytest.approx(
         -0.05
     )
+
+
+def test_state_history_backfill_does_not_fabricate_offline_days() -> None:
+    """Multi-day HA outage gaps must not stretch a stale P1 reading into fabricated flat days."""
+    tz_cet = timezone(timedelta(hours=1))
+    now_local = datetime(2026, 12, 27, 14, 0, tzinfo=tz_cet)
+    start_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=4)
+
+    # HA was online Dec 24 until 20:00, then offline all of Dec 25 & Dec 26, back online Dec 27 13:00
+    state_history = {
+        "sensor.p1_net": [
+            _FakeHAState("380", datetime(2026, 12, 24, 17, 0, tzinfo=tz_cet)),
+            _FakeHAState("380", datetime(2026, 12, 24, 20, 0, tzinfo=tz_cet)),
+            _FakeHAState("420", datetime(2026, 12, 27, 13, 0, tzinfo=tz_cet)),
+        ]
+    }
+    cfg = ChartHistoryBackfillConfig(
+        sensors=BackfillSensorConfig(p1_net_entity="sensor.p1_net"),
+    )
+    by_day = reconstruct_chart_history_slots(
+        config=cfg,
+        start_time=start_local,
+        end_time=now_local,
+        state_history=state_history,
+        local_tz=tz_cet,
+    )
+    assert "2026-12-24" in by_day
+    # Dec 26 (completely offline, > 6h after Dec 24 20:00) must NOT be fabricated as a flat 380 W day
+    assert "2026-12-26" not in by_day
+    # Dec 25 only gets at most the 2h tail (00:00..02:00) from the 6h hold cap, never 96 flat slots
+    assert len(by_day.get("2026-12-25", {})) <= 8
