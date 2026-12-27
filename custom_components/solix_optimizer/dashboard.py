@@ -433,6 +433,8 @@ def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
     chart_prev_ent = ctx.entity_map.get("chart_prev_day")
     chart_today_ent = ctx.entity_map.get("chart_today")
     chart_next_ent = ctx.entity_map.get("chart_next_day")
+    chart_day_away_ent = ctx.entity_map.get("chart_day_away")
+    chart_day_no_cooking_ent = ctx.entity_map.get("chart_day_no_cooking")
 
     if chart_day_ent:
         day_select_card: dict[str, Any] = {
@@ -488,6 +490,37 @@ def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
             ("7 days ago", -7),
         )
         for label, offset in day_specs:
+            day_cards: list[dict[str, Any]] = []
+            if offset < 0:
+                flag_entities: list[dict[str, Any]] = []
+                if chart_day_away_ent:
+                    flag_entities.append(
+                        {
+                            "entity": chart_day_away_ent,
+                            "name": "Away (Exclude full day from habit baseline)",
+                        }
+                    )
+                if chart_day_no_cooking_ent:
+                    flag_entities.append(
+                        {
+                            "entity": chart_day_no_cooking_ent,
+                            "name": "No Cooking (Exclude evening window from habit baseline)",
+                        }
+                    )
+                if flag_entities:
+                    day_cards.append(
+                        {
+                            "type": "entities",
+                            "title": f"Exclude from Habit Forecast ({label})",
+                            "show_header_toggle": False,
+                            "entities": flag_entities,
+                        }
+                    )
+            day_cards.extend(
+                _build_apex_chart_pair(
+                    action_ent, avg_buy_ent, avg_sell_ent, axis_limit, label, offset
+                )
+            )
             cards.append(
                 {
                     "type": "conditional",
@@ -496,9 +529,7 @@ def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
                     ],
                     "card": {
                         "type": "vertical-stack",
-                        "cards": _build_apex_chart_pair(
-                            action_ent, avg_buy_ent, avg_sell_ent, axis_limit, label, offset
-                        ),
+                        "cards": day_cards,
                     },
                 }
             )

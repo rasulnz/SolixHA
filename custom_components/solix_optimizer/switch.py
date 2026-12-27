@@ -31,6 +31,8 @@ async def async_setup_entry(
             SolixAwayTodaySwitch(coord, entry),
             SolixVacationModeSwitch(coord, entry),
             SolixShowTomorrowSwitch(coord, entry),
+            SolixChartDayAwaySwitch(coord, entry),
+            SolixChartDayNoCookingSwitch(coord, entry),
         ]
     )
 
@@ -201,3 +203,85 @@ class SolixShowTomorrowSwitch(SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         self.coordinator.set_show_tomorrow(False)
+
+
+class _BaseChartDayFlagSwitch(SwitchEntity):
+    """Base switch bound to the currently selected past day (< today) in the 7-day chart."""
+
+    _attr_has_entity_name = True
+    _unrecorded_attributes = frozenset({"date"})
+
+    def __init__(
+        self,
+        coordinator: SolixOptimizerCoordinator,
+        entry: ConfigEntry,
+        key: str,
+        name: str,
+        icon: str,
+        flag_name: str,
+    ) -> None:
+        self.coordinator = coordinator
+        self._flag_name = flag_name
+        self._attr_unique_id = f"{entry.entry_id}_{key}"
+        self._attr_name = name
+        self._attr_icon = icon
+        self._attr_device_info = build_device_info(entry)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.coordinator.register_chart_day_listener(self._handle_chart_day_update)
+        )
+
+    @callback
+    def _handle_chart_day_update(self) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.get_selected_past_day_flag(self._flag_name)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        selected = self.coordinator.selected_past_chart_date()
+        return {"date": selected.isoformat() if selected is not None else None}
+
+
+class SolixChartDayAwaySwitch(_BaseChartDayFlagSwitch):
+    """Retroactively flag the selected past chart day as Away (exclude full day from habits)."""
+
+    def __init__(self, coordinator: SolixOptimizerCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(
+            coordinator,
+            entry,
+            "chart_day_away",
+            "Selected Past Day: Away",
+            "mdi:home-export-outline",
+            "away",
+        )
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_selected_past_day_flag(away=True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_selected_past_day_flag(away=False)
+
+
+class SolixChartDayNoCookingSwitch(_BaseChartDayFlagSwitch):
+    """Retroactively flag the selected past chart day as No Cooking (exclude evening window)."""
+
+    def __init__(self, coordinator: SolixOptimizerCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(
+            coordinator,
+            entry,
+            "chart_day_no_cooking",
+            "Selected Past Day: No Cooking",
+            "mdi:food-takeout-box",
+            "no_cooking",
+        )
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_selected_past_day_flag(no_cooking=True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_selected_past_day_flag(no_cooking=False)

@@ -222,3 +222,56 @@ def test_multi_tab_dashboard_renders_additional_views_with_shared_context() -> N
     assert "max_columns" not in panel_view
     assert panel_view["cards"][0]["content"] == ent_map["action"]
 
+
+def test_dashboard_config_past_day_retroactive_flag_toggles() -> None:
+    """Past days (< today) in the 7-day chart display Away and No Cooking toggles; Today/Tomorrow do not."""
+    ent_map = {
+        "action": "sensor.solix_action",
+        "average_buy_price": "sensor.solix_avg_buy",
+        "average_sell_price": "sensor.solix_avg_sell",
+        "chart_day": "select.solix_chart_day",
+        "chart_prev_day": "button.solix_chart_prev",
+        "chart_today": "button.solix_chart_today",
+        "chart_next_day": "button.solix_chart_next",
+        "chart_day_away": "switch.solix_selected_past_day_away",
+        "chart_day_no_cooking": "switch.solix_selected_past_day_no_cooking",
+    }
+    cfg = build_dashboard_config(ent_map, hard_max_power_w=3500.0, use_apexcharts=True)
+    stack_cards = cfg["views"][0]["sections"][0]["cards"][0]["cards"]
+    day_conds = [
+        c
+        for c in stack_cards
+        if c.get("type") == "conditional"
+        and c["conditions"][0].get("entity") == "select.solix_chart_day"
+    ]
+    assert len(day_conds) == 9
+
+    # Tomorrow and Today must NOT include retroactive past-day exclusion toggles
+    for idx, expected_state in ((0, "Tomorrow"), (1, "Today")):
+        assert day_conds[idx]["conditions"][0]["state"] == expected_state
+        sub_cards = day_conds[idx]["card"]["cards"]
+        assert len(sub_cards) == 2
+        assert all(c["type"] == "custom:apexcharts-card" for c in sub_cards)
+
+    # Yesterday .. 7 days ago MUST include the Away and No Cooking toggle card directly in the chart view
+    for idx, expected_state in (
+        (2, "Yesterday"),
+        (3, "2 days ago"),
+        (8, "7 days ago"),
+    ):
+        assert day_conds[idx]["conditions"][0]["state"] == expected_state
+        sub_cards = day_conds[idx]["card"]["cards"]
+        assert len(sub_cards) == 3
+        flag_card = sub_cards[0]
+        assert flag_card["type"] == "entities"
+        assert flag_card["show_header_toggle"] is False
+        assert expected_state in flag_card["title"]
+        ent_ids = [e["entity"] for e in flag_card["entities"]]
+        assert ent_ids == [
+            "switch.solix_selected_past_day_away",
+            "switch.solix_selected_past_day_no_cooking",
+        ]
+        assert sub_cards[1]["type"] == "custom:apexcharts-card"
+        assert sub_cards[2]["type"] == "custom:apexcharts-card"
+
+
