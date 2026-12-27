@@ -39,11 +39,11 @@ DEFAULT_MAX_CHARGE_POWER_W = 3000.0
 DEFAULT_MAX_DISCHARGE_POWER_W = 3000.0
 
 DEFAULT_ROUND_TRIP_EFFICIENCY = 0.88  # AC-AC round-trip efficiency (eta_c = eta_d = sqrt(0.88))
-DEFAULT_MIN_SOC_PCT = 10.0
+DEFAULT_MIN_SOC_PCT = 5.0
 DEFAULT_MAX_SOC_PCT = 100.0
-DEFAULT_DEGRADATION_COST_EUR_KWH = 0.04
+DEFAULT_DEGRADATION_COST_EUR_KWH = 0.025  # €0.025/kWh per leg (€0.05/kWh round-trip for 6k-cycle LFP)
 DEFAULT_MIN_PROFIT_MARGIN_EUR_KWH = 0.0
-DEFAULT_MIN_SWITCH_GAIN_EUR = 0.015  # Suppress 15-min relay/mode blips worth < 1.5 cents
+DEFAULT_MIN_SWITCH_GAIN_EUR = 0.03  # Suppress 15-min relay/mode blips worth < 3 cents
 
 # ---------------------------------------------------------------------------
 # Rolling Habit Forecaster Defaults
@@ -66,12 +66,12 @@ DEFAULT_FALLBACK_LOAD_W = 450.0
 
 # Daily one-shot event toggle defaults (auto-reset at local midnight)
 DEFAULT_NO_COOKING_START_HOUR = 17
-DEFAULT_NO_COOKING_END_HOUR = 20
-DEFAULT_NO_COOKING_REDUCTION_W = 500.0  # 500 W x 3 h = 1.5 kWh evening cooking reduction
-DEFAULT_AWAY_SCALE_FACTOR = 0.40  # Scale forecasted load to 40% (baseload) when away
+DEFAULT_NO_COOKING_END_HOUR = 19
+DEFAULT_NO_COOKING_REDUCTION_W = 650.0  # 650 W x 2 h = 1.3 kWh evening cooking reduction
+DEFAULT_AWAY_SCALE_FACTOR = 0.45  # Scale forecasted load to 45% (floored at baseload) when away
 
 # Persistent Vacation Mode defaults (stays ON until manually cancelled)
-DEFAULT_VACATION_BASELOAD_W = 150.0  # Low flat baseload (fridge, router, HA Pi)
+DEFAULT_VACATION_BASELOAD_W = 250.0  # Flat standby baseload (fridge, router, HA Pi, cameras)
 DEFAULT_VACATION_MIN_DISCHARGE_W = 300.0  # Skip <300W trickle discharge to avoid wear/low-load loss
 
 # Outdoor LFP Cold-Weather Derating Defaults (LFP BMS + self-heating envelope; adjustable in Step 3)
@@ -94,11 +94,11 @@ PRICING_MODES = (
 )
 
 DEFAULT_VAT_RATE = 0.21  # 21% Dutch BTW
-DEFAULT_ENERGY_TAX_EX_VAT = 0.1088  # Dutch energiebelasting (ex BTW), user-editable annually
+DEFAULT_ENERGY_TAX_EX_VAT = 0.08802  # 2027 Dutch energiebelasting Schijf 1 (ex BTW), user-editable annually
 DEFAULT_BUY_FEE_EX_VAT = 0.015  # Typical Energy Provider purchase fee (ex BTW)
 DEFAULT_SELL_FEE_EX_VAT = 0.015  # Typical Energy Provider feed-in fee (ex BTW)
 DEFAULT_APPLY_VAT_TO_SELL = True
-DEFAULT_SALDERING_ENABLED = True
+DEFAULT_SALDERING_ENABLED = False  # Dutch salderingsregeling ends Jan 1, 2027
 
 # PV Coupling Modes
 PV_COUPLING_AC = "ac_coupled"

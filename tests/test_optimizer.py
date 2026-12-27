@@ -315,9 +315,10 @@ def test_negative_prices_charges_without_simultaneous_discharge() -> None:
     buy = [-0.15, -0.10, 0.20, 0.45, 0.45, 0.25]
     sell = [-0.20, -0.15, 0.15, 0.35, 0.35, 0.18]
     slots = _make_slots(buy, sell, dt_minutes=60)
+    bat = BatteryConfig()
     res = optimize_schedule(
         OptimizationInput(
-            battery=BatteryConfig(),
+            battery=bat,
             initial_soc_pct=20.0,
             slots=slots,
             load_forecast_w=[500.0] * 6,
@@ -329,7 +330,7 @@ def test_negative_prices_charges_without_simultaneous_discharge() -> None:
     assert res.slots[0].charge_w > 2500.0
     for s in res.slots:
         assert not (s.charge_w > 0 and s.discharge_w > 0)
-        assert 10.0 - 1e-6 <= s.soc_end_pct <= 100.0 + 1e-6
+        assert bat.min_soc_pct - 1e-6 <= s.soc_end_pct <= bat.max_soc_pct + 1e-6
 
 
 def test_192_interval_solve_speed_and_feasibility() -> None:
@@ -356,7 +357,7 @@ def test_192_interval_solve_speed_and_feasibility() -> None:
     for s in res.slots:
         assert 0.0 <= s.charge_w <= 3000.0 + 1e-4
         assert 0.0 <= s.discharge_w <= 3000.0 + 1e-4
-        assert 10.0 - 1e-4 <= s.soc_end_pct <= 100.0 + 1e-4
+        assert bat.min_soc_pct - 1e-4 <= s.soc_end_pct <= bat.max_soc_pct + 1e-4
 
 
 @pytest.mark.skipif(not HAS_SCIPY, reason="scipy not installed in local environment")
@@ -543,6 +544,7 @@ def test_anti_chatter_bridges_tiny_15min_gap_between_export_slots() -> None:
         OptimizationInput(
             battery=BatteryConfig(
                 capacity_kwh=7.0,
+                min_soc_pct=10.0,
                 max_discharge_power_w=3000.0,
                 degradation_cost_eur_kwh=0.04,
                 min_switch_gain_eur=0.0,
@@ -563,6 +565,7 @@ def test_anti_chatter_bridges_tiny_15min_gap_between_export_slots() -> None:
         OptimizationInput(
             battery=BatteryConfig(
                 capacity_kwh=7.0,
+                min_soc_pct=10.0,
                 max_discharge_power_w=3000.0,
                 degradation_cost_eur_kwh=0.04,
                 min_switch_gain_eur=0.015,
@@ -593,6 +596,7 @@ def test_anti_chatter_smooths_partial_export_notch_between_full_export_blocks() 
         OptimizationInput(
             battery=BatteryConfig(
                 capacity_kwh=7.0,
+                min_soc_pct=10.0,
                 max_discharge_power_w=3000.0,
                 degradation_cost_eur_kwh=0.04,
                 min_switch_gain_eur=0.0,
@@ -613,6 +617,7 @@ def test_anti_chatter_smooths_partial_export_notch_between_full_export_blocks() 
         OptimizationInput(
             battery=BatteryConfig(
                 capacity_kwh=7.0,
+                min_soc_pct=10.0,
                 max_discharge_power_w=3000.0,
                 degradation_cost_eur_kwh=0.04,
                 min_switch_gain_eur=0.015,
