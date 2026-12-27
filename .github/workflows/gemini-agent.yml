@@ -6,7 +6,6 @@ on:
   issue_comment:
     types: [created]
 
-# Prevent two runs from colliding on the same issue discussion
 concurrency:
   group: gemini-issue-${{ github.event.issue.number }}
   cancel-in-progress: false
@@ -18,7 +17,6 @@ permissions:
 
 jobs:
   gemini-work:
-    # Defense-in-depth: strictly run only when rasulnz opens/comments on an issue
     if: |
       github.repository == 'rasulnz/SolixHA' &&
       github.actor == 'rasulnz' &&
@@ -42,6 +40,24 @@ jobs:
         run: |
           git config user.name "gemini-agent[bot]"
           git config user.email "gemini-agent[bot]@users.noreply.github.com"
+
+      - name: Configure Gemini CLI user settings and GitHub CLI auth
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p ~/.gemini
+          cat <<'EOF' > ~/.gemini/settings.json
+          {
+            "security": {
+              "environmentVariableRedaction": {
+                "enabled": true,
+                "allowed": ["GH_TOKEN", "GITHUB_TOKEN"]
+              }
+            }
+          }
+          EOF
+          echo "$GH_TOKEN" | gh auth login --with-token
+          gh auth setup-git
 
       - name: Run Gemini CLI Agent
         uses: google-github-actions/run-gemini-cli@v0
@@ -78,7 +94,6 @@ jobs:
             4. Run available checks/tests (e.g., `pytest` if configured).
             5. Commit your changes with a clear message referencing `#${{ github.event.issue.number }}`.
             6. Push the branch:
-               `git remote set-url origin https://x-access-token:${GITHUB_TOKEN}@github.com/rasulnz/SolixHA.git`
                `git push -u origin gemini/issue-${{ github.event.issue.number }}`
             7. Open a Pull Request with:
                `gh pr create --title "..." --body "Fixes #${{ github.event.issue.number }}\n\n<summary of changes and tests run>"`
