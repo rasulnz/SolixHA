@@ -175,10 +175,22 @@ class SolixController:
     ) -> ControlCommand:
         """Evaluate and (if live mode) dispatch control commands for the current LP slot."""
         action = slot.action
-        target_mode = self._mode_for_action(action)
+        # Pure solar-surplus charging (0 W intentional grid charge): delegate to native
+        # Self-Consumption Mode so the battery's 1-second local meter loop soaks up 100% of
+        # live excess PV and instantly throttles to 0 W if a cloud passes (no accidental grid import).
+        pv_surplus_w = max(0.0, slot.solar_forecast_w - slot.load_forecast_w)
+        grid_charge_w = max(0.0, slot.charge_w - pv_surplus_w)
+        solar_only_charge = bool(
+            action == ACTION_CHARGE
+            and pv_surplus_w > 0.0
+            and grid_charge_w < 50.0
+            and self.config.mode_self_consumption
+        )
+        effective_action = ACTION_SELF_CONSUMPTION if solar_only_charge else action
+        target_mode = self._mode_for_action(effective_action)
 
         # Determine unit count for power splitting
-        if action == ACTION_CHARGE:
+        if effective_action == ACTION_CHARGE:
             n_units = max(
                 len(self.config.charge_number_entities),
                 len(self.config.mode_select_entities),
@@ -189,7 +201,7 @@ class SolixController:
                 slot.charge_w, n_units, battery, is_charge=True
             )
             signed_total_w = eff_total_w
-        elif action == ACTION_DISCHARGE_EXPORT:
+        elif effective_action == ACTION_DISCHARGE_EXPORT:
             n_units = max(
                 len(self.config.discharge_number_entities),
                 len(self.config.mode_select_entities),
@@ -200,13 +212,16 @@ class SolixController:
                 slot.discharge_w, n_units, battery, is_charge=False
             )
             signed_total_w = -eff_total_w
-        elif action == ACTION_SELF_CONSUMPTION:
-            # Native battery Self-Consumption tracks live variable appliances directly
+        elif effective_action == ACTION_SELF_CONSUMPTION:
+            # Native battery Self-Consumption tracks live variable appliances & excess solar directly
             n_units = max(len(self.config.mode_select_entities), battery.connection_groups, 1)
             eff_total_w, per_unit_w = self.split_and_clamp_power(
-                slot.discharge_w, n_units, battery, is_charge=False
+                slot.charge_w if solar_only_charge else slot.discharge_w,
+                n_units,
+                battery,
+                is_charge=solar_only_charge,
             )
-            signed_total_w = -eff_total_w
+            signed_total_w = eff_total_w if solar_only_charge else -eff_total_w
         else:
             # ACTION_IDLE: hold SoC untouched (0 W output)
             n_units = max(len(self.config.discharge_number_entities), battery.connection_groups, 1)
@@ -258,17 +273,17 @@ class SolixController:
             return cmd
 
         # Cooldown & deadband check
-        target_flow = self._flow_for_action(action)
+        target_flow = self._flow_for_action(effective_action)
         mode_changed = target_mode is not None and target_mode != self._last_applied_mode
         flow_changed = bool(
             self.config.flow_select_entities
             and target_flow is not None
             and (target_flow != self._last_applied_flow or mode_changed)
         )
-        # In Self-Consumption, hardware tracks live household load natively — forecast wattage
-        # changes alone should not trigger redundant cloud API calls while already in that mode.
+        # In Self-Consumption (including pure solar-surplus capture), hardware tracks live
+        # meter flows natively — forecast wattage changes alone should not trigger API calls.
         if (
-            action == ACTION_SELF_CONSUMPTION
+            effective_action == ACTION_SELF_CONSUMPTION
             and not mode_changed
             and self._last_applied_w is not None
         ):
@@ -340,7 +355,7 @@ class SolixController:
             self._last_mode_switch_at = now
 
         if mode_changed or flow_changed or watt_changed:
-            if action == ACTION_DISCHARGE_EXPORT and self.config.discharge_number_entities:
+            if effective_action == ACTION_DISCHARGE_EXPORT and self.config.discharge_number_entities:
                 for idx, ent_id in enumerate(self.config.discharge_number_entities):
                     unit_w = per_unit_w[idx] if idx < len(per_unit_w) else per_unit_w[-1]
                     await call_service(
@@ -348,7 +363,7 @@ class SolixController:
                         "set_value",
                         {"entity_id": ent_id, "value": round(unit_w)},
                     )
-            elif action == ACTION_IDLE:
+            elif effective_action == ACTION_IDLE:
                 idle_entities = list(
                     dict.fromkeys(
                         [
@@ -363,7 +378,7 @@ class SolixController:
                         "set_value",
                         {"entity_id": ent_id, "value": 0},
                     )
-            elif action == ACTION_CHARGE and self.config.charge_number_entities:
+            elif effective_action == ACTION_CHARGE and self.config.charge_number_entities:
                 for idx, ent_id in enumerate(self.config.charge_number_entities):
                     unit_w = per_unit_w[idx] if idx < len(per_unit_w) else per_unit_w[-1]
                     await call_service(

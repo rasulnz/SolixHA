@@ -400,3 +400,88 @@ async def test_controller_secondary_flow_select_and_shared_power_control() -> No
         ("select", "select_option", {"entity_id": "select.battery_grid_flow", "option": "On-Grid Port Output Power"}),
         ("number", "set_value", {"entity_id": "number.battery_power_control", "value": 2000}),
     ]
+
+
+@pytest.mark.asyncio
+async def test_solar_only_charge_uses_self_consumption_while_grid_charge_uses_third_party() -> None:
+    """Pure solar-surplus charging delegates to Self-Consumption Mode so passing clouds never buy grid power."""
+    calls: list[tuple[str, str, dict]] = []
+
+    async def _svc(domain: str, service: str, data: dict) -> None:
+        calls.append((domain, service, data))
+
+    bat = BatteryConfig(capacity_kwh=7.0, max_charge_power_w=3000.0, max_discharge_power_w=3000.0)
+    ctrl = SolixController(
+        ControllerConfig(
+            mode_select_entities=["select.battery_operating_mode"],
+            flow_select_entities=["select.battery_grid_flow"],
+            charge_number_entities=["number.battery_power_control"],
+            discharge_number_entities=["number.battery_power_control"],
+            mode_self_consumption="Self-Consumption Mode",
+            mode_idle="Third-Party Controlled",
+            mode_charge="Third-Party Controlled",
+            mode_discharge_export="Third-Party Controlled",
+            flow_charge="Grid-to-Battery Charge Power",
+            flow_discharge="On-Grid Port Output Power",
+            shadow_mode=False,
+            cooldown_seconds=300,
+        )
+    )
+    t0 = datetime(2026, 6, 21, 13, 0, tzinfo=UTC)
+
+    # 1. Pure solar-surplus charge: 1500 W solar - 400 W home = 1100 W surplus, charging 1100 W (0 W grid charge)
+    solar_slot = ScheduleSlot(
+        start=t0,
+        end=t0 + timedelta(minutes=15),
+        buy_price=0.28,
+        sell_price=0.05,
+        load_forecast_w=400.0,
+        solar_forecast_w=1500.0,
+        charge_w=1100.0,
+        discharge_w=0.0,
+        battery_to_home_w=0.0,
+        battery_to_grid_w=0.0,
+        grid_import_w=0.0,
+        grid_export_w=0.0,
+        soc_start_pct=50.0,
+        soc_end_pct=54.0,
+        action=ACTION_CHARGE,
+        slot_cost_eur=0.0,
+        baseline_cost_eur=0.0,
+    )
+    c1 = await ctrl.apply_slot(solar_slot, bat, t0, call_service=_svc)
+    assert c1.applied is True
+    assert c1.target_mode == "Self-Consumption Mode"
+    assert calls == [
+        ("select", "select_option", {"entity_id": "select.battery_operating_mode", "option": "Self-Consumption Mode"}),
+    ]
+    calls.clear()
+
+    # 2. Solar + cheap grid charge: 1100 W surplus + 1900 W grid charge = 3000 W total -> uses Third-Party Controlled
+    hybrid_slot = ScheduleSlot(
+        start=t0 + timedelta(minutes=15),
+        end=t0 + timedelta(minutes=30),
+        buy_price=-0.02,
+        sell_price=-0.05,
+        load_forecast_w=400.0,
+        solar_forecast_w=1500.0,
+        charge_w=3000.0,
+        discharge_w=0.0,
+        battery_to_home_w=0.0,
+        battery_to_grid_w=0.0,
+        grid_import_w=1900.0,
+        grid_export_w=0.0,
+        soc_start_pct=54.0,
+        soc_end_pct=65.0,
+        action=ACTION_CHARGE,
+        slot_cost_eur=0.0,
+        baseline_cost_eur=0.0,
+    )
+    c2 = await ctrl.apply_slot(hybrid_slot, bat, t0 + timedelta(minutes=15), call_service=_svc)
+    assert c2.applied is True
+    assert c2.target_mode == "Third-Party Controlled"
+    assert calls == [
+        ("select", "select_option", {"entity_id": "select.battery_operating_mode", "option": "Third-Party Controlled"}),
+        ("select", "select_option", {"entity_id": "select.battery_grid_flow", "option": "Grid-to-Battery Charge Power"}),
+        ("number", "set_value", {"entity_id": "number.battery_power_control", "value": 3000}),
+    ]

@@ -138,6 +138,7 @@ Keep **Shadow / Dry-Run Mode** `ON` until you have verified your charts and pric
 ### Built-in Live Control Safety
 - Enforces **5-minute mode-switch cooldown** and **50 W deadband** to prevent cloud API spam.
 - Dispatches in strict hardware-safe order: **1) Operating Mode → 2) Grid Flow → 3) Power Control (W) → 4) Reserve SoC (%)**.
+- **Smart Solar-Surplus Charging:** Pure solar-only charging slots (`0 W` planned grid charge) automatically use **`Self-Consumption Mode`** so your battery's 1-second local meter loop soaks up 100% of excess sunshine and never accidentally buys grid power when a cloud passes.
 - Automatically **pauses live control** if you manually change your battery's mode in your vendor's app.
 
 ### 1. Battery Control Entities
