@@ -422,3 +422,51 @@ def combine_chart_schedule(
         by_ts[ts] = item
 
     return [by_ts[ts] for ts in sorted(by_ts.keys())]
+
+
+def compute_chart_day_totals(
+    schedule: list[dict[str, Any]],
+    target_date: date,
+) -> dict[str, float]:
+    """Compute daily energy totals (kWh) for the 5 power flows on `target_date`."""
+    solar_ch_kwh = 0.0
+    grid_ch_kwh = 0.0
+    self_cons_kwh = 0.0
+    export_kwh = 0.0
+    grid_imp_kwh = 0.0
+
+    for item in schedule:
+        raw_start = item.get("start")
+        if not raw_start:
+            continue
+        try:
+            start_dt = datetime.fromisoformat(str(raw_start))
+        except ValueError:
+            continue
+        if start_dt.date() != target_date:
+            continue
+
+        dt_h = 0.25
+        raw_end = item.get("end")
+        if raw_end:
+            try:
+                end_dt = datetime.fromisoformat(str(raw_end))
+                dur = (end_dt - start_dt).total_seconds() / 3600.0
+                if dur > 0.0:
+                    dt_h = dur
+            except ValueError:
+                pass
+
+        solar_ch_kwh += max(0.0, float(item.get("solar_charge_w", 0.0))) * dt_h / 1000.0
+        grid_ch_kwh += max(0.0, float(item.get("grid_charge_w", 0.0))) * dt_h / 1000.0
+        self_cons_kwh += abs(float(item.get("self_consumption_w", 0.0))) * dt_h / 1000.0
+        export_kwh += abs(float(item.get("export_w", 0.0))) * dt_h / 1000.0
+        grid_imp_kwh += max(0.0, float(item.get("grid_import_w", 0.0))) * dt_h / 1000.0
+
+    return {
+        "solar_charge_kwh": round(solar_ch_kwh, 2),
+        "grid_charge_kwh": round(grid_ch_kwh, 2),
+        "self_consumption_kwh": round(self_cons_kwh, 2),
+        "export_kwh": round(export_kwh, 2),
+        "grid_import_kwh": round(grid_imp_kwh, 2),
+    }

@@ -55,8 +55,18 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
         "today",
         "next",
     ]
-    # Conditional card for Tomorrow (index 4) and Today (index 5)
-    tmr_cond = stack_cards[4]
+    # Daily Totals (kWh) strip right below nav bar (index 4)
+    totals_card = stack_cards[4]
+    assert totals_card["type"] == "markdown"
+    assert "daily_totals" in totals_card["content"]
+    assert "solar_charge_kwh" in totals_card["content"]
+    assert "grid_charge_kwh" in totals_card["content"]
+    assert "self_consumption_kwh" in totals_card["content"]
+    assert "export_kwh" in totals_card["content"]
+    assert "grid_import_kwh" in totals_card["content"]
+
+    # Conditional card for Tomorrow (index 5) and Today (index 6)
+    tmr_cond = stack_cards[5]
     assert tmr_cond["type"] == "conditional"
     assert tmr_cond["conditions"][0]["state"] == "Tomorrow"
     tmr_charts = tmr_cond["card"]["cards"]
@@ -64,7 +74,7 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     assert tmr_charts[0]["span"]["offset"] == "+1d"
     assert tmr_charts[1]["span"]["offset"] == "+1d"
 
-    today_cond = stack_cards[5]
+    today_cond = stack_cards[6]
     assert today_cond["type"] == "conditional"
     assert today_cond["conditions"][0]["state"] == "Today"
     today_charts = today_cond["card"]["cards"]
@@ -159,8 +169,10 @@ def test_dashboard_config_with_7day_chart_browser() -> None:
     nav_btns = nav_row["cards"][1]["cards"]
     assert len(nav_btns) == 3
     assert all(b["icon_height"] == "14px" for b in nav_btns)
-    # Indices 4..12 = 9 conditional day views (Tomorrow, Today, Yesterday, 2..7 days ago)
-    day_conds = stack_cards[4:]
+    # Index 4 = compact Daily Totals (kWh) strip; Indices 5..13 = 9 conditional day views
+    assert stack_cards[4]["type"] == "markdown"
+    assert "daily_totals" in stack_cards[4]["content"]
+    day_conds = stack_cards[5:]
     assert len(day_conds) == 9
     assert day_conds[0]["conditions"][0]["state"] == "Tomorrow"
     # Tomorrow & Past days must use boolean True (not "raw") for data_generator series so headers never show N/A

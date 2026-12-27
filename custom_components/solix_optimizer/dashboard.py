@@ -486,6 +486,22 @@ def _build_retroactive_flag_bar(ctx: DashboardContext) -> dict[str, Any] | None:
     return {"type": "horizontal-stack", "cards": flag_buttons}
 
 
+def _build_daily_totals_card(action_ent: str) -> dict[str, Any]:
+    """Build a compact single-line Daily Totals (kWh) bar matching the 5 chart power flows."""
+    return {
+        "type": "markdown",
+        "content": (
+            f"{{% set d = state_attr('{action_ent}', 'daily_totals') or {{}} %}}"
+            "**Daily Totals:** "
+            "🟡 Solar Charge **{{ '%.2f'|format(d.get('solar_charge_kwh', 0)) }} kWh** · "
+            "🟢 Grid Charge **{{ '%.2f'|format(d.get('grid_charge_kwh', 0)) }} kWh** · "
+            "🔵 Self-Consumption **{{ '%.2f'|format(d.get('self_consumption_kwh', 0)) }} kWh** · "
+            "🟠 Grid Export **{{ '%.2f'|format(d.get('export_kwh', 0)) }} kWh** · "
+            "🔴 Grid Consumption **{{ '%.2f'|format(d.get('grid_import_kwh', 0)) }} kWh**"
+        ),
+    }
+
+
 def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
     """Build either the interactive ApexCharts day browser or Markdown fallback table."""
     action_ent = ctx.entity("action", DEFAULT_ACTION_ENTITY)
@@ -513,7 +529,10 @@ def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
             }
         ]
 
-    cards: list[dict[str, Any]] = [_build_chart_day_nav_card(ctx)]
+    cards: list[dict[str, Any]] = [
+        _build_chart_day_nav_card(ctx),
+        _build_daily_totals_card(action_ent),
+    ]
     for label, offset in _DAY_SPECS:
         cards.append(
             {
@@ -680,7 +699,10 @@ def _build_past_days_habits_sections(ctx: DashboardContext) -> list[dict[str, An
     chart_day_ent = ctx.entity("chart_day", DEFAULT_CHART_DAY_ENTITY)
     flag_bar = _build_retroactive_flag_bar(ctx)
 
-    cards: list[dict[str, Any]] = [_build_chart_day_nav_card(ctx)]
+    cards: list[dict[str, Any]] = [
+        _build_chart_day_nav_card(ctx),
+        _build_daily_totals_card(action_ent),
+    ]
 
     for label, offset in _DAY_SPECS:
         day_cards: list[dict[str, Any]] = []

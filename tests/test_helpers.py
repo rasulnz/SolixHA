@@ -12,6 +12,7 @@ from custom_components.solix_optimizer.chart_history import (
     chart_day_offset_for_label,
     clamp_chart_day_offset,
     combine_chart_schedule,
+    compute_chart_day_totals,
     step_chart_day_offset_value,
     valid_chart_day_offsets,
 )
@@ -105,6 +106,45 @@ def test_chart_history_navigation_and_exclusive_flags() -> None:
     combined_past = combine_chart_schedule(hist, [], -1, today)
     assert len(combined_past) == 1
     assert combined_past[0]["start"] == "2026-12-26T00:00:00+00:00"
+
+    totals = compute_chart_day_totals(
+        [
+            {
+                "start": "2026-12-27T03:00:00+00:00",
+                "end": "2026-12-27T03:15:00+00:00",
+                "solar_charge_w": 400,
+                "grid_charge_w": 2000,
+                "self_consumption_w": 0,
+                "export_w": 0,
+                "grid_import_w": 2400,
+            },
+            {
+                "start": "2026-12-27T18:00:00+00:00",
+                "end": "2026-12-27T18:30:00+00:00",  # 30-min slot (0.5 h)
+                "solar_charge_w": 0,
+                "grid_charge_w": 0,
+                "self_consumption_w": -600,
+                "export_w": -2000,
+                "grid_import_w": 0,
+            },
+            {
+                "start": "2026-12-28T03:00:00+00:00",  # Different date -> ignored
+                "solar_charge_w": 1000,
+                "grid_charge_w": 3000,
+                "self_consumption_w": -500,
+                "export_w": -500,
+                "grid_import_w": 3000,
+            },
+        ],
+        target_date=today,
+    )
+    assert totals == {
+        "solar_charge_kwh": 0.1,
+        "grid_charge_kwh": 0.5,
+        "self_consumption_kwh": 0.3,
+        "export_kwh": 1.0,
+        "grid_import_kwh": 0.6,
+    }
 
 
 def test_status_presenter_formats_actions_and_cold_derating_badge() -> None:

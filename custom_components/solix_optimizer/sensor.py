@@ -70,6 +70,7 @@ class SolixActionSensor(_BaseSolixSensor):
     _unrecorded_attributes = frozenset(
         {
             "schedule",
+            "daily_totals",
             "status_note",
             "solve_time_ms",
             "battery_temperature_c",
@@ -103,8 +104,10 @@ class SolixActionSensor(_BaseSolixSensor):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         res = self.coordinator.data
+        schedule = self.coordinator.get_combined_chart_schedule()
+        daily_totals = self.coordinator.get_active_chart_daily_totals(schedule)
         if res is None:
-            return {"schedule": self.coordinator.get_combined_chart_schedule()}
+            return {"schedule": schedule, "daily_totals": daily_totals}
         temp_c = self.coordinator.read_battery_temperature_c()
         total_h = 0.0
         weighted_buy = 0.0
@@ -128,7 +131,8 @@ class SolixActionSensor(_BaseSolixSensor):
             "battery_temperature_c": round(temp_c, 1) if temp_c is not None else None,
             "shadow_mode": self.coordinator.controller.config.shadow_mode,
             "status_note": self.coordinator.build_status_note(),
-            "schedule": self.coordinator.get_combined_chart_schedule(),
+            "daily_totals": daily_totals,
+            "schedule": schedule,
         }
 
 

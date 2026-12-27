@@ -781,6 +781,15 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             self._chart_history, future, self.chart_day_offset, today
         )
 
+    def get_active_chart_daily_totals(
+        self, schedule: list[dict[str, Any]] | None = None
+    ) -> dict[str, float]:
+        """Compute daily energy totals (kWh) for the 5 power flows on the active chart day."""
+        today = dt_util.as_local(dt_util.now()).date()
+        target_date = today + timedelta(days=self.chart_day_offset)
+        slots = schedule if schedule is not None else self.get_combined_chart_schedule()
+        return ch.compute_chart_day_totals(slots, target_date)
+
     def build_status_note(self) -> str:
         """Generate a plain-English summary of the current battery, solar, and grid state."""
         return format_status_note(
