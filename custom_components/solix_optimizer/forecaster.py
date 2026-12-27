@@ -11,8 +11,9 @@ battery AC charge/discharge power and AC-coupled PV generation from the P1 meter
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any
 
 from .const import (
@@ -23,6 +24,7 @@ from .const import (
     DEFAULT_OUTLIER_SIGMA_K,
     DEFAULT_SHRINKAGE_N0,
     MAX_HABIT_WINDOW_WEEKS,
+    MIN_HABIT_BOOTSTRAP_OBSERVATIONS,
     MIN_HABIT_WINDOW_WEEKS,
     PV_COUPLING_AC,
     SLOTS_PER_DAY_15M,
@@ -225,6 +227,7 @@ class HabitForecaster:
             _SlotStats() for _ in range(SLOTS_PER_DAY_15M)
         ]
         self._bootstrapped: bool = False
+        self._first_live_ts: float | None = None
         self._dirty: bool = False
 
     @property
@@ -247,6 +250,10 @@ class HabitForecaster:
         return self._bootstrapped
 
     @property
+    def first_live_ts(self) -> float | None:
+        return self._first_live_ts
+
+    @property
     def total_observations(self) -> int:
         return sum(s.count for day in self._dow for s in day)
 
@@ -254,12 +261,31 @@ class HabitForecaster:
     def is_dirty(self) -> bool:
         return self._dirty
 
+    def needs_backfill(
+        self, min_observations: int = MIN_HABIT_BOOTSTRAP_OBSERVATIONS
+    ) -> bool:
+        """Return True when not yet bootstrapped and local history is below threshold."""
+        return not self._bootstrapped and self.total_observations < max(1, int(min_observations))
+
     def mark_saved(self) -> None:
         self._dirty = False
 
     def mark_bootstrapped(self) -> None:
         self._bootstrapped = True
         self._dirty = True
+
+    def _update_slot(self, slot_start: datetime, gross_load_w: float) -> None:
+        dow = slot_start.weekday()
+        idx = slot_index_15m(slot_start)
+        val = max(0.0, float(gross_load_w))
+
+        self._dow[dow][idx].update(val, self._alpha, self._outlier_k)
+        # Pooled prior updates slightly slower (more samples per week)
+        prior_alpha = self._alpha * 0.5
+        if dow < 5:
+            self._weekday_prior[idx].update(val, prior_alpha, self._outlier_k)
+        else:
+            self._weekend_prior[idx].update(val, prior_alpha, self._outlier_k)
 
     def observe(
         self,
@@ -278,20 +304,66 @@ class HabitForecaster:
                 if mod.pause_habit_learning and _modifier_applies_to_hour(mod, slot_start.hour):
                     return False
 
-        dow = slot_start.weekday()
-        idx = slot_index_15m(slot_start)
-        val = max(0.0, float(gross_load_w))
-
-        self._dow[dow][idx].update(val, self._alpha, self._outlier_k)
-        # Pooled prior updates slightly slower (more samples per week)
-        prior_alpha = self._alpha * 0.5
-        if dow < 5:
-            self._weekday_prior[idx].update(val, prior_alpha, self._outlier_k)
-        else:
-            self._weekend_prior[idx].update(val, prior_alpha, self._outlier_k)
+        self._update_slot(slot_start, gross_load_w)
+        ts = slot_start.timestamp()
+        if self._first_live_ts is None or ts < self._first_live_ts:
+            self._first_live_ts = ts
 
         self._dirty = True
         return True
+
+    def seed_from_backfill(
+        self,
+        samples: Iterable[tuple[datetime, float]],
+        *,
+        mark_bootstrapped: bool = True,
+    ) -> int:
+        """Idempotently seed historical gross load slots without overwriting live data.
+
+        - Applies historical observations in chronological order so newer days receive
+          proper EWMA recency weight.
+        - Skips samples at or after `first_live_ts` so backfill never duplicates or
+          overwrites newer observations collected directly by SolixFlow.
+        - Skips any (day_of_week, 15-min slot) that already had observations before this
+          backfill call, making repeated backfill invocations strictly idempotent and
+          protecting existing live slots from dilution by older history.
+        - Marks `bootstrapped = True` only when at least one historical slot was seeded.
+        """
+        existing_slots: set[tuple[int, int]] = {
+            (d, i)
+            for d in range(7)
+            for i in range(SLOTS_PER_DAY_15M)
+            if self._dow[d][i].count > 0
+        }
+
+        ordered: list[tuple[int, datetime, float]] = []
+        for slot_dt, load_w in samples:
+            ts = slot_dt.timestamp()
+            if self._first_live_ts is not None and ts >= self._first_live_ts:
+                continue
+            slot_epoch = (int(ts) // 900) * 900
+            ordered.append((slot_epoch, slot_dt, max(0.0, float(load_w))))
+
+        ordered.sort(key=lambda item: item[0])
+
+        seen_epochs: set[int] = set()
+        inserted = 0
+        for slot_epoch, slot_dt, val in ordered:
+            if slot_epoch in seen_epochs:
+                continue
+            dow = slot_dt.weekday()
+            idx = slot_index_15m(slot_dt)
+            if (dow, idx) in existing_slots:
+                continue
+            seen_epochs.add(slot_epoch)
+            self._update_slot(slot_dt, val)
+            inserted += 1
+
+        if inserted > 0:
+            if mark_bootstrapped:
+                self._bootstrapped = True
+            self._dirty = True
+        return inserted
 
     def predict_slot_baseline(self, dt: datetime) -> float:
         """Return baseline habit load (W) for the 15-min slot containing `dt`."""
@@ -389,13 +461,16 @@ class HabitForecaster:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize compactly for HA .storage/ and portable JSON backup."""
-        return {
+        payload: dict[str, Any] = {
             "window_weeks": self._window_weeks,
             "bootstrapped": self._bootstrapped,
             "dow": [[s.to_list() for s in day] for day in self._dow],
             "weekday_prior": [s.to_list() for s in self._weekday_prior],
             "weekend_prior": [s.to_list() for s in self._weekend_prior],
         }
+        if self._first_live_ts is not None:
+            payload["first_live_ts"] = self._first_live_ts
+        return payload
 
     def load_dict(self, data: dict[str, Any]) -> None:
         """Restore habit state from persisted dict (validating dimensions)."""
@@ -429,6 +504,333 @@ class HabitForecaster:
         self._weekday_prior = new_wk
         self._weekend_prior = new_we
         self._bootstrapped = bool(data.get("bootstrapped", False))
+        raw_first_live = data.get("first_live_ts")
+        self._first_live_ts = float(raw_first_live) if raw_first_live is not None else None
         if "window_weeks" in data:
             self.habit_window_weeks = int(data["window_weeks"])
         self._dirty = False
+
+
+# ---------------------------------------------------------------------------
+# Pure-Python Home Assistant Recorder History / Statistics Backfill Helpers
+# ---------------------------------------------------------------------------
+_SLOT_SECONDS = 900
+_INVALID_STATE_VALUES = frozenset({"", "unknown", "unavailable", "none"})
+
+
+@dataclass(frozen=True, slots=True)
+class BackfillSensorConfig:
+    """Sensor entity mapping and physics flags for Recorder load reconstruction."""
+
+    p1_net_entity: str | None = None
+    p1_import_entity: str | None = None
+    p1_export_entity: str | None = None
+    pv_entity: str | None = None
+    battery_power_entities: tuple[str, ...] = ()
+    battery_charge_entities: tuple[str, ...] = ()
+    battery_discharge_entities: tuple[str, ...] = ()
+    invert_battery_sign: bool = False
+    pv_coupling_mode: str = PV_COUPLING_AC
+    entity_units: dict[str, str | None] = field(default_factory=dict)
+
+    @property
+    def entity_ids(self) -> set[str]:
+        return {
+            e
+            for e in (
+                self.p1_net_entity,
+                self.p1_import_entity,
+                self.p1_export_entity,
+                self.pv_entity,
+                *self.battery_power_entities,
+                *self.battery_charge_entities,
+                *self.battery_discharge_entities,
+            )
+            if e
+        }
+
+
+def _unit_multiplier(unit: str | None) -> float:
+    return 1000.0 if (unit and str(unit).strip().lower() == "kw") else 1.0
+
+
+def _parse_timestamp(raw: Any) -> float | None:
+    if isinstance(raw, datetime):
+        return raw.timestamp()
+    if isinstance(raw, (int, float)):
+        val = float(raw)
+        return val if math.isfinite(val) else None
+    if isinstance(raw, str):
+        try:
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return dt.timestamp()
+    return None
+
+
+def _parse_watts(raw_val: Any, unit: str | None) -> float | None:
+    if raw_val is None:
+        return None
+    if isinstance(raw_val, str) and raw_val.strip().lower() in _INVALID_STATE_VALUES:
+        return None
+    try:
+        val = float(raw_val)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(val):
+        return None
+    return val * _unit_multiplier(unit)
+
+
+def _accumulate_segment(
+    weighted: dict[int, dict[str, list[float]]],
+    ent_id: str,
+    val_w: float,
+    seg_start: float,
+    seg_end: float,
+    window_start: float,
+    window_end: float,
+) -> None:
+    """Accumulate time-weighted sensor watts into completed 15-minute UTC slots."""
+    clamped_start = max(seg_start, window_start)
+    clamped_end = min(seg_end, window_end)
+    if clamped_end <= clamped_start:
+        return
+
+    slot_epoch = (int(clamped_start) // _SLOT_SECONDS) * _SLOT_SECONDS
+    while slot_epoch < clamped_end:
+        slot_end = float(slot_epoch + _SLOT_SECONDS)
+        if slot_end <= window_end:
+            overlap = min(clamped_end, slot_end) - max(clamped_start, float(slot_epoch))
+            if overlap > 0.0:
+                slot_bucket = weighted.setdefault(slot_epoch, {})
+                acc = slot_bucket.get(ent_id)
+                if acc is None:
+                    slot_bucket[ent_id] = [val_w * overlap, overlap]
+                else:
+                    acc[0] += val_w * overlap
+                    acc[1] += overlap
+        slot_epoch += _SLOT_SECONDS
+
+
+def _finalize_weighted_buckets(
+    weighted: dict[int, dict[str, list[float]]],
+) -> dict[int, dict[str, float]]:
+    result: dict[int, dict[str, float]] = {}
+    for slot_epoch, ent_map in weighted.items():
+        slot_means = {
+            ent_id: acc[0] / acc[1]
+            for ent_id, acc in ent_map.items()
+            if acc[1] > 0.0
+        }
+        if slot_means:
+            result[slot_epoch] = slot_means
+    return result
+
+
+def bucket_statistics_to_15m(
+    statistics: Mapping[str, Sequence[Mapping[str, Any]]],
+    entity_units: Mapping[str, str | None],
+    start_time: datetime,
+    end_time: datetime,
+) -> dict[int, dict[str, float]]:
+    """Convert HA Recorder statistics rows (hourly or 5-min) into 15-minute slot means (W)."""
+    window_start = start_time.timestamp()
+    window_end = end_time.timestamp()
+    if window_end <= window_start:
+        return {}
+
+    weighted: dict[int, dict[str, list[float]]] = {}
+    for ent_id, rows in statistics.items():
+        unit = entity_units.get(ent_id)
+        for row in rows:
+            val_w = _parse_watts(row.get("mean"), unit)
+            start_ts = _parse_timestamp(row.get("start"))
+            if val_w is None or start_ts is None:
+                continue
+            end_ts = _parse_timestamp(row.get("end"))
+            if end_ts is None or end_ts <= start_ts:
+                end_ts = start_ts + 3600.0
+            _accumulate_segment(
+                weighted,
+                ent_id,
+                val_w,
+                start_ts,
+                end_ts,
+                window_start,
+                window_end,
+            )
+
+    return _finalize_weighted_buckets(weighted)
+
+
+def _extract_state_event(
+    item: Any, fallback_unit: str | None
+) -> tuple[float, float | None] | None:
+    """Extract (timestamp, watts_or_None) from an HA State/LazyState object or dict."""
+    if isinstance(item, Mapping):
+        raw_state = item.get("state") if "state" in item else item.get("s")
+        raw_ts = (
+            item.get("last_updated")
+            or item.get("last_changed")
+            or item.get("lu")
+            or item.get("lc")
+        )
+        attrs = item.get("attributes") or item.get("a")
+        unit = (
+            attrs.get("unit_of_measurement")
+            if isinstance(attrs, Mapping) and attrs.get("unit_of_measurement")
+            else fallback_unit
+        )
+    else:
+        raw_state = getattr(item, "state", None)
+        raw_ts = getattr(item, "last_updated", None) or getattr(item, "last_changed", None)
+        attrs = getattr(item, "attributes", None)
+        unit = (
+            attrs.get("unit_of_measurement")
+            if isinstance(attrs, Mapping) and attrs.get("unit_of_measurement")
+            else fallback_unit
+        )
+
+    ts = _parse_timestamp(raw_ts)
+    if ts is None:
+        return None
+    return ts, _parse_watts(raw_state, unit)
+
+
+def bucket_state_history_to_15m(
+    state_history: Mapping[str, Sequence[Any]],
+    entity_units: Mapping[str, str | None],
+    start_time: datetime,
+    end_time: datetime,
+) -> dict[int, dict[str, float]]:
+    """Convert HA Recorder state history events into time-weighted 15-minute slot means (W)."""
+    window_start = start_time.timestamp()
+    window_end = end_time.timestamp()
+    if window_end <= window_start:
+        return {}
+
+    weighted: dict[int, dict[str, list[float]]] = {}
+    for ent_id, states in state_history.items():
+        fallback_unit = entity_units.get(ent_id)
+        events: list[tuple[float, float | None]] = []
+        for item in states:
+            parsed = _extract_state_event(item, fallback_unit)
+            if parsed is not None:
+                events.append(parsed)
+        if not events:
+            continue
+
+        events.sort(key=lambda ev: ev[0])
+        for idx, (ev_ts, val_w) in enumerate(events):
+            if val_w is None:
+                continue
+            next_ts = events[idx + 1][0] if idx + 1 < len(events) else window_end
+            if next_ts <= ev_ts:
+                continue
+            _accumulate_segment(
+                weighted,
+                ent_id,
+                val_w,
+                ev_ts,
+                next_ts,
+                window_start,
+                window_end,
+            )
+
+    return _finalize_weighted_buckets(weighted)
+
+
+def reconstruct_backfill_samples(
+    sensor_config: BackfillSensorConfig,
+    start_time: datetime,
+    end_time: datetime,
+    *,
+    statistics: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    state_history: Mapping[str, Sequence[Any]] | None = None,
+    local_tz: tzinfo | None = None,
+) -> list[tuple[datetime, float]]:
+    """Reconstruct chronological (local_slot_dt, gross_load_w) samples from Recorder data."""
+    merged: dict[int, dict[str, float]] = {}
+    if statistics:
+        merged = bucket_statistics_to_15m(
+            statistics, sensor_config.entity_units, start_time, end_time
+        )
+    if state_history:
+        hist_slots = bucket_state_history_to_15m(
+            state_history, sensor_config.entity_units, start_time, end_time
+        )
+        for slot_epoch, ent_map in hist_slots.items():
+            merged.setdefault(slot_epoch, {}).update(ent_map)
+
+    if not merged:
+        return []
+
+    tz = local_tz or end_time.tzinfo or UTC
+    p1_net_ent = sensor_config.p1_net_entity
+    p1_imp_ent = sensor_config.p1_import_entity
+    p1_exp_ent = sensor_config.p1_export_entity
+    pv_ent = sensor_config.pv_entity
+    batt_signed_ents = sensor_config.battery_power_entities
+    batt_ch_ents = sensor_config.battery_charge_entities
+    batt_dis_ents = sensor_config.battery_discharge_entities
+
+    samples: list[tuple[datetime, float]] = []
+    for slot_epoch in sorted(merged.keys()):
+        row_map = merged[slot_epoch]
+        if p1_net_ent and p1_net_ent in row_map:
+            p1_net = row_map[p1_net_ent]
+        elif (p1_imp_ent and p1_imp_ent in row_map) or (
+            p1_exp_ent and p1_exp_ent in row_map
+        ):
+            p1_net = row_map.get(p1_imp_ent or "", 0.0) - row_map.get(p1_exp_ent or "", 0.0)
+        else:
+            continue
+
+        pv_w = row_map.get(pv_ent, 0.0) if pv_ent else 0.0
+        batt_signed = (
+            sum(row_map.get(e, 0.0) for e in batt_signed_ents)
+            if batt_signed_ents
+            else None
+        )
+        batt_ch = sum(row_map.get(e, 0.0) for e in batt_ch_ents)
+        batt_dis = sum(row_map.get(e, 0.0) for e in batt_dis_ents)
+
+        bd = reconstruct_gross_load(
+            p1_net_w=p1_net,
+            pv_w=pv_w,
+            battery_signed_w=batt_signed,
+            battery_charge_w=batt_ch,
+            battery_discharge_w=batt_dis,
+            invert_battery_sign=sensor_config.invert_battery_sign,
+            pv_coupling_mode=sensor_config.pv_coupling_mode,
+        )
+        slot_dt = datetime.fromtimestamp(slot_epoch, tz=UTC).astimezone(tz)
+        samples.append((slot_dt, bd.reconstructed_load_w))
+
+    return samples
+
+
+def backfill_forecaster_from_recorder_data(
+    forecaster: HabitForecaster,
+    sensor_config: BackfillSensorConfig,
+    start_time: datetime,
+    end_time: datetime,
+    *,
+    statistics: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    state_history: Mapping[str, Sequence[Any]] | None = None,
+    local_tz: tzinfo | None = None,
+) -> int:
+    """Reconstruct historical gross household loads and idempotently seed `forecaster`."""
+    samples = reconstruct_backfill_samples(
+        sensor_config=sensor_config,
+        start_time=start_time,
+        end_time=end_time,
+        statistics=statistics,
+        state_history=state_history,
+        local_tz=local_tz,
+    )
+    if not samples:
+        return 0
+    return forecaster.seed_from_backfill(samples)

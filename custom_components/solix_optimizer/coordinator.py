@@ -18,6 +18,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -118,6 +119,7 @@ from .const import (
     DEFAULT_DEGRADATION_COST_EUR_KWH,
     DEFAULT_ENERGY_TAX_EX_VAT,
     DEFAULT_HABIT_WINDOW_WEEKS,
+    DEFAULT_HISTORY_FALLBACK_DAYS,
     DEFAULT_MAX_CHARGE_POWER_W,
     DEFAULT_MAX_DISCHARGE_POWER_W,
     DEFAULT_MAX_POWER_PER_UNIT_W,
@@ -137,6 +139,7 @@ from .const import (
     DEFAULT_VACATION_MIN_DISCHARGE_W,
     DEFAULT_VAT_RATE,
     DOMAIN,
+    MIN_HABIT_BOOTSTRAP_OBSERVATIONS,
     PRICING_MODE_BUY_ALL_IN_DERIVED_SELL,
     PV_COUPLING_AC,
     RECONSTRUCTED_LOAD_PUBLISH_INTERVAL_SECONDS,
@@ -149,7 +152,13 @@ from .const import (
     TELEMETRY_SAMPLE_INTERVAL_SECONDS,
 )
 from .controller import ControllerConfig, SolixController
-from .forecaster import HabitForecaster, build_chart_history_slot, reconstruct_gross_load
+from .forecaster import (
+    BackfillSensorConfig,
+    HabitForecaster,
+    backfill_forecaster_from_recorder_data,
+    build_chart_history_slot,
+    reconstruct_gross_load,
+)
 from .models import (
     BatteryConfig,
     ColdDeratingConfig,
@@ -626,10 +635,11 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         if isinstance(history_data, dict):
             self._load_chart_history_dict(history_data, dt_util.now().date())
 
-        # Cold-start Recorder bootstrap (runs once, non-blocking; also runs 7-day chart backfill)
-        if not self.forecaster.is_bootstrapped and self.forecaster.total_observations == 0:
+        # Cold-start / insufficient-history Recorder backfill (runs once, non-blocking;
+        # also runs 7-day chart backfill and refreshes forecasts immediately once seeded)
+        if self.forecaster.needs_backfill(MIN_HABIT_BOOTSTRAP_OBSERVATIONS):
             self.hass.async_create_task(
-                self.async_bootstrap_habits(days=DEFAULT_BOOTSTRAP_DAYS)
+                self._async_startup_bootstrap(days=DEFAULT_BOOTSTRAP_DAYS)
             )
         elif self.min_chart_day_offset() == 0:
             # Already bootstrapped habits, but no past chart days yet -> single read-only backfill
@@ -1500,29 +1510,24 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
     # ------------------------------------------------------------------
     # Cold-Start Battery-Aware Recorder Bootstrap
     # ------------------------------------------------------------------
-    async def async_bootstrap_habits(self, days: int = DEFAULT_BOOTSTRAP_DAYS) -> int:
-        """Bootstrap 7-day habit curves from HA Long-Term Statistics (battery & PV aware)."""
-        try:
-            from homeassistant.components.recorder import get_instance
-            from homeassistant.components.recorder.statistics import statistics_during_period
-        except ImportError:
-            _LOGGER.debug("Recorder statistics unavailable; skipping bootstrap")
-            return 0
+    async def _async_startup_bootstrap(self, days: int = DEFAULT_BOOTSTRAP_DAYS) -> None:
+        """Run non-blocking startup backfill and refresh forecasts immediately once seeded."""
+        inserted = await self.async_bootstrap_habits(days=days)
+        if inserted > 0 and self.data is not None:
+            await self._async_fast_reoptimize()
 
-        end_time = dt_util.now()
-        start_time = end_time - timedelta(days=max(1, min(90, int(days))))
-
+    def _build_backfill_sensor_config(self) -> BackfillSensorConfig:
         p1_net_ent = self._cfg.get(CONF_P1_NET_POWER_ENTITY)
         p1_imp_ent = self._cfg.get(CONF_P1_IMPORT_POWER_ENTITY)
         p1_exp_ent = self._cfg.get(CONF_P1_EXPORT_POWER_ENTITY)
         pv_ent = self._cfg.get(CONF_PV_POWER_ENTITY)
-        batt_signed_ents: list[str] = list(self._cfg.get(CONF_BATTERY_POWER_ENTITIES, []))
-        batt_ch_ents: list[str] = list(self._cfg.get(CONF_BATTERY_CHARGE_POWER_ENTITIES, []))
-        batt_dis_ents: list[str] = list(self._cfg.get(CONF_BATTERY_DISCHARGE_POWER_ENTITIES, []))
+        batt_signed_ents = tuple(self._cfg.get(CONF_BATTERY_POWER_ENTITIES, []))
+        batt_ch_ents = tuple(self._cfg.get(CONF_BATTERY_CHARGE_POWER_ENTITIES, []))
+        batt_dis_ents = tuple(self._cfg.get(CONF_BATTERY_DISCHARGE_POWER_ENTITIES, []))
 
-        stat_ids = {
+        all_ids = {
             e
-            for e in [
+            for e in (
                 p1_net_ent,
                 p1_imp_ent,
                 p1_exp_ent,
@@ -1530,14 +1535,62 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 *batt_signed_ents,
                 *batt_ch_ents,
                 *batt_dis_ents,
-            ]
+            )
             if e
         }
+        entity_units: dict[str, str | None] = {}
+        for ent_id in all_ids:
+            st_obj = self.hass.states.get(ent_id)
+            entity_units[ent_id] = (
+                st_obj.attributes.get("unit_of_measurement") if st_obj is not None else None
+            )
+
+        return BackfillSensorConfig(
+            p1_net_entity=p1_net_ent,
+            p1_import_entity=p1_imp_ent,
+            p1_export_entity=p1_exp_ent,
+            pv_entity=pv_ent,
+            battery_power_entities=batt_signed_ents,
+            battery_charge_entities=batt_ch_ents,
+            battery_discharge_entities=batt_dis_ents,
+            invert_battery_sign=bool(self._cfg.get(CONF_INVERT_BATTERY_POWER_SIGN, False)),
+            pv_coupling_mode=str(self._cfg.get(CONF_PV_COUPLING_MODE, PV_COUPLING_AC)),
+            entity_units=entity_units,
+        )
+
+    async def async_bootstrap_habits(self, days: int = DEFAULT_BOOTSTRAP_DAYS) -> int:
+        """Bootstrap 7-day habit curves from HA Recorder statistics/history (battery & PV aware).
+
+        Queries Long-Term Statistics first (fast, low SD-card overhead). If any configured
+        sensor has no Long-Term Statistics (e.g. missing `state_class: measurement`), falls
+        back to bounded Recorder state history (`get_significant_states`) for those sensors
+        only. Seeding is idempotent and never overwrites newer live SolixFlow observations.
+        """
+        try:
+            from homeassistant.components.recorder import get_instance
+            from homeassistant.components.recorder.statistics import statistics_during_period
+        except ImportError:
+            _LOGGER.debug("Recorder statistics unavailable; skipping bootstrap")
+            return 0
+
+        sensor_cfg = self._build_backfill_sensor_config()
+        stat_ids = sensor_cfg.entity_ids
         if not stat_ids:
             return 0
 
         try:
-            stats = await get_instance(self.hass).async_add_executor_job(
+            recorder = get_instance(self.hass)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Recorder instance unavailable; skipping bootstrap: %s", err)
+            return 0
+
+        end_time = dt_util.now()
+        lookback_days = max(1, min(90, int(days)))
+        start_time = end_time - timedelta(days=lookback_days)
+
+        stats: dict[str, list[dict[str, Any]]] = {}
+        try:
+            stats = await recorder.async_add_executor_job(
                 statistics_during_period,
                 self.hass,
                 start_time,
@@ -1548,68 +1601,54 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 {"mean"},
             )
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("Recorder bootstrap query failed: %s", err)
-            return 0
+            _LOGGER.warning("Recorder statistics bootstrap query failed: %s", err)
 
-        # Index hourly means by epoch start timestamp
-        by_ts: dict[float, dict[str, float]] = {}
-        for ent_id, rows in stats.items():
-            st_obj = self.hass.states.get(ent_id)
-            unit = st_obj.attributes.get("unit_of_measurement") if st_obj else None
-            mult = 1000.0 if (unit and str(unit).strip().lower() == "kw") else 1.0
-            for row in rows:
-                mean_val = row.get("mean")
-                ts = row.get("start")
-                if mean_val is None or ts is None:
-                    continue
-                ts_f = ts.timestamp() if isinstance(ts, datetime) else float(ts)
-                by_ts.setdefault(ts_f, {})[ent_id] = float(mean_val) * mult
+        # Fall back to bounded state history only for configured sensors lacking LTS rows
+        missing_ids = sorted(ent_id for ent_id in stat_ids if not stats.get(ent_id))
+        state_history: dict[str, list[Any]] = {}
+        if missing_ids:
+            try:
+                from homeassistant.components.recorder.history import get_significant_states
 
-        inserted = 0
-        invert_sign = bool(self._cfg.get(CONF_INVERT_BATTERY_POWER_SIGN, False))
-        pv_mode = str(self._cfg.get(CONF_PV_COUPLING_MODE, PV_COUPLING_AC))
-
-        for ts_f in sorted(by_ts.keys()):
-            row_map = by_ts[ts_f]
-            if p1_net_ent and p1_net_ent in row_map:
-                p1_net = row_map[p1_net_ent]
-            elif (p1_imp_ent and p1_imp_ent in row_map) or (
-                p1_exp_ent and p1_exp_ent in row_map
-            ):
-                p1_net = row_map.get(p1_imp_ent or "", 0.0) - row_map.get(
-                    p1_exp_ent or "", 0.0
+                hist_days = min(lookback_days, DEFAULT_HISTORY_FALLBACK_DAYS)
+                hist_start = end_time - timedelta(days=hist_days)
+                state_history = await recorder.async_add_executor_job(
+                    partial(
+                        get_significant_states,
+                        self.hass,
+                        hist_start,
+                        end_time,
+                        missing_ids,
+                        include_start_time_state=True,
+                        significant_changes_only=True,
+                        minimal_response=True,
+                        no_attributes=True,
+                    )
                 )
-            else:
-                continue
+            except ImportError:
+                _LOGGER.debug("Recorder state history unavailable; skipping fallback")
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Recorder state history fallback query failed: %s", err)
 
-            pv_w = row_map.get(pv_ent, 0.0) if pv_ent else 0.0
-            batt_signed = (
-                sum(row_map.get(e, 0.0) for e in batt_signed_ents)
-                if batt_signed_ents
-                else None
+        inserted = backfill_forecaster_from_recorder_data(
+            forecaster=self.forecaster,
+            sensor_config=sensor_cfg,
+            start_time=start_time,
+            end_time=end_time,
+            statistics=stats,
+            state_history=state_history,
+            local_tz=end_time.tzinfo,
+        )
+
+        if inserted > 0:
+            self._schedule_deferred_save()
+            _LOGGER.info("Bootstrapped %d 15-min habit slots from Recorder", inserted)
+        else:
+            _LOGGER.debug(
+                "Recorder habit backfill found no new slots to seed (existing=%d)",
+                self.forecaster.total_observations,
             )
-            batt_ch = sum(row_map.get(e, 0.0) for e in batt_ch_ents)
-            batt_dis = sum(row_map.get(e, 0.0) for e in batt_dis_ents)
 
-            bd = reconstruct_gross_load(
-                p1_net_w=p1_net,
-                pv_w=pv_w,
-                battery_signed_w=batt_signed,
-                battery_charge_w=batt_ch,
-                battery_discharge_w=batt_dis,
-                invert_battery_sign=invert_sign,
-                pv_coupling_mode=pv_mode,
-            )
-
-            hour_dt = dt_util.as_local(datetime.fromtimestamp(ts_f, tz=dt_util.UTC))
-            # Seed all four 15-min slots within the hour
-            for m in (0, 15, 30, 45):
-                self.forecaster.observe(hour_dt.replace(minute=m), bd.reconstructed_load_w)
-                inserted += 1
-
-        self.forecaster.mark_bootstrapped()
-        self._schedule_deferred_save()
-        _LOGGER.info("Bootstrapped %d 15-min habit slots from Recorder", inserted)
         await self.async_backfill_chart_history(days=CHART_HISTORY_RETENTION_DAYS)
         return inserted
 
