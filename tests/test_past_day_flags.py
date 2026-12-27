@@ -307,3 +307,42 @@ async def test_vacation_mode_clears_today_stale_flags_and_utc_bucket_uses_local_
     assert coord._bucket_start.date() == now_local.date()
     assert coord._bucket_start.hour == 0
     assert coord._bucket_start.minute == 15
+
+
+def test_reinstall_auto_recovers_prior_storage_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """Reinstalling with a new entry_id automatically finds the newest prior .storage/ file."""
+    import json
+
+    now = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
+    _install_ha_stubs(monkeypatch, now)
+    coord_mod = importlib.import_module("custom_components.solix_optimizer.coordinator")
+
+    storage_dir = tmp_path / ".storage"
+    storage_dir.mkdir()
+    old_savings = storage_dir / "solix_optimizer_savings_OLD_ENTRY_ID"
+    old_savings.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "key": "solix_optimizer_savings_OLD_ENTRY_ID",
+                "data": {"daily": {"2026-12-26": {"net": 1.45, "gross": 1.60, "deg": 0.15, "n": 96}}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    class _FakeConfig:
+        def path(self, *parts: str) -> str:
+            return str(tmp_path.joinpath(*parts))
+
+    class _FakeHass:
+        config = _FakeConfig()
+
+    coord = coord_mod.SolixOptimizerCoordinator(
+        hass=_FakeHass(), entry=_DummyEntry(entry_id="NEW_ENTRY_ID")
+    )
+    recovered = coord._find_latest_legacy_store_data("solix_optimizer_savings")
+    assert recovered is not None
+    assert recovered["daily"]["2026-12-26"]["net"] == 1.45

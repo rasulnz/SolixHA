@@ -178,6 +178,7 @@ def _build_apex_chart_pair(
             {
                 "entity": action_ent,
                 "name": "Solar Charge (PV)",
+                "unit": " W",
                 "type": "area",
                 "curve": "stepline",
                 "yaxis_id": "power",
@@ -193,6 +194,7 @@ def _build_apex_chart_pair(
             {
                 "entity": action_ent,
                 "name": "Grid Charge",
+                "unit": " W",
                 "type": "area",
                 "curve": "stepline",
                 "yaxis_id": "power",
@@ -208,6 +210,7 @@ def _build_apex_chart_pair(
             {
                 "entity": action_ent,
                 "name": "Self-Consumption (Home)",
+                "unit": " W",
                 "type": "area",
                 "curve": "stepline",
                 "yaxis_id": "power",
@@ -223,6 +226,7 @@ def _build_apex_chart_pair(
             {
                 "entity": action_ent,
                 "name": "Grid Export (Sell)",
+                "unit": " W",
                 "type": "area",
                 "curve": "stepline",
                 "yaxis_id": "power",
@@ -238,6 +242,7 @@ def _build_apex_chart_pair(
             {
                 "entity": action_ent,
                 "name": "Grid Consumption (Import)",
+                "unit": " W",
                 "type": "line",
                 "curve": "stepline",
                 "yaxis_id": "power",
@@ -252,6 +257,7 @@ def _build_apex_chart_pair(
             {
                 "entity": action_ent,
                 "name": "Planned SoC (%)",
+                "unit": "%",
                 "type": "line",
                 "curve": "straight",
                 "yaxis_id": "soc",
@@ -270,6 +276,7 @@ def _build_apex_chart_pair(
         {
             "entity": action_ent,
             "name": "Current Buy Price (€/kWh)" if is_today else "Buy Price (€/kWh)",
+            "unit": " €/kWh",
             "type": "area",
             "curve": "stepline",
             "yaxis_id": "price",
@@ -288,6 +295,7 @@ def _build_apex_chart_pair(
             "name": "Current Sell / Feed-In (€/kWh)"
             if is_today
             else "Sell / Feed-In (€/kWh)",
+            "unit": " €/kWh",
             "type": "line",
             "curve": "stepline",
             "yaxis_id": "price",

@@ -55,7 +55,17 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     assert today_charts[0]["graph_span"] == "24h"
     assert today_charts[0]["yaxis"][0]["max"] == 8000
     assert today_charts[0]["series"][0]["entity"] == ent_map["action"]
+    assert [s["unit"] for s in today_charts[0]["series"]] == [
+        " W",
+        " W",
+        " W",
+        " W",
+        " W",
+        "%",
+    ]
     assert today_charts[1]["graph_span"] == "24h"
+    assert today_charts[1]["series"][0]["unit"] == " €/kWh"
+    assert today_charts[1]["series"][1]["unit"] == " €/kWh"
 
     # Conditional card for Tomorrow (state == on, offset +1d)
     tmr_cond = stack_cards[5]

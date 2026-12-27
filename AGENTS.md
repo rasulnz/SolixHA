@@ -48,6 +48,16 @@ It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. 
 - **Translation Parity**: Whenever editing `strings.json` (including section keys under `step.<id>.sections.<section_key>`), **always** copy `strings.json` verbatim to `translations/en.json`.
 - **Manifest, Brand Assets & HACS**: Keep `manifest.json` keys in strict Hassfest order (`domain`, `name`, then alphabetical) with `"after_dependencies": ["file_upload", "lovelace"]`, `"categories": ["energy"]`, `"dependencies": ["recorder"]`, and `"requirements": []`; keep local brand icons at `custom_components/solix_optimizer/brand/icon.png` (256×256) and `icon@2x.png` (512×512) for HA 2026.3+ & HACS validation; keep `hacs.json` limited to valid HACS keys (`name`, `render_readme`, `homeassistant`); keep `[tool.setuptools.packages.find]` `include = ["custom_components*"]` in `pyproject.toml`.
 
+### G. Code Modularity & 1,500-Line Source File Limit
+- **Hard Line Limit (`<= 1,500` lines)**: Every runtime source file under `custom_components/solix_optimizer/` **MUST** remain strictly under **`1,500` lines** (prefer `< 1,000` lines when adding new features). **Unit test files under `tests/` are explicitly exempt** from this line limit.
+- **Decompose Into Focused Modules**: Do not accumulate unrelated responsibilities in `coordinator.py`, `forecaster.py`, `config_flow.py`, or `dashboard.py`. Extract cohesive logic into dedicated modules by role:
+  - **Factories** (e.g., `config_factory.py`): map flat config dicts into typed dataclasses and active modifiers.
+  - **Pure-Python Domain & Data Helpers** (e.g., `backfill.py`, `chart_history.py`, `savings.py`, `optimizer.py`): keep math, Recorder bucketing, serialization, and state transitions pure Python (zero `homeassistant` runtime imports) so they stay readable and directly unit-testable.
+  - **Services & Pipelines** (e.g., `optimization_pipeline.py`, `telemetry.py`): encapsulate multi-step workflows such as market price/solar ingestion, LP solve + cold-safe dispatch prep, and live telemetry sampling/throttling.
+  - **External & HA Bridges** (e.g., `recorder_bridge.py`): isolate Home Assistant Recorder queries, external service calls (Nord Pool, weather), and reinstall `.storage/` recovery behind thin async functions with lazy HA imports.
+  - **Presenters & View Builders** (e.g., `status_presenter.py`, `dashboard.py`): keep human-readable formatting and Lovelace tab/card assembly separate from orchestration logic.
+- **Acyclic Dependency Flow**: Maintain one-way imports (`const`/`models` → pure helpers/factories/presenters → hybrid services/bridges → `coordinator` & entity platforms) to prevent circular imports.
+
 ---
 
 ## 2. Module Map
@@ -57,14 +67,21 @@ It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. 
 | `const.py` | Domain constants, defaults, battery guardrails, config keys | Pure Python |
 | `models.py` | Dataclasses (`BatteryConfig`, `ColdDeratingConfig`, `ScheduleSlot`, etc.) & LFP cold derating | Pure Python |
 | `optimizer.py` | Exact Convex Piecewise-Linear DP LP solver | Pure Python |
-| `forecaster.py` | 7-day-of-week × 96-slot EWMA habit model, gross load reconstruction, 2-tier Recorder backfill helpers, & 7-day retroactive `Away`/`No Cooking` flags | Pure Python |
+| `forecaster.py` | 7-day-of-week × 96-slot EWMA habit model, gross load reconstruction, & 7-day retroactive `Away`/`No Cooking`/`Home All Day` flags | Pure Python |
+| `backfill.py` | 2-tier Recorder history/statistics bucketing, gross-load sample reconstruction, & 7-day chart history backfill/merge helpers | Pure Python |
+| `chart_history.py` | 7-day chart history serialization/pruning, day-offset browser math, exclusive day-flag transitions, & past-day/future schedule assembly | Pure Python |
+| `config_factory.py` | Flat config-entry dict factories for `BatteryConfig`, `ColdDeratingConfig`, `ControllerConfig`, `TariffConfig`, & active `LoadModifier`s | Pure Python |
+| `status_presenter.py` | Plain-English `build_status_note` generator (action summary, active override badges, cold-derating telemetry note) | Pure Python |
 | `price_adapter.py` | Nord Pool (15-min `get_price_indices_for_date` EUR/MWh→EUR/kWh) & generic provider tariff/EB/BTW/saldering math | Pure Python |
 | `solar_adapter.py` | Forecast.Solar / Solcast alignment, 3D tilted/azimuth `weather.*` fallback, live solar nowcast | Pure Python |
 | `controller.py` | 4-mode battery supervisor (`self_consumption`, `idle`, `charge`, `discharge_export`), multi-unit clamping, cooldowns, override detection | Pure Python |
 | `savings.py` | Realized vs counterfactual euro savings (`today`, `week`, `month`, `year`, `total`), 400-day daily + permanent `"YYYY-MM"` monthly compaction, & Day/Week/Month/Year browser | Pure Python |
 | `backup.py` | Versioned JSON export & atomic restore (also unwraps HA Diagnostics downloads) | Pure Python |
 | `dashboard.py` | Auto-registered modular multi-tab `/solix-optimizer` sidebar Lovelace dashboard (`DASHBOARD_TABS`, `DashboardContext`, `build_dashboard_config` pure Python) | Hybrid |
-| `coordinator.py` | `DataUpdateCoordinator`, `build_device_info`, timers, fast `<15ms` toggle re-solve cache, Nord Pool & Recorder bridges, `build_status_note` | HA Core |
+| `telemetry.py` | Live HA sensor Watt/SoC/temp readers, gross-load sampling, 15-min bucket averaging, SD-card load throttle & solar-surplus trigger checks | Hybrid |
+| `optimization_pipeline.py` | Market price/solar ingestion (`async_fetch_market_inputs`) & LP solve + cold-safe live dispatch preparation (`solve_battery_schedule`) | Hybrid |
+| `recorder_bridge.py` | Read-only 2-tier HA Recorder fetcher (`async_fetch_recorder_backfill_data`), weather/Nord Pool service bridges, & reinstall `.storage/` recovery | HA Core |
+| `coordinator.py` | `DataUpdateCoordinator`, `build_device_info`, timers, single-shot 3-hour deferred `.storage/` flushes, fast `<15ms` toggle re-solve cache, & runtime controls | HA Core |
 | `config_flow.py` | 4-step Config Flow + Options Flow with collapsed `section()` blocks & `FileSelector` `restore_backup` (`strings.json` == `translations/en.json`) | HA Core |
 | `sensor.py`, `switch.py`, `number.py`, `button.py`, `select.py`, `diagnostics.py`, `__init__.py` | HA entity platforms, services, and one-click Diagnostics download | HA Core |
 
