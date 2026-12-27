@@ -485,3 +485,138 @@ async def test_solar_only_charge_uses_self_consumption_while_grid_charge_uses_th
         ("select", "select_option", {"entity_id": "select.battery_grid_flow", "option": "Grid-to-Battery Charge Power"}),
         ("number", "set_value", {"entity_id": "number.battery_power_control", "value": 3000}),
     ]
+
+
+@pytest.mark.asyncio
+async def test_controller_waits_for_unavailable_flow_after_mode_switch() -> None:
+    """After switching to Third-Party Controlled, waits for Grid Flow/Power Control to become available."""
+    calls: list[tuple[str, str, dict]] = []
+    sleeps: list[float] = []
+    reads = {"count": 0}
+
+    async def _svc(domain: str, service: str, data: dict) -> None:
+        calls.append((domain, service, data))
+
+    async def _sleep(sec: float) -> None:
+        sleeps.append(sec)
+
+    def _read_state(ent_id: str) -> str | None:
+        if ent_id == "select.battery_grid_flow":
+            reads["count"] += 1
+            # Unavailable for first 2 polls, then becomes available
+            return "unavailable" if reads["count"] <= 2 else "Grid-to-Battery Charge Power"
+        return "0"
+
+    bat = BatteryConfig(capacity_kwh=7.0, max_charge_power_w=3000.0, max_discharge_power_w=3000.0)
+    ctrl = SolixController(
+        ControllerConfig(
+            mode_select_entities=["select.battery_operating_mode"],
+            flow_select_entities=["select.battery_grid_flow"],
+            charge_number_entities=["number.battery_power_control"],
+            discharge_number_entities=["number.battery_power_control"],
+            mode_self_consumption="Self-Consumption Mode",
+            mode_charge="Third-Party Controlled",
+            mode_discharge_export="Third-Party Controlled",
+            flow_charge="Grid-to-Battery Charge Power",
+            flow_discharge="On-Grid Port Output Power",
+            shadow_mode=False,
+        )
+    )
+    t0 = datetime(2026, 12, 28, 3, 0, tzinfo=UTC)
+    cmd = await ctrl.apply_slot(
+        _make_slot(ACTION_CHARGE, charge_w=500.0),
+        bat,
+        t0,
+        call_service=_svc,
+        read_state=_read_state,
+        sleep_fn=_sleep,
+    )
+    assert cmd.applied is True
+    assert sleeps == [0.5, 0.5]
+    assert calls == [
+        ("select", "select_option", {"entity_id": "select.battery_operating_mode", "option": "Third-Party Controlled"}),
+        ("select", "select_option", {"entity_id": "select.battery_grid_flow", "option": "Grid-to-Battery Charge Power"}),
+        ("number", "set_value", {"entity_id": "number.battery_power_control", "value": 500}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_controller_override_grace_period_and_service_error_recovery() -> None:
+    """Stale cloud state within 60s of switch doesn't trigger false override, and errors retry cleanly."""
+    calls: list[tuple[str, str, dict]] = []
+    should_fail = {"flag": False}
+
+    async def _svc(domain: str, service: str, data: dict) -> None:
+        if should_fail["flag"] and domain == "number":
+            raise RuntimeError("Transient cloud timeout")
+        calls.append((domain, service, data))
+
+    bat = BatteryConfig(capacity_kwh=7.0, max_charge_power_w=3000.0, max_discharge_power_w=3000.0)
+    ctrl = SolixController(
+        ControllerConfig(
+            mode_select_entities=["select.battery_mode"],
+            charge_number_entities=["number.battery_power"],
+            mode_charge="Third-Party Controlled",
+            mode_self_consumption="Self-Consumption Mode",
+            shadow_mode=False,
+            cooldown_seconds=300,
+            override_grace_seconds=60,
+        )
+    )
+    t0 = datetime(2026, 12, 28, 3, 0, tzinfo=UTC)
+
+    # 1. Initial live switch to Charge
+    c1 = await ctrl.apply_slot(
+        _make_slot(ACTION_CHARGE, charge_w=1000.0), bat, t0, call_service=_svc
+    )
+    assert c1.applied is True
+
+    # 2. 15 seconds later, cloud state still reports old "Smart Mode" -> within 60s grace, NO false override
+    c2 = await ctrl.apply_slot(
+        _make_slot(ACTION_CHARGE, charge_w=1500.0),
+        bat,
+        t0 + timedelta(seconds=15),
+        call_service=_svc,
+        read_state=lambda _ent: "Smart Mode",
+    )
+    assert c2.applied is True
+    assert ctrl.is_manual_override_active is False
+
+    # 3. 90 seconds later, user genuinely changed mode to "Smart Mode" -> override triggers
+    c3 = await ctrl.apply_slot(
+        _make_slot(ACTION_CHARGE, charge_w=2000.0),
+        bat,
+        t0 + timedelta(seconds=90),
+        call_service=_svc,
+        read_state=lambda _ent: "Smart Mode",
+    )
+    assert c3.applied is False
+    assert c3.reason == "manual_override_paused"
+    assert ctrl.is_manual_override_active is True
+
+    # 4. Transient service error on Power Control resets applied state so next cycle retries cleanly
+    ctrl.clear_manual_override()
+    should_fail["flag"] = True
+    calls.clear()
+    c4 = await ctrl.apply_slot(
+        _make_slot(ACTION_CHARGE, charge_w=2000.0),
+        bat,
+        t0 + timedelta(minutes=10),
+        call_service=_svc,
+    )
+    assert c4.applied is False
+    assert c4.reason == "service_error"
+
+    should_fail["flag"] = False
+    calls.clear()
+    c5 = await ctrl.apply_slot(
+        _make_slot(ACTION_CHARGE, charge_w=2000.0),
+        bat,
+        t0 + timedelta(minutes=15),
+        call_service=_svc,
+    )
+    assert c5.applied is True
+    assert calls == [
+        ("select", "select_option", {"entity_id": "select.battery_mode", "option": "Third-Party Controlled"}),
+        ("number", "set_value", {"entity_id": "number.battery_power", "value": 2000}),
+    ]

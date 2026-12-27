@@ -14,6 +14,7 @@ Enforces:
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -32,6 +33,7 @@ from .models import BatteryConfig, ControlCommand, ScheduleSlot
 
 ServiceCaller = Callable[[str, str, dict[str, Any]], Awaitable[None]]
 StateReader = Callable[[str], str | None]
+AsyncSleeper = Callable[[float], Awaitable[None]]
 
 
 @dataclass(slots=True)
@@ -60,6 +62,7 @@ class ControllerConfig:
     cooldown_seconds: int = DEFAULT_CONTROLLER_COOLDOWN_SECONDS
     wattage_deadband_w: float = DEFAULT_WATTAGE_DEADBAND_W
     override_pause_minutes: int = DEFAULT_OVERRIDE_PAUSE_MINUTES
+    override_grace_seconds: int = 60
 
 
 class SolixController:
@@ -158,6 +161,15 @@ class SolixController:
         ):
             return False
 
+        # Give cloud-polled battery integrations a grace window after SolixFlow's own
+        # mode switch so stale pre-switch HA state never triggers a false 60-min pause.
+        if (
+            self._last_mode_switch_at is not None
+            and (now - self._last_mode_switch_at).total_seconds()
+            < self.config.override_grace_seconds
+        ):
+            return False
+
         for ent_id in self.config.mode_select_entities:
             curr = read_state(ent_id)
             if curr is not None and curr not in ("unknown", "unavailable") and curr != self._last_applied_mode:
@@ -172,6 +184,7 @@ class SolixController:
         now: datetime,
         call_service: ServiceCaller | None = None,
         read_state: StateReader | None = None,
+        sleep_fn: AsyncSleeper | None = None,
     ) -> ControlCommand:
         """Evaluate and (if live mode) dispatch control commands for the current LP slot."""
         action = slot.action
@@ -331,70 +344,115 @@ class SolixController:
 
         # Execute live commands in strict hardware-safe order:
         # 1) Operating Mode select -> 2) Grid Flow / Direction select -> 3) Power W -> 4) Reserve SoC
-        if mode_changed and target_mode and self.config.mode_select_entities:
-            for ent_id in self.config.mode_select_entities:
-                await call_service(
-                    "select",
-                    "select_option",
-                    {"entity_id": ent_id, "option": target_mode},
-                )
-            self._last_applied_mode = target_mode
-            self._last_mode_switch_at = now
-            if target_flow is None:
-                # Leaving external-control mode may make flow select unavailable/reset
-                self._last_applied_flow = None
+        try:
+            if mode_changed and target_mode and self.config.mode_select_entities:
+                for ent_id in self.config.mode_select_entities:
+                    await call_service(
+                        "select",
+                        "select_option",
+                        {"entity_id": ent_id, "option": target_mode},
+                    )
+                self._last_applied_mode = target_mode
+                self._last_mode_switch_at = now
+                if target_flow is None:
+                    # Leaving external-control mode may make flow select unavailable/reset
+                    self._last_applied_flow = None
 
-        if flow_changed and target_flow and self.config.flow_select_entities:
-            for ent_id in self.config.flow_select_entities:
-                await call_service(
-                    "select",
-                    "select_option",
-                    {"entity_id": ent_id, "option": target_flow},
-                )
-            self._last_applied_flow = target_flow
-            self._last_mode_switch_at = now
+                # Wait briefly if dependent flow/power entities are still transitioning out of
+                # 'unavailable' after switching into external-control mode (up to 3.0s total).
+                dependent_entities: list[str] = []
+                if flow_changed and target_flow:
+                    dependent_entities.extend(self.config.flow_select_entities)
+                if effective_action == ACTION_CHARGE:
+                    dependent_entities.extend(self.config.charge_number_entities)
+                elif effective_action == ACTION_DISCHARGE_EXPORT:
+                    dependent_entities.extend(self.config.discharge_number_entities)
+                elif effective_action == ACTION_IDLE:
+                    dependent_entities.extend(self.config.discharge_number_entities)
+                    dependent_entities.extend(self.config.charge_number_entities)
 
-        if mode_changed or flow_changed or watt_changed:
-            if effective_action == ACTION_DISCHARGE_EXPORT and self.config.discharge_number_entities:
-                for idx, ent_id in enumerate(self.config.discharge_number_entities):
-                    unit_w = per_unit_w[idx] if idx < len(per_unit_w) else per_unit_w[-1]
+                if dependent_entities and read_state is not None:
+                    sleeper = sleep_fn or asyncio.sleep
+                    for _ in range(6):
+                        if all(
+                            read_state(ent) not in (None, "unknown", "unavailable")
+                            for ent in dependent_entities
+                        ):
+                            break
+                        await sleeper(0.5)
+
+            if flow_changed and target_flow and self.config.flow_select_entities:
+                for ent_id in self.config.flow_select_entities:
+                    await call_service(
+                        "select",
+                        "select_option",
+                        {"entity_id": ent_id, "option": target_flow},
+                    )
+                self._last_applied_flow = target_flow
+                self._last_mode_switch_at = now
+
+            if mode_changed or flow_changed or watt_changed:
+                if (
+                    effective_action == ACTION_DISCHARGE_EXPORT
+                    and self.config.discharge_number_entities
+                ):
+                    for idx, ent_id in enumerate(self.config.discharge_number_entities):
+                        unit_w = per_unit_w[idx] if idx < len(per_unit_w) else per_unit_w[-1]
+                        await call_service(
+                            "number",
+                            "set_value",
+                            {"entity_id": ent_id, "value": round(unit_w)},
+                        )
+                elif effective_action == ACTION_IDLE:
+                    idle_entities = list(
+                        dict.fromkeys(
+                            [
+                                *self.config.discharge_number_entities,
+                                *self.config.charge_number_entities,
+                            ]
+                        )
+                    )
+                    for ent_id in idle_entities:
+                        await call_service(
+                            "number",
+                            "set_value",
+                            {"entity_id": ent_id, "value": 0},
+                        )
+                elif effective_action == ACTION_CHARGE and self.config.charge_number_entities:
+                    for idx, ent_id in enumerate(self.config.charge_number_entities):
+                        unit_w = per_unit_w[idx] if idx < len(per_unit_w) else per_unit_w[-1]
+                        await call_service(
+                            "number",
+                            "set_value",
+                            {"entity_id": ent_id, "value": round(unit_w)},
+                        )
+
+            if reserve_changed:
+                for ent_id in self.config.reserve_soc_entities:
                     await call_service(
                         "number",
                         "set_value",
-                        {"entity_id": ent_id, "value": round(unit_w)},
+                        {"entity_id": ent_id, "value": reserve_pct},
                     )
-            elif effective_action == ACTION_IDLE:
-                idle_entities = list(
-                    dict.fromkeys(
-                        [
-                            *self.config.discharge_number_entities,
-                            *self.config.charge_number_entities,
-                        ]
-                    )
-                )
-                for ent_id in idle_entities:
-                    await call_service(
-                        "number",
-                        "set_value",
-                        {"entity_id": ent_id, "value": 0},
-                    )
-            elif effective_action == ACTION_CHARGE and self.config.charge_number_entities:
-                for idx, ent_id in enumerate(self.config.charge_number_entities):
-                    unit_w = per_unit_w[idx] if idx < len(per_unit_w) else per_unit_w[-1]
-                    await call_service(
-                        "number",
-                        "set_value",
-                        {"entity_id": ent_id, "value": round(unit_w)},
-                    )
-
-        if reserve_changed:
-            for ent_id in self.config.reserve_soc_entities:
-                await call_service(
-                    "number",
-                    "set_value",
-                    {"entity_id": ent_id, "value": reserve_pct},
-                )
-            self._last_applied_reserve_soc = reserve_pct
+                self._last_applied_reserve_soc = reserve_pct
+        except Exception:  # noqa: BLE001
+            # Reset applied state so the next cycle retries cleanly instead of thinking
+            # a partial sequence succeeded, while keeping the coordinator/sensors online.
+            self._last_applied_mode = None
+            self._last_applied_flow = None
+            self._last_applied_w = None
+            cmd = ControlCommand(
+                timestamp=now,
+                action=action,
+                target_mode=target_mode,
+                total_target_w=signed_total_w,
+                per_unit_target_w=per_unit_w,
+                shadow_mode=False,
+                applied=False,
+                reason="service_error",
+            )
+            self._last_command = cmd
+            return cmd
 
         self._last_applied_w = signed_total_w
         cmd = ControlCommand(

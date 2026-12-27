@@ -28,6 +28,7 @@ It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. 
 - Total system ceiling is `hard_max_power_w = connection_groups * max_power_per_unit_w` (e.g., `3,500 W` for 1 group; `7,000 W` for 2 batteries on 2 independent connection groups).
 - When dispatching across `N` units, `SolixController.split_and_clamp_power` splits wattage evenly and clamps **each individual unit** to `<= max_power_per_unit_w`.
 - **Shadow Mode (`shadow_mode=True` by default)** must **never** call `hass.services.async_call` on battery control entities.
+- **Sequential Live Dispatch & Safety (`controller.py`, `coordinator.py`)**: Live service calls execute strictly sequentially (`blocking=True`: `Operating Mode → Grid Flow → Power Control → Reserve SoC`), wait up to 3 s for dependent entities to leave `unavailable` after mode switches, route pure solar-only charging (`grid_charge_w < 50 W`) to `Self-Consumption Mode`, enforce a 60 s settling grace window before manual-override detection, and catch transient service exceptions cleanly (resetting applied state for retry without making sensors unavailable).
 - **Cold-Weather Derating (`models.py`, `coordinator.py`)**: Cold-weather LFP derating applies **strictly to the LP planner** (`optimize_schedule`) for realistic timing/capacity estimation; live full-speed charge/discharge commands pass the un-derated configured ceiling so the battery's own hardware BMS ramps smoothly in real time as self-heating warms the cells.
 
 ### D. LP Mathematical Consistency (`optimizer.py`)
@@ -74,7 +75,7 @@ It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. 
 | `status_presenter.py` | Plain-English `build_status_note` generator (action summary, active override badges, cold-derating telemetry note) | Pure Python |
 | `price_adapter.py` | Nord Pool (15-min `get_price_indices_for_date` EUR/MWh→EUR/kWh) & generic provider tariff/EB/BTW/saldering math | Pure Python |
 | `solar_adapter.py` | Forecast.Solar / Solcast alignment, 3D tilted/azimuth `weather.*` fallback, live solar nowcast | Pure Python |
-| `controller.py` | 4-mode battery supervisor (`self_consumption`, `idle`, `charge`, `discharge_export`), multi-unit clamping, cooldowns, override detection | Pure Python |
+| `controller.py` | 4-mode battery supervisor (`self_consumption`, `idle`, `charge`, `discharge_export`), dual-select `Grid Flow`, smart solar-only self-consumption routing, multi-unit clamping, cooldowns, 60 s override grace, & error recovery | Pure Python |
 | `savings.py` | Realized vs counterfactual euro savings (`today`, `week`, `month`, `year`, `total`), 400-day daily + permanent `"YYYY-MM"` monthly compaction, & Day/Week/Month/Year browser | Pure Python |
 | `backup.py` | Versioned JSON export & atomic restore (also unwraps HA Diagnostics downloads) | Pure Python |
 | `dashboard.py` | Auto-registered modular multi-tab `/solix-optimizer` sidebar Lovelace dashboard (`DASHBOARD_TABS`, `DashboardContext`, `build_dashboard_config` pure Python) | Hybrid |

@@ -604,7 +604,7 @@ def _options_control_schema(hass: HomeAssistant, defaults: dict[str, Any]) -> vo
                         ): _option_field(discovered_flows),
                     }
                 ),
-                {"collapsed": True},
+                {"collapsed": not bool(selected_modes)},
             ),
         }
     )

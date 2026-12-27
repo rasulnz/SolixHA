@@ -871,19 +871,26 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             self._last_slot_planned_savings = curr.baseline_cost_eur - curr.slot_cost_eur
 
             async def _call_svc(domain: str, service: str, data: dict[str, Any]) -> None:
-                await self.hass.services.async_call(domain, service, data, blocking=False)
+                # blocking=True ensures strict sequential execution:
+                # Operating Mode -> Grid Flow -> Power Control -> Reserve SoC
+                await self.hass.services.async_call(domain, service, data, blocking=True)
 
             def _read_st(ent_id: str) -> str | None:
                 st = self.hass.states.get(ent_id)
                 return st.state if st else None
 
-            await self.controller.apply_slot(
+            cmd = await self.controller.apply_slot(
                 slot=solved.dispatch_slot,
                 battery=solved.dispatch_battery,
                 now=now,
                 call_service=_call_svc,
                 read_state=_read_st,
             )
+            if cmd.reason == "service_error":
+                _LOGGER.warning(
+                    "Live battery control dispatch failed for action '%s' (will retry next cycle)",
+                    cmd.action,
+                )
         return result
 
     async def _async_fast_reoptimize(self) -> None:

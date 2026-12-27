@@ -386,7 +386,7 @@ class SolixSavingsBrowserSensor(_BaseSolixSensor):
     @property
     def native_value(self) -> float:
         data = self.coordinator.savings.browse_period(
-            dt_util.now().date(),
+            dt_util.as_local(dt_util.now()).date(),
             period=self.coordinator.savings_browse_period,
             offset=self.coordinator.savings_browse_offset,
         )
@@ -394,7 +394,7 @@ class SolixSavingsBrowserSensor(_BaseSolixSensor):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        today = dt_util.now().date()
+        today = dt_util.as_local(dt_util.now()).date()
         period = self.coordinator.savings_browse_period
         offset = self.coordinator.savings_browse_offset
         shadow = self.coordinator.controller.config.shadow_mode
