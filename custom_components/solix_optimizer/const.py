@@ -12,6 +12,7 @@ STORAGE_KEY_SAVINGS = f"{DOMAIN}_savings"
 STORAGE_KEY_CHART_HISTORY = f"{DOMAIN}_chart_history"
 STORAGE_SAVE_DELAY_SECONDS = 10800  # 3 hours — minimizes Raspberry Pi SD card flash writes
 CHART_HISTORY_RETENTION_DAYS = 7  # Keep up to 7 past days (~150 KB JSON, ~1.2 MB/day SD writes)
+CHART_HISTORY_BACKFILL_VERSION = 2  # Bump when chart backfill coverage improves (e.g. state-history fallback)
 
 # Backup schema
 BACKUP_SCHEMA_VERSION = 1

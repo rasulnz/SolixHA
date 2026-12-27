@@ -10,16 +10,22 @@ import pytest
 from custom_components.solix_optimizer.const import (
     DEFAULT_FALLBACK_LOAD_W,
     MIN_HABIT_BOOTSTRAP_OBSERVATIONS,
+    PRICING_MODE_SPOT_FORMULA,
     PV_COUPLING_AC,
     PV_COUPLING_DC_BATTERY,
 )
 from custom_components.solix_optimizer.forecaster import (
     BackfillSensorConfig,
+    ChartHistoryBackfillConfig,
     HabitForecaster,
     backfill_forecaster_from_recorder_data,
     bucket_state_history_to_15m,
     bucket_statistics_to_15m,
+    entities_needing_state_history_fallback,
+    merge_chart_history_slots,
+    reconstruct_chart_history_slots,
 )
+from custom_components.solix_optimizer.price_adapter import TariffConfig
 
 
 @dataclass
@@ -454,3 +460,367 @@ def test_needs_backfill_threshold_and_serialization_backwards_compatibility() ->
     legacy.load_dict(payload)
     assert legacy.first_live_ts is None
     assert legacy.total_observations == 10
+
+
+def test_entities_needing_state_history_fallback_detects_missing_and_partial_lts() -> None:
+    """Missing LTS sensors and sensors whose LTS starts late both trigger state-history fallback."""
+    coverage_start = datetime(2026, 12, 17, 0, 0, tzinfo=UTC)
+    statistics = {
+        # Full 7-day coverage starting right at coverage_start -> no fallback needed
+        "sensor.full_lts": [
+            {"start": coverage_start.timestamp(), "mean": 400.0},
+            {"start": (coverage_start + timedelta(days=6)).timestamp(), "mean": 450.0},
+        ],
+        # Partial LTS starting 6 days late (e.g. yesterday 18:00 only) -> needs fallback
+        "sensor.partial_lts": [
+            {"start": (coverage_start + timedelta(days=6, hours=18)).timestamp(), "mean": 195.0},
+        ],
+        # Empty list -> needs fallback
+        "sensor.empty_lts": [],
+    }
+    needed = entities_needing_state_history_fallback(
+        ["sensor.full_lts", "sensor.partial_lts", "sensor.empty_lts", "sensor.absent_lts"],
+        statistics,
+        coverage_start,
+    )
+    assert needed == ["sensor.absent_lts", "sensor.empty_lts", "sensor.partial_lts"]
+
+
+def test_chart_history_backfill_from_state_history_enables_multi_day_browsing() -> None:
+    """Sensors without Long-Term Statistics still backfill 7 past days via Recorder state history."""
+    tz_cet = timezone(timedelta(hours=1))
+    now_local = datetime(2026, 12, 24, 10, 0, tzinfo=tz_cet)
+    start_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=7)
+
+    # Build 7 days + Today morning of raw Recorder state history (NO LTS rows at all)
+    p1_states: list[_FakeHAState] = []
+    batt_states: list[_FakeHAState] = []
+    soc_states: list[_FakeHAState] = []
+    pv_states: list[_FakeHAState] = []
+    price_states: list[_FakeHAState] = []
+
+    cursor = start_local
+    while cursor < now_local:
+        if 2 <= cursor.hour < 4:
+            # Grid charging at 2000 W (home load 400 W -> P1 = 2400 W = 2.4 kW)
+            p1_states.append(_FakeHAState("2.4", cursor, {"unit_of_measurement": "kW"}))
+            batt_states.append(_FakeHAState("2000", cursor, {"unit_of_measurement": "W"}))
+            soc_states.append(_FakeHAState("62.5", cursor, {"unit_of_measurement": "%"}))
+            pv_states.append(_FakeHAState("0", cursor, {"unit_of_measurement": "W"}))
+            price_states.append(_FakeHAState("120.0", cursor, {"unit_of_measurement": "EUR/MWh"}))
+        elif 18 <= cursor.hour < 20:
+            # Evening discharge to home + export: load 800 W, batt -1500 W -> P1 = -700 W (-0.7 kW)
+            p1_states.append(_FakeHAState("-0.7", cursor, {"unit_of_measurement": "kW"}))
+            batt_states.append(_FakeHAState("-1500", cursor, {"unit_of_measurement": "W"}))
+            soc_states.append(_FakeHAState("40.0", cursor, {"unit_of_measurement": "%"}))
+            pv_states.append(_FakeHAState("0", cursor, {"unit_of_measurement": "W"}))
+            price_states.append(_FakeHAState("380.0", cursor, {"unit_of_measurement": "EUR/MWh"}))
+        else:
+            # Idle grid import 300 W (0.3 kW)
+            p1_states.append(_FakeHAState("0.3", cursor, {"unit_of_measurement": "kW"}))
+            batt_states.append(_FakeHAState("0", cursor, {"unit_of_measurement": "W"}))
+            soc_states.append(_FakeHAState("25.0", cursor, {"unit_of_measurement": "%"}))
+            pv_states.append(_FakeHAState("0", cursor, {"unit_of_measurement": "W"}))
+            price_states.append(_FakeHAState("200.0", cursor, {"unit_of_measurement": "EUR/MWh"}))
+        cursor += timedelta(hours=1)
+
+    cfg = ChartHistoryBackfillConfig(
+        sensors=BackfillSensorConfig(
+            p1_net_entity="sensor.p1_net",
+            pv_entity="sensor.pv_power",
+            battery_power_entities=("sensor.battery_power",),
+            entity_units={
+                "sensor.p1_net": "kW",
+                "sensor.pv_power": "W",
+                "sensor.battery_power": "W",
+            },
+        ),
+        battery_soc_entities=("sensor.battery_soc",),
+        price_buy_entity="sensor.nordpool_price",
+        tariff=TariffConfig(
+            pricing_mode=PRICING_MODE_SPOT_FORMULA,
+            vat_rate=0.21,
+            energy_tax_ex_vat=0.10,
+            buy_fee_ex_vat=0.02,
+            sell_fee_ex_vat=0.01,
+        ),
+        fallback_soc_pct=5.0,
+        extra_entity_units={
+            "sensor.battery_soc": "%",
+            "sensor.nordpool_price": "EUR/MWh",
+        },
+    )
+
+    slots_by_day = reconstruct_chart_history_slots(
+        config=cfg,
+        start_time=start_local,
+        end_time=now_local,
+        statistics={},
+        state_history={
+            "sensor.p1_net": p1_states,
+            "sensor.battery_power": batt_states,
+            "sensor.battery_soc": soc_states,
+            "sensor.pv_power": pv_states,
+            "sensor.nordpool_price": price_states,
+        },
+        local_tz=tz_cet,
+    )
+
+    # All 7 past days (Dec 17..Dec 23) AND Today (Dec 24 morning) are reconstructed!
+    expected_past_days = [
+        (now_local.date() - timedelta(days=d)).isoformat() for d in range(1, 8)
+    ]
+    for day_str in expected_past_days:
+        assert day_str in slots_by_day
+        assert len(slots_by_day[day_str]) == 96
+
+    # Check 3 days ago (Dec 21) charging & discharging slots have real battery & SoC & price data
+    dec21 = slots_by_day["2026-12-21"]
+    charge_slot = dec21[datetime(2026, 12, 21, 2, 0, tzinfo=tz_cet).isoformat()]
+    assert charge_slot["action"] == "charge"
+    assert charge_slot["grid_charge_w"] == 2000
+    assert charge_slot["soc_pct"] == pytest.approx(62.5)
+    assert charge_slot["buy_price"] > 0.25  # (0.12 + 0.10 + 0.02) * 1.21
+
+    export_slot = dec21[datetime(2026, 12, 21, 18, 0, tzinfo=tz_cet).isoformat()]
+    assert export_slot["action"] == "discharge_export"
+    assert export_slot["self_consumption_w"] == -800
+    assert export_slot["export_w"] == -700
+    assert export_slot["soc_pct"] == pytest.approx(40.0)
+
+
+def test_chart_history_backfill_issue5_partial_yesterday_lts_and_missing_battery_lts() -> None:
+    """Reproduces Issue #5: partial yesterday LTS + state history restores older days & battery metrics."""
+    tz_cet = timezone(timedelta(hours=1))
+    now_local = datetime(2026, 12, 24, 9, 0, tzinfo=tz_cet)
+    start_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=7)
+
+    # LTS only has P1 starting Dec 23 18:00 (no battery, no SoC, no earlier days!)
+    partial_lts = {
+        "sensor.p1_net": [
+            {
+                "start": datetime(2026, 12, 23, h, 0, tzinfo=tz_cet).timestamp(),
+                "mean": 195.0,
+            }
+            for h in range(18, 24)
+        ]
+    }
+    # Raw state history has 4 days (Dec 20..Dec 23) for P1, battery power, and SoC
+    hist_start = datetime(2026, 12, 20, 0, 0, tzinfo=tz_cet)
+    state_history = {
+        "sensor.p1_net": [
+            _FakeHAState("500", hist_start),
+            _FakeHAState("195", datetime(2026, 12, 23, 18, 0, tzinfo=tz_cet)),
+        ],
+        "sensor.battery_power": [
+            _FakeHAState("-400", hist_start),
+            _FakeHAState("0", datetime(2026, 12, 23, 18, 0, tzinfo=tz_cet)),
+        ],
+        "sensor.battery_soc": [
+            _FakeHAState("55.0", hist_start),
+            _FakeHAState("5.0", datetime(2026, 12, 23, 18, 0, tzinfo=tz_cet)),
+        ],
+    }
+
+    cfg = ChartHistoryBackfillConfig(
+        sensors=BackfillSensorConfig(
+            p1_net_entity="sensor.p1_net",
+            battery_power_entities=("sensor.battery_power",),
+        ),
+        battery_soc_entities=("sensor.battery_soc",),
+        fallback_soc_pct=5.0,
+    )
+
+    slots_by_day = reconstruct_chart_history_slots(
+        config=cfg,
+        start_time=start_local,
+        end_time=now_local,
+        statistics=partial_lts,
+        state_history=state_history,
+        local_tz=tz_cet,
+    )
+
+    # Days Dec 20..Dec 23 are all populated, while Dec 17..Dec 19 (no history) are NOT fabricated
+    assert "2026-12-19" not in slots_by_day
+    for day_str in ("2026-12-20", "2026-12-21", "2026-12-22", "2026-12-23"):
+        assert len(slots_by_day[day_str]) == 96
+
+    # Earlier yesterday (Dec 23 12:00) has real battery self-consumption & 55% SoC (not flat 5% / 0 W!)
+    noon_yest = slots_by_day["2026-12-23"][datetime(2026, 12, 23, 12, 0, tzinfo=tz_cet).isoformat()]
+    assert noon_yest["action"] == "self_consumption"
+    assert noon_yest["self_consumption_w"] == -400
+    assert noon_yest["soc_pct"] == pytest.approx(55.0)
+
+
+def test_merge_chart_history_protects_live_slots_replaces_placeholders_and_is_idempotent() -> None:
+    """merge_chart_history_slots never overwrites live telemetry, replaces placeholders, and is idempotent."""
+    tz_cet = timezone(timedelta(hours=1))
+    slot_live_key = datetime(2026, 12, 23, 19, 0, tzinfo=tz_cet).isoformat()
+    slot_live_export_idle_key = datetime(2026, 12, 23, 14, 0, tzinfo=tz_cet).isoformat()
+    slot_placeholder_key = datetime(2026, 12, 24, 8, 0, tzinfo=tz_cet).isoformat()
+    slot_missing_key = datetime(2026, 12, 21, 10, 0, tzinfo=tz_cet).isoformat()
+
+    existing: dict[str, dict[str, dict[str, object]]] = {
+        "2026-12-23": {
+            # Legacy live slot (no `source` field, non-zero grid import) -> MUST be protected
+            slot_live_key: {
+                "start": slot_live_key,
+                "action": "idle",
+                "solar_charge_w": 0,
+                "grid_charge_w": 0,
+                "self_consumption_w": 0,
+                "export_w": 0,
+                "grid_import_w": 195,
+                "target_w": 0,
+                "soc_start_pct": 5.0,
+                "soc_pct": 5.0,
+                "buy_price": 0.31,
+                "sell_price": 0.14,
+            },
+            # New live slot where solar surplus caused idle + 0 W grid import -> MUST be protected
+            slot_live_export_idle_key: {
+                "start": slot_live_export_idle_key,
+                "action": "idle",
+                "solar_charge_w": 0,
+                "grid_charge_w": 0,
+                "self_consumption_w": 0,
+                "export_w": 0,
+                "grid_import_w": 0,
+                "target_w": 0,
+                "soc_start_pct": 100.0,
+                "soc_pct": 100.0,
+                "buy_price": 0.20,
+                "sell_price": 0.08,
+                "source": "live",
+            },
+        },
+        "2026-12-24": {
+            # Price-only placeholder for earlier Today -> MUST be replaced while keeping exact price
+            slot_placeholder_key: {
+                "start": slot_placeholder_key,
+                "action": "idle",
+                "solar_charge_w": 0,
+                "grid_charge_w": 0,
+                "self_consumption_w": 0,
+                "export_w": 0,
+                "grid_import_w": 0,
+                "target_w": 0,
+                "soc_start_pct": 5.0,
+                "soc_pct": 5.0,
+                "buy_price": 0.275,
+                "sell_price": 0.115,
+                "placeholder": True,
+            }
+        },
+    }
+
+    backfilled = {
+        "2026-12-23": {
+            slot_live_key: {
+                "start": slot_live_key,
+                "action": "charge",
+                "grid_charge_w": 1500,
+                "grid_import_w": 1700,
+                "soc_start_pct": 50.0,
+                "soc_pct": 50.0,
+                "buy_price": 0.20,
+                "sell_price": 0.10,
+                "source": "backfill",
+            },
+            slot_live_export_idle_key: {
+                "start": slot_live_export_idle_key,
+                "action": "idle",
+                "grid_import_w": 999,
+                "soc_start_pct": 50.0,
+                "soc_pct": 50.0,
+                "buy_price": 0.20,
+                "sell_price": 0.10,
+                "source": "backfill",
+            },
+        },
+        "2026-12-24": {
+            slot_placeholder_key: {
+                "start": slot_placeholder_key,
+                "action": "self_consumption",
+                "self_consumption_w": -600,
+                "grid_import_w": 100,
+                "soc_start_pct": 42.0,
+                "soc_pct": 42.0,
+                "buy_price": 0.0,
+                "sell_price": 0.0,
+                "source": "backfill",
+            }
+        },
+        "2026-12-21": {
+            slot_missing_key: {
+                "start": slot_missing_key,
+                "action": "idle",
+                "grid_import_w": 350,
+                "soc_start_pct": 30.0,
+                "soc_pct": 30.0,
+                "buy_price": 0.22,
+                "sell_price": 0.09,
+                "source": "backfill",
+            }
+        },
+    }
+
+    first_changed = merge_chart_history_slots(existing, backfilled)
+    assert first_changed == 2  # placeholder replaced + older day inserted; 2 live slots untouched
+
+    # Live slots untouched
+    assert existing["2026-12-23"][slot_live_key]["grid_import_w"] == 195
+    assert existing["2026-12-23"][slot_live_export_idle_key]["grid_import_w"] == 0
+    assert existing["2026-12-23"][slot_live_export_idle_key]["source"] == "live"
+
+    # Placeholder replaced with real telemetry while preserving exact Nord Pool prices
+    today_slot = existing["2026-12-24"][slot_placeholder_key]
+    assert today_slot["action"] == "self_consumption"
+    assert today_slot["soc_pct"] == 42.0
+    assert today_slot["buy_price"] == 0.275
+    assert today_slot["sell_price"] == 0.115
+    assert "placeholder" not in today_slot
+
+    # Older day added
+    assert existing["2026-12-21"][slot_missing_key]["grid_import_w"] == 350
+
+    # Second run is strictly idempotent (0 changes)
+    assert merge_chart_history_slots(existing, backfilled) == 0
+
+
+def test_chart_history_price_units_cents_and_negative_prices() -> None:
+    """Price sensor unit conversion handles ct/kWh, EUR/MWh, and negative wholesale prices."""
+    start_utc = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+    end_utc = start_utc + timedelta(minutes=30)
+
+    state_history = {
+        "sensor.p1_net": [_FakeHAState("500", start_utc)],
+        "sensor.price_cents": [
+            _FakeHAState("25.0", start_utc, {"unit_of_measurement": "ct/kWh"}),
+            _FakeHAState("-5.0", start_utc + timedelta(minutes=15), {"unit_of_measurement": "ct/kWh"}),
+        ],
+    }
+    cfg = ChartHistoryBackfillConfig(
+        sensors=BackfillSensorConfig(p1_net_entity="sensor.p1_net"),
+        price_buy_entity="sensor.price_cents",
+        tariff=TariffConfig(
+            pricing_mode=PRICING_MODE_SPOT_FORMULA,
+            vat_rate=0.0,
+            energy_tax_ex_vat=0.0,
+            buy_fee_ex_vat=0.0,
+            sell_fee_ex_vat=0.0,
+        ),
+        extra_entity_units={"sensor.price_cents": "ct/kWh"},
+    )
+    by_day = reconstruct_chart_history_slots(
+        config=cfg,
+        start_time=start_utc,
+        end_time=end_utc,
+        state_history=state_history,
+        local_tz=UTC,
+    )
+    day_slots = by_day["2026-12-22"]
+    assert day_slots[start_utc.isoformat()]["buy_price"] == pytest.approx(0.25)
+    assert day_slots[(start_utc + timedelta(minutes=15)).isoformat()]["buy_price"] == pytest.approx(
+        -0.05
+    )

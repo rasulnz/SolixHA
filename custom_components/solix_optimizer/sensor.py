@@ -108,7 +108,7 @@ class SolixActionSensor(_BaseSolixSensor):
     def extra_state_attributes(self) -> dict[str, Any]:
         res = self.coordinator.data
         if res is None:
-            return {"schedule": []}
+            return {"schedule": self.coordinator.get_combined_chart_schedule()}
         temp_c = self.coordinator.read_battery_temperature_c()
         return {
             "solve_time_ms": round(res.solve_time_ms, 2),
