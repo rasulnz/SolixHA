@@ -503,8 +503,8 @@ async def test_controller_waits_for_unavailable_flow_after_mode_switch() -> None
     def _read_state(ent_id: str) -> str | None:
         if ent_id == "select.battery_grid_flow":
             reads["count"] += 1
-            # Unavailable for first 2 polls, then becomes available
-            return "unavailable" if reads["count"] <= 2 else "Grid-to-Battery Charge Power"
+            # Unavailable for 8 polls (4.0s > old 3s limit), then becomes available
+            return "unavailable" if reads["count"] <= 8 else "Grid-to-Battery Charge Power"
         return "0"
 
     bat = BatteryConfig(capacity_kwh=7.0, max_charge_power_w=3000.0, max_discharge_power_w=3000.0)
@@ -532,7 +532,7 @@ async def test_controller_waits_for_unavailable_flow_after_mode_switch() -> None
         sleep_fn=_sleep,
     )
     assert cmd.applied is True
-    assert sleeps == [0.5, 0.5]
+    assert sleeps == [0.5] * 8
     assert calls == [
         ("select", "select_option", {"entity_id": "select.battery_operating_mode", "option": "Third-Party Controlled"}),
         ("select", "select_option", {"entity_id": "select.battery_grid_flow", "option": "Grid-to-Battery Charge Power"}),

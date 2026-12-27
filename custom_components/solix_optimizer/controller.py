@@ -63,6 +63,7 @@ class ControllerConfig:
     wattage_deadband_w: float = DEFAULT_WATTAGE_DEADBAND_W
     override_pause_minutes: int = DEFAULT_OVERRIDE_PAUSE_MINUTES
     override_grace_seconds: int = 60
+    mode_ready_timeout_seconds: float = 15.0
 
 
 class SolixController:
@@ -359,7 +360,8 @@ class SolixController:
                     self._last_applied_flow = None
 
                 # Wait briefly if dependent flow/power entities are still transitioning out of
-                # 'unavailable' after switching into external-control mode (up to 3.0s total).
+                # 'unavailable' after switching into external-control mode (returns immediately
+                # as soon as all dependent entities are ready, up to mode_ready_timeout_seconds).
                 dependent_entities: list[str] = []
                 if flow_changed and target_flow:
                     dependent_entities.extend(self.config.flow_select_entities)
@@ -373,13 +375,17 @@ class SolixController:
 
                 if dependent_entities and read_state is not None:
                     sleeper = sleep_fn or asyncio.sleep
-                    for _ in range(6):
+                    poll_interval = 0.5
+                    max_polls = max(
+                        1, int(round(self.config.mode_ready_timeout_seconds / poll_interval))
+                    )
+                    for _ in range(max_polls):
                         if all(
                             read_state(ent) not in (None, "unknown", "unavailable")
                             for ent in dependent_entities
                         ):
                             break
-                        await sleeper(0.5)
+                        await sleeper(poll_interval)
 
             if flow_changed and target_flow and self.config.flow_select_entities:
                 for ent_id in self.config.flow_select_entities:
