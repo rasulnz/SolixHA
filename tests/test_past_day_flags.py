@@ -200,9 +200,10 @@ async def test_coordinator_retroactive_past_day_flags_persist_and_trigger_refres
     )
     assert coord.forecaster.predict_slot_baseline(yesterday_dt.replace(hour=10, minute=0)) < baseline_10 - 50.0
 
-    # Toggle Away ON via chart switch -> full day restored, refresh triggered immediately
+    # Toggle Away ON via chart switch -> mutually exclusive (auto-clears No Cooking), full day restored
     await away_sw.async_turn_on()
     assert away_sw.is_on is True
+    assert no_cook_sw.is_on is False
     assert len(reopt_calls) == 2
     assert coord.forecaster.predict_slot_baseline(yesterday_dt.replace(hour=10, minute=0)) == pytest.approx(
         baseline_10
@@ -213,7 +214,7 @@ async def test_coordinator_retroactive_past_day_flags_persist_and_trigger_refres
     assert exported_history["day_flags"] == {
         yesterday_dt.date().isoformat(): {
             "away": True,
-            "no_cooking": True,
+            "no_cooking": False,
             "home_all_day": False,
         }
     }
@@ -226,7 +227,7 @@ async def test_coordinator_retroactive_past_day_flags_persist_and_trigger_refres
 
     assert coord2.get_day_flags(yesterday_dt.date()) == {
         "away": True,
-        "no_cooking": True,
+        "no_cooking": False,
         "home_all_day": False,
     }
     assert coord2.forecaster.predict_slot_baseline(yesterday_dt.replace(hour=10, minute=0)) == pytest.approx(

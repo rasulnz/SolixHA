@@ -399,6 +399,91 @@ def _build_status_card(ctx: DashboardContext) -> dict[str, Any]:
     }
 
 
+_DAY_SPECS: tuple[tuple[str, int], ...] = (
+    ("Tomorrow", 1),
+    ("Today", 0),
+    ("Yesterday", -1),
+    ("2 days ago", -2),
+    ("3 days ago", -3),
+    ("4 days ago", -4),
+    ("5 days ago", -5),
+    ("6 days ago", -6),
+    ("7 days ago", -7),
+)
+
+
+def _build_chart_day_nav_card(ctx: DashboardContext) -> dict[str, Any] | None:
+    """Build the single-row Chart Day dropdown + compact Previous / Today / Next buttons."""
+    chart_day_ent = ctx.entity_map.get("chart_day")
+    if not chart_day_ent:
+        return None
+    chart_prev_ent = ctx.entity_map.get("chart_prev_day")
+    chart_today_ent = ctx.entity_map.get("chart_today")
+    chart_next_ent = ctx.entity_map.get("chart_next_day")
+
+    day_select_card: dict[str, Any] = {
+        "type": "entities",
+        "entities": [{"entity": chart_day_ent, "name": "Chart Day"}],
+    }
+    chart_nav: list[dict[str, Any]] = []
+    for ent_id, label, icon in (
+        (chart_prev_ent, "Previous", "mdi:chevron-left"),
+        (chart_today_ent, "Today", "mdi:calendar-today"),
+        (chart_next_ent, "Next", "mdi:chevron-right"),
+    ):
+        if ent_id:
+            chart_nav.append(
+                {
+                    "type": "button",
+                    "entity": ent_id,
+                    "name": label,
+                    "icon": icon,
+                    "icon_height": "14px",
+                    "show_state": False,
+                    "tap_action": {
+                        "action": "call-service",
+                        "service": "button.press",
+                        "target": {"entity_id": ent_id},
+                    },
+                }
+            )
+    if chart_nav:
+        return {
+            "type": "horizontal-stack",
+            "cards": [
+                day_select_card,
+                {"type": "horizontal-stack", "cards": chart_nav},
+            ],
+        }
+    return day_select_card
+
+
+def _build_retroactive_flag_bar(ctx: DashboardContext) -> dict[str, Any] | None:
+    """Build the compact single-row past-day habit exclusion toggle bar."""
+    flag_buttons: list[dict[str, Any]] = []
+    for key, btn_label, icon in (
+        ("chart_day_away", "Exclude: Away", "mdi:home-export-outline"),
+        ("chart_day_no_cooking", "Exclude: No Cooking", "mdi:food-takeout-box"),
+        ("chart_day_home_all_day", "Exclude: Home All Day", "mdi:home-lightning-bolt-outline"),
+    ):
+        ent_id = ctx.entity_map.get(key)
+        if ent_id:
+            flag_buttons.append(
+                {
+                    "type": "button",
+                    "entity": ent_id,
+                    "name": btn_label,
+                    "icon": icon,
+                    "icon_height": "14px",
+                    "show_state": True,
+                    "tap_action": {"action": "toggle"},
+                }
+            )
+    if not flag_buttons:
+        return None
+    return {"type": "horizontal-stack", "cards": flag_buttons}
+
+
 def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
     """Build either the interactive ApexCharts day browser or Markdown fallback table."""
     action_ent = ctx.entity("action", DEFAULT_ACTION_ENTITY)
@@ -430,103 +515,11 @@ def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
 
     cards: list[dict[str, Any]] = []
     chart_day_ent = ctx.entity_map.get("chart_day")
-    chart_prev_ent = ctx.entity_map.get("chart_prev_day")
-    chart_today_ent = ctx.entity_map.get("chart_today")
-    chart_next_ent = ctx.entity_map.get("chart_next_day")
-    chart_day_away_ent = ctx.entity_map.get("chart_day_away")
-    chart_day_no_cooking_ent = ctx.entity_map.get("chart_day_no_cooking")
-    chart_day_home_all_day_ent = ctx.entity_map.get("chart_day_home_all_day")
+    nav_card = _build_chart_day_nav_card(ctx)
 
-    if chart_day_ent:
-        day_select_card: dict[str, Any] = {
-            "type": "entities",
-            "entities": [{"entity": chart_day_ent, "name": "Chart Day"}],
-        }
-        chart_nav: list[dict[str, Any]] = []
-        for ent_id, label, icon in (
-            (chart_prev_ent, "Previous", "mdi:chevron-left"),
-            (chart_today_ent, "Today", "mdi:calendar-today"),
-            (chart_next_ent, "Next", "mdi:chevron-right"),
-        ):
-            if ent_id:
-                chart_nav.append(
-                    {
-                        "type": "button",
-                        "entity": ent_id,
-                        "name": label,
-                        "icon": icon,
-                        "icon_height": "14px",
-                        "show_state": False,
-                        "tap_action": {
-                            "action": "call-service",
-                            "service": "button.press",
-                            "target": {"entity_id": ent_id},
-                        },
-                    }
-                )
-        if chart_nav:
-            # Place Chart Day dropdown (left half) and 3 compact nav buttons (right half)
-            # on a single row so button width & height match the half-width Euro Savings buttons.
-            cards.append(
-                {
-                    "type": "horizontal-stack",
-                    "cards": [
-                        day_select_card,
-                        {"type": "horizontal-stack", "cards": chart_nav},
-                    ],
-                }
-            )
-        else:
-            cards.append(day_select_card)
-
-        day_specs = (
-            ("Tomorrow", 1),
-            ("Today", 0),
-            ("Yesterday", -1),
-            ("2 days ago", -2),
-            ("3 days ago", -3),
-            ("4 days ago", -4),
-            ("5 days ago", -5),
-            ("6 days ago", -6),
-            ("7 days ago", -7),
-        )
-        for label, offset in day_specs:
-            day_cards: list[dict[str, Any]] = []
-            if offset < 0:
-                flag_buttons: list[dict[str, Any]] = []
-                for ent_id, btn_label, icon in (
-                    (chart_day_away_ent, "Exclude: Away", "mdi:home-export-outline"),
-                    (chart_day_no_cooking_ent, "Exclude: No Cooking", "mdi:food-takeout-box"),
-                    (
-                        chart_day_home_all_day_ent,
-                        "Exclude: Home All Day",
-                        "mdi:home-lightning-bolt-outline",
-                    ),
-                ):
-                    if ent_id:
-                        flag_buttons.append(
-                            {
-                                "type": "button",
-                                "entity": ent_id,
-                                "name": btn_label,
-                                "icon": icon,
-                                "icon_height": "14px",
-                                "show_state": True,
-                                "tap_action": {"action": "toggle"},
-                            }
-                        )
-                if flag_buttons:
-                    day_cards.append(
-                        {
-                            "type": "horizontal-stack",
-                            "cards": flag_buttons,
-                        }
-                    )
-            day_cards.extend(
-                _build_apex_chart_pair(
-                    action_ent, avg_buy_ent, avg_sell_ent, axis_limit, label, offset
-                )
-            )
+    if chart_day_ent and nav_card is not None:
+        cards.append(nav_card)
+        for label, offset in _DAY_SPECS:
             cards.append(
                 {
                     "type": "conditional",
@@ -535,7 +528,9 @@ def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
                     ],
                     "card": {
                         "type": "vertical-stack",
-                        "cards": day_cards,
+                        "cards": _build_apex_chart_pair(
+                            action_ent, avg_buy_ent, avg_sell_ent, axis_limit, label, offset
+                        ),
                     },
                 }
             )
@@ -584,75 +579,70 @@ def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
 
 
 def _build_quick_toggles_card(ctx: DashboardContext) -> dict[str, Any] | None:
-    """Build the half-width Quick Toggles card stack, or None if no toggles exist."""
-    toggle_buttons: list[dict[str, Any]] = []
+    """Build a compact single-row Quick Toggles bar, or None if no toggles exist."""
+    row_buttons: list[dict[str, Any]] = []
     toggle_specs = (
-        ("no_cooking_tonight", "No Cooking Tonight\n(Resets at midnight)", "mdi:food-takeout-box"),
-        ("away_today", "Away Today\n(Resets at midnight)", "mdi:home-export-outline"),
-        ("home_all_day", "Home All Day\n(High load)", "mdi:home-lightning-bolt-outline"),
-        ("vacation_mode", "Vacation Mode\n(Until cancelled)", "mdi:airplane"),
+        ("no_cooking_tonight", "No Cooking", "mdi:food-takeout-box"),
+        ("away_today", "Away Today", "mdi:home-export-outline"),
+        ("home_all_day", "Home All Day", "mdi:home-lightning-bolt-outline"),
+        ("vacation_mode", "Vacation Mode", "mdi:airplane"),
     )
     for key, label, icon in toggle_specs:
         if key in ctx.entity_map:
-            toggle_buttons.append(
+            row_buttons.append(
                 {
                     "type": "button",
                     "entity": ctx.entity_map[key],
                     "name": label,
                     "icon": icon,
+                    "icon_height": "16px",
                     "show_state": True,
                     "tap_action": {"action": "toggle"},
                 }
             )
 
-    reoptimize_btn: dict[str, Any] | None = None
     if "reoptimize" in ctx.entity_map:
         ent_id = ctx.entity_map["reoptimize"]
-        reoptimize_btn = {
-            "type": "button",
-            "entity": ent_id,
-            "name": "Re-Optimize Now",
-            "icon": "mdi:refresh-auto",
-            "icon_height": "24px",
-            "show_state": False,
-            "tap_action": {
-                "action": "call-service",
-                "service": "button.press",
-                "target": {"entity_id": ent_id},
-            },
-        }
-
-    if not toggle_buttons and reoptimize_btn is None:
-        return None
-
-    cards: list[dict[str, Any]] = [
-        {
-            "type": "markdown",
-            "title": "Quick Toggles",
-            "content": "Select one active override (mutually exclusive) or re-optimize immediately.",
-        }
-    ]
-    if toggle_buttons:
-        cards.append(
+        row_buttons.append(
             {
-                "type": "grid",
-                "columns": 2,
-                "square": False,
-                "cards": toggle_buttons,
+                "type": "button",
+                "entity": ent_id,
+                "name": "Re-Optimize",
+                "icon": "mdi:refresh-auto",
+                "icon_height": "16px",
+                "show_state": False,
+                "tap_action": {
+                    "action": "call-service",
+                    "service": "button.press",
+                    "target": {"entity_id": ent_id},
+                },
             }
         )
-    if reoptimize_btn is not None:
-        cards.append(reoptimize_btn)
+
+    if not row_buttons:
+        return None
 
     return {
         "type": "vertical-stack",
-        "grid_options": {"columns": 18},
-        "cards": cards,
+        "grid_options": {"columns": "full"},
+        "cards": [
+            {
+                "type": "markdown",
+                "title": "Quick Toggles",
+                "content": "Select one active override (mutually exclusive) or re-optimize immediately.",
+            },
+            {
+                "type": "horizontal-stack",
+                "cards": row_buttons,
+            },
+        ],
     }
 
 
-def _build_euro_savings_card(ctx: DashboardContext) -> dict[str, Any] | None:
-    """Build the half-width Euro Savings browser card stack, or None if unconfigured."""
+def _build_euro_savings_card(
+    ctx: DashboardContext, *, columns: str | int = "full"
+) -> dict[str, Any] | None:
+    """Build the Euro Savings browser card stack, or None if unconfigured."""
     savings_browser_ent = ctx.entity_map.get("savings_browser")
     savings_period_ent = ctx.entity_map.get("savings_browse_period")
     if not (savings_browser_ent and savings_period_ent):
@@ -714,7 +704,7 @@ def _build_euro_savings_card(ctx: DashboardContext) -> dict[str, Any] | None:
     )
     return {
         "type": "vertical-stack",
-        "grid_options": {"columns": 18},
+        "grid_options": {"columns": columns},
         "cards": savings_stack,
     }
 
@@ -738,15 +728,105 @@ def _build_battery_plan_sections(ctx: DashboardContext) -> list[dict[str, Any]]:
     if quick_toggles is not None:
         section_cards.append(quick_toggles)
 
-    euro_savings = _build_euro_savings_card(ctx)
-    if euro_savings is not None:
-        section_cards.append(euro_savings)
-
     return [
         {
             "type": "grid",
             "column_span": 3,
             "cards": section_cards,
+        }
+    ]
+
+
+def _build_past_days_habits_sections(ctx: DashboardContext) -> list[dict[str, Any]]:
+    """Build the Past Days & Habits tab: single Battery History chart + retroactive toggles."""
+    action_ent = ctx.entity("action", DEFAULT_ACTION_ENTITY)
+    avg_buy_ent = ctx.entity("average_buy_price", DEFAULT_AVG_BUY_ENTITY)
+    avg_sell_ent = ctx.entity("average_sell_price", DEFAULT_AVG_SELL_ENTITY)
+    axis_limit = ctx.axis_limit
+    chart_day_ent = ctx.entity_map.get("chart_day")
+    nav_card = _build_chart_day_nav_card(ctx)
+    flag_bar = _build_retroactive_flag_bar(ctx)
+
+    cards: list[dict[str, Any]] = []
+    if nav_card is not None:
+        cards.append(nav_card)
+
+    if chart_day_ent:
+        for label, offset in _DAY_SPECS:
+            day_cards: list[dict[str, Any]] = []
+            if offset < 0:
+                if flag_bar is not None:
+                    day_cards.append(flag_bar)
+            else:
+                day_cards.append(
+                    {
+                        "type": "markdown",
+                        "content": (
+                            "Select a past day (**Yesterday** .. **7 days ago**) using **Previous** "
+                            "or **Chart Day** above to retroactively exclude outlier days from your "
+                            "7-day habit baseline."
+                        ),
+                    }
+                )
+            if ctx.use_apexcharts:
+                # Battery History chart only (no price chart on the Past Days & Habits tab)
+                battery_only_card = _build_apex_chart_pair(
+                    action_ent, avg_buy_ent, avg_sell_ent, axis_limit, label, offset
+                )[0]
+                day_cards.append(battery_only_card)
+            cards.append(
+                {
+                    "type": "conditional",
+                    "conditions": [
+                        {"condition": "state", "entity": chart_day_ent, "state": label}
+                    ],
+                    "card": {
+                        "type": "vertical-stack",
+                        "cards": day_cards,
+                    },
+                }
+            )
+    elif flag_bar is not None:
+        cards.append(flag_bar)
+    else:
+        cards.append(
+            {
+                "type": "markdown",
+                "title": "Past Days & Habits",
+                "content": "Past-day chart navigation will appear once SolixFlow records history.",
+            }
+        )
+
+    return [
+        {
+            "type": "grid",
+            "column_span": 3,
+            "cards": [
+                {
+                    "type": "vertical-stack",
+                    "grid_options": {"columns": "full"},
+                    "cards": cards,
+                }
+            ],
+        }
+    ]
+
+
+def _build_euro_savings_sections(ctx: DashboardContext) -> list[dict[str, Any]]:
+    """Build the dedicated Euro Savings tab."""
+    savings_card = _build_euro_savings_card(ctx, columns="full")
+    if savings_card is None:
+        savings_card = {
+            "type": "markdown",
+            "title": "Euro Savings",
+            "content": "Euro savings history will appear once SolixFlow completes its first interval.",
+            "grid_options": {"columns": "full"},
+        }
+    return [
+        {
+            "type": "grid",
+            "column_span": 3,
+            "cards": [savings_card],
         }
     ]
 
@@ -759,6 +839,18 @@ DASHBOARD_TABS: tuple[DashboardTab, ...] = (
         title="Battery Plan",
         icon=DASHBOARD_ICON,
         builder=_build_battery_plan_sections,
+    ),
+    DashboardTab(
+        path="habits",
+        title="Past Days & Habits",
+        icon="mdi:calendar-edit",
+        builder=_build_past_days_habits_sections,
+    ),
+    DashboardTab(
+        path="savings",
+        title="Euro Savings",
+        icon="mdi:currency-eur",
+        builder=_build_euro_savings_sections,
     ),
 )
 

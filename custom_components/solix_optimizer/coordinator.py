@@ -815,6 +815,18 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         new_home_all_day = (
             cur["home_all_day"] if home_all_day is None else bool(home_all_day)
         )
+
+        # Enforce mutual exclusivity (at most 1 active override per day, matching Today toggles)
+        if away is True:
+            new_no_cooking = False
+            new_home_all_day = False
+        elif no_cooking is True:
+            new_away = False
+            new_home_all_day = False
+        elif home_all_day is True:
+            new_away = False
+            new_no_cooking = False
+
         if (
             new_away == cur["away"]
             and new_no_cooking == cur["no_cooking"]

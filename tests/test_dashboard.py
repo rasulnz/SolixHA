@@ -66,26 +66,29 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     assert tmr_charts[0]["span"]["offset"] == "+1d"
     assert tmr_charts[1]["span"]["offset"] == "+1d"
 
-    # Quick Toggles (titled card + 2x2 button grid) + Euro Savings side-by-side (each half width = 18 of 36)
+    # Quick Toggles (titled card + compact single-row horizontal-stack with all 4 toggles + Re-Optimize)
     toggles_stack = view["sections"][0]["cards"][1]
     assert toggles_stack["type"] == "vertical-stack"
-    assert toggles_stack["grid_options"]["columns"] == 18
+    assert toggles_stack["grid_options"]["columns"] == "full"
     assert toggles_stack["cards"][0]["title"] == "Quick Toggles"
-    toggles_grid = toggles_stack["cards"][1]
-    assert toggles_grid["type"] == "grid"
-    assert toggles_grid["columns"] == 2
-    assert len(toggles_grid["cards"]) == 4
-    assert all(c["type"] == "button" for c in toggles_grid["cards"])
-    assert any(c["entity"] == ent_map["home_all_day"] for c in toggles_grid["cards"])
-    reopt_btn = toggles_stack["cards"][2]
-    assert reopt_btn["type"] == "button"
+    toggles_row = toggles_stack["cards"][1]
+    assert toggles_row["type"] == "horizontal-stack"
+    assert len(toggles_row["cards"]) == 5
+    assert all(c["type"] == "button" and c["icon_height"] == "16px" for c in toggles_row["cards"])
+    assert any(c["entity"] == ent_map["home_all_day"] for c in toggles_row["cards"])
+    reopt_btn = toggles_row["cards"][-1]
     assert reopt_btn["entity"] == ent_map["reoptimize"]
     assert reopt_btn["tap_action"]["action"] == "call-service"
+    # Euro Savings moved out of Battery Plan tab into its own dedicated tab (views[2])
+    assert len(view["sections"][0]["cards"]) == 2
 
-    savings_stack = view["sections"][0]["cards"][2]
+    savings_view = cfg["views"][2]
+    assert savings_view["path"] == "savings"
+    assert savings_view["title"] == "Euro Savings"
+    savings_stack = savings_view["sections"][0]["cards"][0]
     assert savings_stack["type"] == "vertical-stack"
-    assert savings_stack["grid_options"]["columns"] == 18
-    # Contains Period selector, compact Prev/Current/Next buttons, and Markdown browser (no duplicate summary below)
+    assert savings_stack["grid_options"]["columns"] == "full"
+    # Contains Period selector, compact Prev/Current/Next buttons, and Markdown browser
     assert len(savings_stack["cards"]) == 3
     assert savings_stack["cards"][0]["title"] == "Euro Savings"
     assert savings_stack["cards"][1]["type"] == "horizontal-stack"
@@ -141,11 +144,15 @@ def test_dashboard_config_with_7day_chart_browser() -> None:
 
 
 def test_default_tab_registry_contains_primary_battery_plan_tab() -> None:
-    """Default DASHBOARD_TABS exposes the primary Battery Plan tab with unique paths."""
-    assert len(DASHBOARD_TABS) == 1
+    """Default DASHBOARD_TABS exposes Battery Plan, Past Days & Habits, and Euro Savings tabs."""
+    assert len(DASHBOARD_TABS) == 3
+    assert [tab.path for tab in DASHBOARD_TABS] == ["plan", "habits", "savings"]
+    assert [tab.title for tab in DASHBOARD_TABS] == [
+        "Battery Plan",
+        "Past Days & Habits",
+        "Euro Savings",
+    ]
     first_tab = DASHBOARD_TABS[0]
-    assert first_tab.path == "plan"
-    assert first_tab.title == "Battery Plan"
     assert first_tab.icon == DASHBOARD_ICON
     assert first_tab.view_type == "sections"
     assert first_tab.max_columns == 3
@@ -213,18 +220,30 @@ def test_multi_tab_dashboard_renders_additional_views_with_shared_context() -> N
         tabs=custom_tabs,
     )
 
-    assert len(cfg["views"]) == 3
-    assert [v["path"] for v in cfg["views"]] == ["plan", "diagnostics", "raw"]
-    assert [v["title"] for v in cfg["views"]] == ["Battery Plan", "Diagnostics", "Raw"]
+    assert len(cfg["views"]) == 5
+    assert [v["path"] for v in cfg["views"]] == [
+        "plan",
+        "habits",
+        "savings",
+        "diagnostics",
+        "raw",
+    ]
+    assert [v["title"] for v in cfg["views"]] == [
+        "Battery Plan",
+        "Past Days & Habits",
+        "Euro Savings",
+        "Diagnostics",
+        "Raw",
+    ]
 
-    diag_view = cfg["views"][1]
+    diag_view = cfg["views"][3]
     assert diag_view["type"] == "sections"
     assert diag_view["max_columns"] == 2
     diag_cards = diag_view["sections"][0]["cards"]
     assert diag_cards[0]["conditions"][0]["entity"] == ent_map["shadow_mode"]
     assert diag_cards[2]["content"] == "8000 W"
 
-    panel_view = cfg["views"][2]
+    panel_view = cfg["views"][4]
     assert panel_view["type"] == "panel"
     assert "sections" not in panel_view
     assert "max_columns" not in panel_view
@@ -232,7 +251,7 @@ def test_multi_tab_dashboard_renders_additional_views_with_shared_context() -> N
 
 
 def test_dashboard_config_past_day_retroactive_flag_toggles() -> None:
-    """Past days (< today) show compact single-row Away/No Cooking/Home All Day toggle buttons."""
+    """Past Days & Habits tab shows single Battery History chart (no prices) + compact 3-button toggles."""
     ent_map = {
         "action": "sensor.solix_action",
         "average_buy_price": "sensor.solix_avg_buy",
@@ -246,23 +265,44 @@ def test_dashboard_config_past_day_retroactive_flag_toggles() -> None:
         "chart_day_home_all_day": "switch.solix_selected_past_day_home_all_day",
     }
     cfg = build_dashboard_config(ent_map, hard_max_power_w=3500.0, use_apexcharts=True)
-    stack_cards = cfg["views"][0]["sections"][0]["cards"][0]["cards"]
+
+    # Tab 1 (Battery Plan) should have ONLY the 2 ApexCharts cards per day (no retroactive toggles)
+    plan_cards = cfg["views"][0]["sections"][0]["cards"][0]["cards"]
+    plan_day_conds = [
+        c
+        for c in plan_cards
+        if c.get("type") == "conditional"
+        and c["conditions"][0].get("entity") == "select.solix_chart_day"
+    ]
+    assert len(plan_day_conds) == 9
+    for cond in plan_day_conds:
+        sub_cards = cond["card"]["cards"]
+        assert len(sub_cards) == 2
+        assert all(c["type"] == "custom:apexcharts-card" for c in sub_cards)
+
+    # Tab 2 (Past Days & Habits) has Chart Day nav + single Battery History chart (no price chart!)
+    habits_view = cfg["views"][1]
+    assert habits_view["path"] == "habits"
+    assert habits_view["title"] == "Past Days & Habits"
+    habits_cards = habits_view["sections"][0]["cards"][0]["cards"]
+    assert habits_cards[0]["type"] == "horizontal-stack"  # Chart Day nav bar
     day_conds = [
         c
-        for c in stack_cards
+        for c in habits_cards
         if c.get("type") == "conditional"
         and c["conditions"][0].get("entity") == "select.solix_chart_day"
     ]
     assert len(day_conds) == 9
 
-    # Tomorrow and Today must NOT include retroactive past-day exclusion toggles
+    # Tomorrow and Today show a helper hint + single battery chart (no retroactive toggle buttons)
     for idx, expected_state in ((0, "Tomorrow"), (1, "Today")):
         assert day_conds[idx]["conditions"][0]["state"] == expected_state
         sub_cards = day_conds[idx]["card"]["cards"]
         assert len(sub_cards) == 2
-        assert all(c["type"] == "custom:apexcharts-card" for c in sub_cards)
+        assert sub_cards[0]["type"] == "markdown"
+        assert sub_cards[1]["type"] == "custom:apexcharts-card"
 
-    # Yesterday .. 7 days ago MUST include a compact single-row horizontal-stack of 3 toggle buttons
+    # Yesterday .. 7 days ago show compact 3-button toggle row + SINGLE Battery History chart (no price chart)
     for idx, expected_state in (
         (2, "Yesterday"),
         (3, "2 days ago"),
@@ -270,7 +310,7 @@ def test_dashboard_config_past_day_retroactive_flag_toggles() -> None:
     ):
         assert day_conds[idx]["conditions"][0]["state"] == expected_state
         sub_cards = day_conds[idx]["card"]["cards"]
-        assert len(sub_cards) == 3
+        assert len(sub_cards) == 2
         flag_row = sub_cards[0]
         assert flag_row["type"] == "horizontal-stack"
         btns = flag_row["cards"]
@@ -287,6 +327,6 @@ def test_dashboard_config_past_day_retroactive_flag_toggles() -> None:
             for b in btns
         )
         assert sub_cards[1]["type"] == "custom:apexcharts-card"
-        assert sub_cards[2]["type"] == "custom:apexcharts-card"
+        assert "Battery History" in sub_cards[1]["header"]["title"]
 
 
