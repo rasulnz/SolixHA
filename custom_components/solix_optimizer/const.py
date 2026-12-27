@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "solix_optimizer"
-PLATFORMS: tuple[str, ...] = ("sensor", "switch", "number", "button", "select")
+PLATFORMS: tuple[str, ...] = ("sensor", "switch", "number", "select")
 
 # Storage keys (saved under /config/.storage/ via HA Store with deferred 3h writes for SD safety)
 STORAGE_VERSION = 1
@@ -205,3 +205,5 @@ SERVICE_REOPTIMIZE = "reoptimize"
 SERVICE_BOOTSTRAP_HABITS = "bootstrap_habits"
 SERVICE_EXPORT_BACKUP = "export_backup"
 SERVICE_RESTORE_BACKUP = "restore_backup"
+SERVICE_NAVIGATE_CHART = "navigate_chart"
+SERVICE_NAVIGATE_SAVINGS = "navigate_savings"

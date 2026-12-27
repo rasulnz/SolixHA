@@ -8,6 +8,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.helpers import entity_registry as er
 
 from .const import (
     DEFAULT_BACKUP_FILENAME,
@@ -16,6 +17,8 @@ from .const import (
     PLATFORMS,
     SERVICE_BOOTSTRAP_HABITS,
     SERVICE_EXPORT_BACKUP,
+    SERVICE_NAVIGATE_CHART,
+    SERVICE_NAVIGATE_SAVINGS,
     SERVICE_REOPTIMIZE,
     SERVICE_RESTORE_BACKUP,
 )
@@ -24,9 +27,45 @@ from .dashboard import async_register_dashboard, async_unregister_dashboard
 
 _LOGGER = logging.getLogger(__name__)
 
+# Legacy entity unique_id suffixes removed to keep the entity list compact
+_REMOVED_ENTITY_KEYS: frozenset[str] = frozenset(
+    {
+        "reoptimize",
+        "export_backup",
+        "savings_prev",
+        "savings_current",
+        "savings_next",
+        "chart_prev_day",
+        "chart_today",
+        "chart_next_day",
+        "show_tomorrow",
+        "average_buy_price",
+        "average_sell_price",
+        "savings_today",
+        "savings_week",
+        "savings_month",
+        "savings_year",
+        "savings_total",
+    }
+)
+
+
+def _cleanup_removed_entities(hass: HomeAssistant, entry_id: str) -> None:
+    """Remove obsolete entity registry entries left over from earlier versions."""
+    registry = er.async_get(hass)
+    prefix = f"{entry_id}_"
+    for ent in list(er.async_entries_for_config_entry(registry, entry_id)):
+        if (
+            ent.unique_id
+            and ent.unique_id.startswith(prefix)
+            and ent.unique_id[len(prefix) :] in _REMOVED_ENTITY_KEYS
+        ):
+            registry.async_remove(ent.entity_id)
+
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up SolixFlow from a config entry."""
+    _cleanup_removed_entities(hass, entry.entry_id)
     coordinator = SolixOptimizerCoordinator(hass, entry)
     await coordinator.async_initialize()
 
@@ -93,6 +132,26 @@ def _register_services(hass: HomeAssistant) -> None:
             results[coord.entry.entry_id] = stats
         return results
 
+    async def _handle_navigate_chart(call: ServiceCall) -> None:
+        direction = str(call.data.get("direction", "today")).strip().lower()
+        for coord in _get_coordinators(hass):
+            if direction == "previous":
+                coord.step_chart_day_offset(-1)
+            elif direction == "next":
+                coord.step_chart_day_offset(1)
+            else:
+                coord.set_chart_day_offset(0)
+
+    async def _handle_navigate_savings(call: ServiceCall) -> None:
+        direction = str(call.data.get("direction", "current")).strip().lower()
+        for coord in _get_coordinators(hass):
+            if direction == "previous":
+                coord.step_savings_browse_offset(1)
+            elif direction == "next":
+                coord.step_savings_browse_offset(-1)
+            else:
+                coord.reset_savings_browse_offset()
+
     hass.services.async_register(DOMAIN, SERVICE_REOPTIMIZE, _handle_reoptimize)
     hass.services.async_register(
         DOMAIN,
@@ -118,4 +177,20 @@ def _register_services(hass: HomeAssistant) -> None:
             }
         ),
         supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_NAVIGATE_CHART,
+        _handle_navigate_chart,
+        schema=vol.Schema(
+            {vol.Required("direction"): vol.In(["previous", "today", "next"])}
+        ),
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_NAVIGATE_SAVINGS,
+        _handle_navigate_savings,
+        schema=vol.Schema(
+            {vol.Required("direction"): vol.In(["previous", "current", "next"])}
+        ),
     )

@@ -41,3 +41,35 @@ restore_backup:
       description: Optional inline JSON backup object instead of reading from disk.
       selector:
         object:
+
+navigate_chart:
+  name: Navigate chart day
+  description: Step the SolixFlow chart day browser backward, forward, or back to Today (in-RAM only).
+  fields:
+    direction:
+      name: Direction
+      description: Navigation step (previous, today, or next).
+      required: true
+      default: today
+      selector:
+        select:
+          options:
+            - previous
+            - today
+            - next
+
+navigate_savings:
+  name: Navigate Euro Savings browser
+  description: Step the SolixFlow Euro Savings browser backward, forward, or back to the current period (in-RAM only).
+  fields:
+    direction:
+      name: Direction
+      description: Navigation step (previous, current, or next).
+      required: true
+      default: current
+      selector:
+        select:
+          options:
+            - previous
+            - current
+            - next

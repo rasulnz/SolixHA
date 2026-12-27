@@ -10,7 +10,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfPower
+from homeassistant.const import EntityCategory, UnitOfPower
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -30,21 +30,15 @@ async def async_setup_entry(
     async_add_entities(
         [
             SolixActionSensor(coord, entry),
+            SolixReconstructedLoadSensor(coord, entry),
+            SolixSavingsBrowserSensor(coord, entry),
+            # Optional diagnostic sensors (disabled by default; enable anytime in HA UI)
             SolixTargetPowerSensor(coord, entry),
             SolixCurrentPriceSensor(coord, entry, is_buy=True),
             SolixCurrentPriceSensor(coord, entry, is_buy=False),
-            SolixAveragePriceSensor(coord, entry, is_buy=True),
-            SolixAveragePriceSensor(coord, entry, is_buy=False),
             SolixExpectedSavingsSensor(coord, entry),
             SolixHabitLoadForecastSensor(coord, entry),
-            SolixReconstructedLoadSensor(coord, entry),
             SolixLastCommandSensor(coord, entry),
-            SolixPeriodSavingsSensor(coord, entry, "today", "Savings Today"),
-            SolixPeriodSavingsSensor(coord, entry, "week", "Savings This Week"),
-            SolixPeriodSavingsSensor(coord, entry, "month", "Savings This Month"),
-            SolixPeriodSavingsSensor(coord, entry, "year", "Savings This Year"),
-            SolixPeriodSavingsSensor(coord, entry, "total", "Savings Total", is_total=True),
-            SolixSavingsBrowserSensor(coord, entry),
         ]
     )
 
@@ -81,6 +75,8 @@ class SolixActionSensor(_BaseSolixSensor):
             "battery_temperature_c",
             "terminal_soc_pct",
             "terminal_price_eur_kwh",
+            "average_buy_price",
+            "average_sell_price",
         }
     )
     _attr_icon = "mdi:battery-sync"
@@ -110,10 +106,24 @@ class SolixActionSensor(_BaseSolixSensor):
         if res is None:
             return {"schedule": self.coordinator.get_combined_chart_schedule()}
         temp_c = self.coordinator.read_battery_temperature_c()
+        total_h = 0.0
+        weighted_buy = 0.0
+        weighted_sell = 0.0
+        for slot in res.slots:
+            dt = max(0.0, (slot.end - slot.start).total_seconds() / 3600.0)
+            if dt <= 0.0:
+                continue
+            weighted_buy += slot.buy_price * dt
+            weighted_sell += slot.sell_price * dt
+            total_h += dt
+        avg_buy = round(weighted_buy / total_h, 5) if total_h > 0.0 else None
+        avg_sell = round(weighted_sell / total_h, 5) if total_h > 0.0 else None
         return {
             "solve_time_ms": round(res.solve_time_ms, 2),
             "terminal_soc_pct": round(res.terminal_soc_pct, 1),
             "terminal_price_eur_kwh": round(res.terminal_price_eur_kwh, 4),
+            "average_buy_price": avg_buy,
+            "average_sell_price": avg_sell,
             "hard_max_power_w": round(self.coordinator.battery.hard_max_power_w),
             "battery_temperature_c": round(temp_c, 1) if temp_c is not None else None,
             "shadow_mode": self.coordinator.controller.config.shadow_mode,
@@ -125,6 +135,8 @@ class SolixActionSensor(_BaseSolixSensor):
 class SolixTargetPowerSensor(_BaseSolixSensor):
     """Signed battery AC target power (+W = charge, -W = discharge)."""
 
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
     _attr_device_class = SensorDeviceClass.POWER
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = UnitOfPower.WATT
@@ -143,6 +155,8 @@ class SolixTargetPowerSensor(_BaseSolixSensor):
 class SolixCurrentPriceSensor(_BaseSolixSensor):
     """Current 15-minute all-in Buy or Sell electricity price (€/kWh, 5 decimals)."""
 
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = "€/kWh"
     _attr_icon = "mdi:currency-eur"
@@ -167,45 +181,11 @@ class SolixCurrentPriceSensor(_BaseSolixSensor):
         return round(val, 5)
 
 
-class SolixAveragePriceSensor(_BaseSolixSensor):
-    """Duration-weighted average all-in Buy or Sell price across the horizon (€/kWh, 5 decimals)."""
-
-    _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_native_unit_of_measurement = "€/kWh"
-    _attr_icon = "mdi:chart-bell-curve"
-
-    def __init__(
-        self,
-        coordinator: SolixOptimizerCoordinator,
-        entry: ConfigEntry,
-        is_buy: bool,
-    ) -> None:
-        key = "average_buy_price" if is_buy else "average_sell_price"
-        name = "Average Buy Price" if is_buy else "Average Sell Price"
-        super().__init__(coordinator, entry, key, name)
-        self._is_buy = is_buy
-
-    @property
-    def native_value(self) -> float | None:
-        res = self.coordinator.data
-        if res is None or not res.slots:
-            return None
-        total_h = 0.0
-        weighted = 0.0
-        for s in res.slots:
-            dt = max(0.0, (s.end - s.start).total_seconds() / 3600.0)
-            if dt <= 0.0:
-                continue
-            weighted += (s.buy_price if self._is_buy else s.sell_price) * dt
-            total_h += dt
-        if total_h <= 0.0:
-            return None
-        return round(weighted / total_h, 5)
-
-
 class SolixExpectedSavingsSensor(_BaseSolixSensor):
     """LP projected savings (€) over the current price horizon."""
 
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
     _unrecorded_attributes = frozenset({"optimized_cost_eur", "baseline_cost_eur"})
     _attr_device_class = SensorDeviceClass.MONETARY
     _attr_native_unit_of_measurement = "EUR"
@@ -236,6 +216,8 @@ class SolixHabitLoadForecastSensor(_BaseSolixSensor):
 
     # Exclude `forecast_24h` (large array) and `total_observations` (increments every 15m)
     # to avoid forcing new `state_attributes` rows into SQLite 96x/day.
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
     _unrecorded_attributes = frozenset({"forecast_24h", "total_observations"})
     _attr_device_class = SensorDeviceClass.POWER
     _attr_state_class = SensorStateClass.MEASUREMENT
@@ -327,6 +309,8 @@ class SolixLastCommandSensor(_BaseSolixSensor):
     """Last intended (shadow) or applied command to the home battery."""
 
     # Exclude `timestamp` so identical commands reuse the same SQLite attributes_id row
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
     _unrecorded_attributes = frozenset({"timestamp"})
     _attr_icon = "mdi:console-line"
 
@@ -355,63 +339,10 @@ class SolixLastCommandSensor(_BaseSolixSensor):
         }
 
 
-class SolixPeriodSavingsSensor(_BaseSolixSensor):
-    """Persisted realized euro savings over today, week, month, year, or lifetime total."""
-
-    # Exclude secondary breakdown attributes so Shadow Mode 15-min ticks don't write
-    # 5 x 96 = 480 JSON attribute rows/day to SQLite when net_eur hasn't changed.
-    _unrecorded_attributes = frozenset(
-        {
-            "gross_savings_eur",
-            "degradation_cost_eur",
-            "shadow_simulated_eur",
-            "battery_charged_kwh",
-            "battery_discharged_kwh",
-        }
-    )
-    _attr_device_class = SensorDeviceClass.MONETARY
-    _attr_native_unit_of_measurement = "EUR"
-    _attr_icon = "mdi:currency-eur"
-
-    def __init__(
-        self,
-        coordinator: SolixOptimizerCoordinator,
-        entry: ConfigEntry,
-        period: str,
-        name: str,
-        is_total: bool = False,
-    ) -> None:
-        super().__init__(coordinator, entry, f"savings_{period}", name)
-        self._period = period
-        if is_total:
-            self._attr_state_class = SensorStateClass.TOTAL
-
-    def _get_summary(self):
-        today = dt_util.now().date()
-        tracker = self.coordinator.savings
-        if self._period == "today":
-            return tracker.summary_today(today)
-        if self._period == "week":
-            return tracker.summary_week(today)
-        if self._period == "month":
-            return tracker.summary_month(today)
-        if self._period == "year":
-            return tracker.summary_year(today)
-        return tracker.summary_total()
-
-    @property
-    def native_value(self) -> float:
-        return round(self._get_summary().net_eur, 2)
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        return self._get_summary().to_attributes()
-
-
 class SolixSavingsBrowserSensor(_BaseSolixSensor):
-    """Interactive RAM-only Euro Savings browser (Day/Week/Month/Year + Prev/Next)."""
+    """Interactive RAM-only Euro Savings browser (Day/Week/Month/Year + period rollups)."""
 
-    # Exclude all interactive browse attributes from HA Recorder SQLite so clicking
+    # Exclude all interactive browse & rollup attributes from HA Recorder SQLite so clicking
     # Previous/Next or switching Day/Week/Month/Year causes ZERO SD-card attribute writes.
     _unrecorded_attributes = frozenset(
         {
@@ -424,6 +355,11 @@ class SolixSavingsBrowserSensor(_BaseSolixSensor):
             "shadow_simulated_eur",
             "battery_charged_kwh",
             "battery_discharged_kwh",
+            "today_eur",
+            "week_eur",
+            "month_eur",
+            "year_eur",
+            "total_eur",
         }
     )
     _attr_device_class = SensorDeviceClass.MONETARY
@@ -458,12 +394,18 @@ class SolixSavingsBrowserSensor(_BaseSolixSensor):
         period = self.coordinator.savings_browse_period
         offset = self.coordinator.savings_browse_offset
         shadow = self.coordinator.controller.config.shadow_mode
-        data = self.coordinator.savings.browse_period(today, period=period, offset=offset)
+        tracker = self.coordinator.savings
+        data = tracker.browse_period(today, period=period, offset=offset)
         attrs = data["summary"].to_attributes()
         attrs["period"] = data["period"]
         attrs["offset"] = data["offset"]
         attrs["period_label"] = data["label"]
-        attrs["summary_md"] = self.coordinator.savings.format_browse_markdown(
+        attrs["today_eur"] = round(tracker.summary_today(today).net_eur, 2)
+        attrs["week_eur"] = round(tracker.summary_week(today).net_eur, 2)
+        attrs["month_eur"] = round(tracker.summary_month(today).net_eur, 2)
+        attrs["year_eur"] = round(tracker.summary_year(today).net_eur, 2)
+        attrs["total_eur"] = round(tracker.summary_total().net_eur, 2)
+        attrs["summary_md"] = tracker.format_browse_markdown(
             today, period=period, offset=offset, shadow_mode=shadow
         )
         return attrs

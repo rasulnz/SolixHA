@@ -18,7 +18,12 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from .const import DOMAIN
+from .const import (
+    DOMAIN,
+    SERVICE_NAVIGATE_CHART,
+    SERVICE_NAVIGATE_SAVINGS,
+    SERVICE_REOPTIMIZE,
+)
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -31,9 +36,7 @@ DASHBOARD_TITLE = "SolixFlow"
 DASHBOARD_ICON = "mdi:battery-sync"
 
 DEFAULT_ACTION_ENTITY = "sensor.solixflow_optimizer_action"
-DEFAULT_AVG_BUY_ENTITY = "sensor.solixflow_average_buy_price"
-DEFAULT_AVG_SELL_ENTITY = "sensor.solixflow_average_sell_price"
-DEFAULT_SHOW_TOMORROW_ENTITY = "switch.solixflow_show_tomorrow_s_plan"
+DEFAULT_CHART_DAY_ENTITY = "select.solixflow_chart_day"
 DEFAULT_SHADOW_MODE_ENTITY = "switch.solixflow_shadow_mode_dry_run"
 
 
@@ -119,8 +122,6 @@ def _has_apexcharts_resource(hass: HomeAssistant) -> bool:
 
 def _build_apex_chart_pair(
     action_ent: str,
-    avg_buy_ent: str,
-    avg_sell_ent: str,
     axis_limit: int,
     day_label: str,
     day_offset: int = 0,
@@ -313,16 +314,20 @@ def _build_apex_chart_pair(
         price_series.extend(
             [
                 {
-                    "entity": avg_buy_ent,
+                    "entity": action_ent,
+                    "attribute": "average_buy_price",
                     "name": "Average Buy (€/kWh)",
+                    "unit": " €/kWh",
                     "yaxis_id": "price",
                     "color": "#e67e22",
                     "float_precision": 5,
                     "show": {"in_header": "raw", "in_chart": False, "legend_value": False},
                 },
                 {
-                    "entity": avg_sell_ent,
+                    "entity": action_ent,
+                    "attribute": "average_sell_price",
                     "name": "Average Sell (€/kWh)",
+                    "unit": " €/kWh",
                     "yaxis_id": "price",
                     "color": "#16a085",
                     "float_precision": 5,
@@ -420,50 +425,39 @@ _DAY_SPECS: tuple[tuple[str, int], ...] = (
 )
 
 
-def _build_chart_day_nav_card(ctx: DashboardContext) -> dict[str, Any] | None:
-    """Build the single-row Chart Day dropdown + compact Previous / Today / Next buttons."""
-    chart_day_ent = ctx.entity_map.get("chart_day")
-    if not chart_day_ent:
-        return None
-    chart_prev_ent = ctx.entity_map.get("chart_prev_day")
-    chart_today_ent = ctx.entity_map.get("chart_today")
-    chart_next_ent = ctx.entity_map.get("chart_next_day")
-
+def _build_chart_day_nav_card(ctx: DashboardContext) -> dict[str, Any]:
+    """Build the single-row Chart Day dropdown + compact Previous / Today / Next action buttons."""
+    chart_day_ent = ctx.entity("chart_day", DEFAULT_CHART_DAY_ENTITY)
     day_select_card: dict[str, Any] = {
         "type": "entities",
         "entities": [{"entity": chart_day_ent, "name": "Chart Day"}],
     }
-    chart_nav: list[dict[str, Any]] = []
-    for ent_id, label, icon in (
-        (chart_prev_ent, "Previous", "mdi:chevron-left"),
-        (chart_today_ent, "Today", "mdi:calendar-today"),
-        (chart_next_ent, "Next", "mdi:chevron-right"),
-    ):
-        if ent_id:
-            chart_nav.append(
-                {
-                    "type": "button",
-                    "entity": ent_id,
-                    "name": label,
-                    "icon": icon,
-                    "icon_height": "14px",
-                    "show_state": False,
-                    "tap_action": {
-                        "action": "call-service",
-                        "service": "button.press",
-                        "target": {"entity_id": ent_id},
-                    },
-                }
-            )
-    if chart_nav:
-        return {
-            "type": "horizontal-stack",
-            "cards": [
-                day_select_card,
-                {"type": "horizontal-stack", "cards": chart_nav},
-            ],
+    chart_nav: list[dict[str, Any]] = [
+        {
+            "type": "button",
+            "name": label,
+            "icon": icon,
+            "icon_height": "14px",
+            "show_state": False,
+            "tap_action": {
+                "action": "call-service",
+                "service": f"{DOMAIN}.{SERVICE_NAVIGATE_CHART}",
+                "service_data": {"direction": direction},
+            },
         }
-    return day_select_card
+        for direction, label, icon in (
+            ("previous", "Previous", "mdi:chevron-left"),
+            ("today", "Today", "mdi:calendar-today"),
+            ("next", "Next", "mdi:chevron-right"),
+        )
+    ]
+    return {
+        "type": "horizontal-stack",
+        "cards": [
+            day_select_card,
+            {"type": "horizontal-stack", "cards": chart_nav},
+        ],
+    }
 
 
 def _build_retroactive_flag_bar(ctx: DashboardContext) -> dict[str, Any] | None:
@@ -495,9 +489,7 @@ def _build_retroactive_flag_bar(ctx: DashboardContext) -> dict[str, Any] | None:
 def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
     """Build either the interactive ApexCharts day browser or Markdown fallback table."""
     action_ent = ctx.entity("action", DEFAULT_ACTION_ENTITY)
-    avg_buy_ent = ctx.entity("average_buy_price", DEFAULT_AVG_BUY_ENTITY)
-    avg_sell_ent = ctx.entity("average_sell_price", DEFAULT_AVG_SELL_ENTITY)
-    show_tomorrow_ent = ctx.entity("show_tomorrow", DEFAULT_SHOW_TOMORROW_ENTITY)
+    chart_day_ent = ctx.entity("chart_day", DEFAULT_CHART_DAY_ENTITY)
     axis_limit = ctx.axis_limit
 
     if not ctx.use_apexcharts:
@@ -521,68 +513,20 @@ def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
             }
         ]
 
-    cards: list[dict[str, Any]] = []
-    chart_day_ent = ctx.entity_map.get("chart_day")
-    nav_card = _build_chart_day_nav_card(ctx)
-
-    if chart_day_ent and nav_card is not None:
-        cards.append(nav_card)
-        for label, offset in _DAY_SPECS:
-            cards.append(
-                {
-                    "type": "conditional",
-                    "conditions": [
-                        {"condition": "state", "entity": chart_day_ent, "state": label}
-                    ],
-                    "card": {
-                        "type": "vertical-stack",
-                        "cards": _build_apex_chart_pair(
-                            action_ent, avg_buy_ent, avg_sell_ent, axis_limit, label, offset
-                        ),
-                    },
-                }
-            )
-        return cards
-
-    cards.append(
-        {
-            "type": "entities",
-            "entities": [
-                {
-                    "entity": show_tomorrow_ent,
-                    "name": "View Tomorrow (OFF = Today, ON = Tomorrow)",
-                }
-            ],
-        }
-    )
-    cards.append(
-        {
-            "type": "conditional",
-            "conditions": [
-                {"condition": "state", "entity": show_tomorrow_ent, "state": "off"}
-            ],
-            "card": {
-                "type": "vertical-stack",
-                "cards": _build_apex_chart_pair(
-                    action_ent, avg_buy_ent, avg_sell_ent, axis_limit, "Today", 0
-                ),
-            },
-        }
-    )
-    cards.append(
-        {
-            "type": "conditional",
-            "conditions": [
-                {"condition": "state", "entity": show_tomorrow_ent, "state": "on"}
-            ],
-            "card": {
-                "type": "vertical-stack",
-                "cards": _build_apex_chart_pair(
-                    action_ent, avg_buy_ent, avg_sell_ent, axis_limit, "Tomorrow", 1
-                ),
-            },
-        }
-    )
+    cards: list[dict[str, Any]] = [_build_chart_day_nav_card(ctx)]
+    for label, offset in _DAY_SPECS:
+        cards.append(
+            {
+                "type": "conditional",
+                "conditions": [
+                    {"condition": "state", "entity": chart_day_ent, "state": label}
+                ],
+                "card": {
+                    "type": "vertical-stack",
+                    "cards": _build_apex_chart_pair(action_ent, axis_limit, label, offset),
+                },
+            }
+        )
     return cards
 
 
@@ -609,26 +553,22 @@ def _build_quick_toggles_card(ctx: DashboardContext) -> dict[str, Any] | None:
                 }
             )
 
-    if "reoptimize" in ctx.entity_map:
-        ent_id = ctx.entity_map["reoptimize"]
-        row_buttons.append(
-            {
-                "type": "button",
-                "entity": ent_id,
-                "name": "Re-Optimize",
-                "icon": "mdi:refresh-auto",
-                "icon_height": "16px",
-                "show_state": False,
-                "tap_action": {
-                    "action": "call-service",
-                    "service": "button.press",
-                    "target": {"entity_id": ent_id},
-                },
-            }
-        )
-
     if not row_buttons:
         return None
+
+    row_buttons.append(
+        {
+            "type": "button",
+            "name": "Re-Optimize",
+            "icon": "mdi:refresh-auto",
+            "icon_height": "16px",
+            "show_state": False,
+            "tap_action": {
+                "action": "call-service",
+                "service": f"{DOMAIN}.{SERVICE_REOPTIMIZE}",
+            },
+        }
+    )
 
     return {
         "type": "vertical-stack",
@@ -656,10 +596,25 @@ def _build_euro_savings_card(
     if not (savings_browser_ent and savings_period_ent):
         return None
 
-    savings_prev_ent = ctx.entity_map.get("savings_prev")
-    savings_curr_ent = ctx.entity_map.get("savings_current")
-    savings_next_ent = ctx.entity_map.get("savings_next")
-
+    nav_buttons: list[dict[str, Any]] = [
+        {
+            "type": "button",
+            "name": label,
+            "icon": icon,
+            "icon_height": "14px",
+            "show_state": False,
+            "tap_action": {
+                "action": "call-service",
+                "service": f"{DOMAIN}.{SERVICE_NAVIGATE_SAVINGS}",
+                "service_data": {"direction": direction},
+            },
+        }
+        for direction, label, icon in (
+            ("previous", "Previous", "mdi:chevron-left"),
+            ("current", "Current", "mdi:calendar-today"),
+            ("next", "Next", "mdi:chevron-right"),
+        )
+    ]
     savings_stack: list[dict[str, Any]] = [
         {
             "type": "entities",
@@ -670,46 +625,19 @@ def _build_euro_savings_card(
                     "name": "Browse By",
                 }
             ],
-        }
-    ]
-    nav_buttons: list[dict[str, Any]] = []
-    for ent_id, label, icon in (
-        (savings_prev_ent, "Previous", "mdi:chevron-left"),
-        (savings_curr_ent, "Current", "mdi:calendar-today"),
-        (savings_next_ent, "Next", "mdi:chevron-right"),
-    ):
-        if ent_id:
-            nav_buttons.append(
-                {
-                    "type": "button",
-                    "entity": ent_id,
-                    "name": label,
-                    "icon": icon,
-                    "icon_height": "14px",
-                    "show_state": False,
-                    "tap_action": {
-                        "action": "call-service",
-                        "service": "button.press",
-                        "target": {"entity_id": ent_id},
-                    },
-                }
-            )
-    if nav_buttons:
-        savings_stack.append(
-            {
-                "type": "horizontal-stack",
-                "cards": nav_buttons,
-            }
-        )
-    savings_stack.append(
+        },
+        {
+            "type": "horizontal-stack",
+            "cards": nav_buttons,
+        },
         {
             "type": "markdown",
             "content": (
                 f"{{{{ state_attr('{savings_browser_ent}', 'summary_md') "
                 "or 'Loading savings history...' }}"
             ),
-        }
-    )
+        },
+    ]
     return {
         "type": "vertical-stack",
         "grid_options": {"columns": columns},
@@ -748,60 +676,42 @@ def _build_battery_plan_sections(ctx: DashboardContext) -> list[dict[str, Any]]:
 def _build_past_days_habits_sections(ctx: DashboardContext) -> list[dict[str, Any]]:
     """Build the Past Days & Habits tab: single Battery History chart + retroactive toggles."""
     action_ent = ctx.entity("action", DEFAULT_ACTION_ENTITY)
-    avg_buy_ent = ctx.entity("average_buy_price", DEFAULT_AVG_BUY_ENTITY)
-    avg_sell_ent = ctx.entity("average_sell_price", DEFAULT_AVG_SELL_ENTITY)
     axis_limit = ctx.axis_limit
-    chart_day_ent = ctx.entity_map.get("chart_day")
-    nav_card = _build_chart_day_nav_card(ctx)
+    chart_day_ent = ctx.entity("chart_day", DEFAULT_CHART_DAY_ENTITY)
     flag_bar = _build_retroactive_flag_bar(ctx)
 
-    cards: list[dict[str, Any]] = []
-    if nav_card is not None:
-        cards.append(nav_card)
+    cards: list[dict[str, Any]] = [_build_chart_day_nav_card(ctx)]
 
-    if chart_day_ent:
-        for label, offset in _DAY_SPECS:
-            day_cards: list[dict[str, Any]] = []
-            if offset < 0:
-                if flag_bar is not None:
-                    day_cards.append(flag_bar)
-            else:
-                day_cards.append(
-                    {
-                        "type": "markdown",
-                        "content": (
-                            "Select a past day (**Yesterday** .. **7 days ago**) using **Previous** "
-                            "or **Chart Day** above to retroactively exclude outlier days from your "
-                            "7-day habit baseline."
-                        ),
-                    }
-                )
-            if ctx.use_apexcharts:
-                # Battery History chart only (no price chart on the Past Days & Habits tab)
-                battery_only_card = _build_apex_chart_pair(
-                    action_ent, avg_buy_ent, avg_sell_ent, axis_limit, label, offset
-                )[0]
-                day_cards.append(battery_only_card)
-            cards.append(
+    for label, offset in _DAY_SPECS:
+        day_cards: list[dict[str, Any]] = []
+        if offset < 0:
+            if flag_bar is not None:
+                day_cards.append(flag_bar)
+        else:
+            day_cards.append(
                 {
-                    "type": "conditional",
-                    "conditions": [
-                        {"condition": "state", "entity": chart_day_ent, "state": label}
-                    ],
-                    "card": {
-                        "type": "vertical-stack",
-                        "cards": day_cards,
-                    },
+                    "type": "markdown",
+                    "content": (
+                        "Select a past day (**Yesterday** .. **7 days ago**) using **Previous** "
+                        "or **Chart Day** above to retroactively exclude outlier days from your "
+                        "7-day habit baseline."
+                    ),
                 }
             )
-    elif flag_bar is not None:
-        cards.append(flag_bar)
-    else:
+        if ctx.use_apexcharts:
+            # Battery History chart only (no price chart on the Past Days & Habits tab)
+            battery_only_card = _build_apex_chart_pair(action_ent, axis_limit, label, offset)[0]
+            day_cards.append(battery_only_card)
         cards.append(
             {
-                "type": "markdown",
-                "title": "Past Days & Habits",
-                "content": "Past-day chart navigation will appear once SolixFlow records history.",
+                "type": "conditional",
+                "conditions": [
+                    {"condition": "state", "entity": chart_day_ent, "state": label}
+                ],
+                "card": {
+                    "type": "vertical-stack",
+                    "cards": day_cards,
+                },
             }
         )
 

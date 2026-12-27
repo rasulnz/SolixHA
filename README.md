@@ -18,7 +18,7 @@ A hardware-agnostic **Home Assistant Custom Integration** (installable via **Hom
 - **Multi-Period Euro Savings Tracker & Browser**: Persisted realized savings for **Today, This Week, This Month, This Year, and Lifetime Total (€)** plus Shadow Mode simulated savings, interactive Day/Week/Month/Year browser, 400-day daily retention, and automatic permanent `"YYYY-MM"` monthly rollups.
 - **7-Day Persisted Chart History, Recorder Backfill & Retroactive Past-Day Flagging**: Browse **Tomorrow**, **Today**, **Yesterday**, and up to **7 days ago** directly in the sidebar dashboard. Combines SolixFlow's persisted 15-minute telemetry with automatic read-only Home Assistant Recorder backfill (Long-Term Statistics with automatic state-history fallback for P1, battery power/SoC, PV, and price sensors). Forgot to flip a toggle? Retroactively mark any of the past 7 days as **Away** or **No Cooking** right above that day's chart to exclude outlier days from your 7-day habit baseline. Dates with no SolixFlow or Recorder history are omitted from `Chart Day` and clamped by navigation buttons.
 - **Raspberry Pi SD-Card Wear Protection**: Uses `_unrecorded_attributes` across all large arrays, transient per-tick fields, and breakdown dicts so HA Recorder never writes them to SQLite; single-shot 3-hour deferred `.storage/` flushes + dirty-only shutdown flushes; RAM-only telemetry & UI navigation.
-- **One-Click Backup & UI Restore**: Download your 7-day habit profiles + euro savings history via HA Diagnostics or `button.solixflow_export_habits_savings_backup`, and restore directly in the Home Assistant UI (**Settings → Devices & Services → SolixFlow → Configure → Restore Backup**) or via `solix_optimizer.restore_backup`.
+- **One-Click Backup & UI Restore**: Download your 7-day habit profiles + euro savings history via HA Diagnostics or `solix_optimizer.export_backup`, and restore directly in the Home Assistant UI (**Settings → Devices & Services → SolixFlow → Configure → Restore Backup**) or via `solix_optimizer.restore_backup`.
 
 ---
 
@@ -83,7 +83,7 @@ SolixFlow **automatically registers a dedicated 3-tab `SolixFlow` dashboard in y
 
 ## Backup & Restore (SD-Card Safety)
 
-- **Export**: Press `button.solixflow_export_habits_savings_backup` (writes `/config/solix_optimizer_backup.json`) **or** go to *Settings → Devices & Services → SolixFlow → ⋮ → Download Diagnostics* to download directly in your browser.
+- **Export**: Go to *Settings → Devices & Services → SolixFlow → ⋮ → Download Diagnostics* to download directly in your browser (or run `solix_optimizer.export_backup` in *Developer Tools → Actions* to write `/config/solix_optimizer_backup.json`).
 - **Restore**: Go to *Settings → Devices & Services → SolixFlow → Configure → Restore Backup* and upload your JSON (or Diagnostics) file directly in the UI — or run `solix_optimizer.restore_backup` in *Developer Tools → Actions*. Both your 7-day habit profiles and multi-period euro savings history resume immediately!
 
 ---

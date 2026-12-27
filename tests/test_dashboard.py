@@ -14,21 +14,16 @@ from custom_components.solix_optimizer.dashboard import (
 
 
 def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
-    """Generates fixed 24h Today/Tomorrow toggle ApexCharts dashboard with dynamic entity IDs."""
+    """Generates fixed 24h Chart Day ApexCharts dashboard with action-based nav buttons."""
     ent_map = {
         "action": "sensor.attic_SolixFlow_battery_optimizer_optimizer_action",
-        "show_tomorrow": "switch.attic_SolixFlow_battery_optimizer_show_tomorrow_s_plan",
+        "chart_day": "select.attic_solixflow_chart_day",
         "no_cooking_tonight": "switch.attic_SolixFlow_battery_optimizer_no_cooking_tonight_takeout",
         "away_today": "switch.attic_SolixFlow_battery_optimizer_away_low_usage_today",
         "home_all_day": "switch.attic_SolixFlow_battery_optimizer_home_all_day_high_load",
         "vacation_mode": "switch.attic_SolixFlow_battery_optimizer_vacation_mode_profit_arbitrage",
-        "reoptimize": "button.attic_SolixFlow_battery_optimizer_re_optimize_now",
-        "savings_today": "sensor.attic_SolixFlow_battery_optimizer_savings_today",
         "savings_browser": "sensor.solixflow_savings_browser",
         "savings_browse_period": "select.solixflow_savings_browse_period",
-        "savings_prev": "button.solixflow_savings_previous",
-        "savings_current": "button.solixflow_savings_current",
-        "savings_next": "button.solixflow_savings_next",
     }
     cfg = build_dashboard_config(ent_map, hard_max_power_w=7000.0, use_apexcharts=True)
 
@@ -45,12 +40,33 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     assert "Live Mode" in stack_cards[1]["card"]["content"]
     assert stack_cards[2]["type"] == "markdown"
     assert stack_cards[2]["title"] == "Current Status"
-    # Toggle card
-    assert stack_cards[3]["type"] == "entities"
-    # Conditional card for Today (state == off)
-    today_cond = stack_cards[4]
+    # Chart Day navigation row (dropdown + service-backed Prev/Today/Next buttons)
+    nav_row = stack_cards[3]
+    assert nav_row["type"] == "horizontal-stack"
+    assert nav_row["cards"][0]["entities"][0]["entity"] == ent_map["chart_day"]
+    chart_nav_btns = nav_row["cards"][1]["cards"]
+    assert [b["tap_action"]["service"] for b in chart_nav_btns] == [
+        "solix_optimizer.navigate_chart",
+        "solix_optimizer.navigate_chart",
+        "solix_optimizer.navigate_chart",
+    ]
+    assert [b["tap_action"]["service_data"]["direction"] for b in chart_nav_btns] == [
+        "previous",
+        "today",
+        "next",
+    ]
+    # Conditional card for Tomorrow (index 4) and Today (index 5)
+    tmr_cond = stack_cards[4]
+    assert tmr_cond["type"] == "conditional"
+    assert tmr_cond["conditions"][0]["state"] == "Tomorrow"
+    tmr_charts = tmr_cond["card"]["cards"]
+    assert tmr_charts[0]["graph_span"] == "24h"
+    assert tmr_charts[0]["span"]["offset"] == "+1d"
+    assert tmr_charts[1]["span"]["offset"] == "+1d"
+
+    today_cond = stack_cards[5]
     assert today_cond["type"] == "conditional"
-    assert today_cond["conditions"][0]["state"] == "off"
+    assert today_cond["conditions"][0]["state"] == "Today"
     today_charts = today_cond["card"]["cards"]
     assert today_charts[0]["graph_span"] == "24h"
     assert today_charts[0]["yaxis"][0]["max"] == 8000
@@ -64,17 +80,17 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
         "%",
     ]
     assert today_charts[1]["graph_span"] == "24h"
-    assert today_charts[1]["series"][0]["unit"] == " €/kWh"
-    assert today_charts[1]["series"][1]["unit"] == " €/kWh"
-
-    # Conditional card for Tomorrow (state == on, offset +1d)
-    tmr_cond = stack_cards[5]
-    assert tmr_cond["type"] == "conditional"
-    assert tmr_cond["conditions"][0]["state"] == "on"
-    tmr_charts = tmr_cond["card"]["cards"]
-    assert tmr_charts[0]["graph_span"] == "24h"
-    assert tmr_charts[0]["span"]["offset"] == "+1d"
-    assert tmr_charts[1]["span"]["offset"] == "+1d"
+    assert [s["unit"] for s in today_charts[1]["series"]] == [
+        " €/kWh",
+        " €/kWh",
+        " €/kWh",
+        " €/kWh",
+    ]
+    # Average Buy / Sell read directly from action sensor attributes (no extra entities)
+    assert today_charts[1]["series"][2]["entity"] == ent_map["action"]
+    assert today_charts[1]["series"][2]["attribute"] == "average_buy_price"
+    assert today_charts[1]["series"][3]["entity"] == ent_map["action"]
+    assert today_charts[1]["series"][3]["attribute"] == "average_sell_price"
 
     # Quick Toggles (titled card + compact single-row horizontal-stack with all 4 toggles + Re-Optimize)
     toggles_stack = view["sections"][0]["cards"][1]
@@ -87,8 +103,9 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     assert all(c["type"] == "button" and c["icon_height"] == "16px" for c in toggles_row["cards"])
     assert any(c["entity"] == ent_map["home_all_day"] for c in toggles_row["cards"])
     reopt_btn = toggles_row["cards"][-1]
-    assert reopt_btn["entity"] == ent_map["reoptimize"]
+    assert "entity" not in reopt_btn
     assert reopt_btn["tap_action"]["action"] == "call-service"
+    assert reopt_btn["tap_action"]["service"] == "solix_optimizer.reoptimize"
     # Euro Savings moved out of Battery Plan tab into its own dedicated tab (views[2])
     assert len(view["sections"][0]["cards"]) == 2
 
@@ -98,12 +115,18 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     savings_stack = savings_view["sections"][0]["cards"][0]
     assert savings_stack["type"] == "vertical-stack"
     assert savings_stack["grid_options"]["columns"] == "full"
-    # Contains Period selector, compact Prev/Current/Next buttons, and Markdown browser
+    # Contains Period selector, compact service-backed Prev/Current/Next buttons, and Markdown browser
     assert len(savings_stack["cards"]) == 3
     assert savings_stack["cards"][0]["title"] == "Euro Savings"
     assert savings_stack["cards"][1]["type"] == "horizontal-stack"
-    assert len(savings_stack["cards"][1]["cards"]) == 3
-    assert all(b["icon_height"] == "14px" for b in savings_stack["cards"][1]["cards"])
+    savings_nav_btns = savings_stack["cards"][1]["cards"]
+    assert len(savings_nav_btns) == 3
+    assert all(b["icon_height"] == "14px" for b in savings_nav_btns)
+    assert [b["tap_action"]["service"] for b in savings_nav_btns] == [
+        "solix_optimizer.navigate_savings",
+        "solix_optimizer.navigate_savings",
+        "solix_optimizer.navigate_savings",
+    ]
     assert savings_stack["cards"][2]["type"] == "markdown"
     assert ent_map["savings_browser"] in savings_stack["cards"][2]["content"]
 

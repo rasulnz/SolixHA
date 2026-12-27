@@ -14,14 +14,14 @@ It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. 
 
 ### B. Raspberry Pi 4 & SD-Card Wear Prevention
 1. **`_unrecorded_attributes` on Sensors (`sensor.py`)**:
-   - Any large array (`schedule`, `forecast_24h`), per-tick transient attribute (`status_note`, `solve_time_ms`, `battery_temperature_c`, `terminal_soc_pct`, `terminal_price_eur_kwh`, `total_observations`, `timestamp`), **or** secondary breakdown dict (`SolixReconstructedLoadSensor`, `SolixExpectedSavingsSensor`, `SolixPeriodSavingsSensor`, `SolixSavingsBrowserSensor`) **MUST** stay in `_unrecorded_attributes = frozenset(...)`.
+   - Any large array (`schedule`, `forecast_24h`), per-tick transient attribute (`status_note`, `solve_time_ms`, `battery_temperature_c`, `terminal_soc_pct`, `terminal_price_eur_kwh`, `average_buy_price`, `average_sell_price`, `total_observations`, `timestamp`), **or** secondary breakdown/rollup dict (`SolixReconstructedLoadSensor`, `SolixExpectedSavingsSensor`, `SolixSavingsBrowserSensor` including `today_eur`/`week_eur`/`month_eur`/`year_eur`/`total_eur`) **MUST** stay in `_unrecorded_attributes = frozenset(...)`.
    - Lovelace / ApexCharts reads `extra_state_attributes` live from RAM, while HA Recorder skips writing new `state_attributes` JSON rows to `home-assistant_v2.db` on the SD card.
 2. **Deferred `.storage/` Writes (`coordinator.py`, `const.py`)**:
    - `_habit_store` (~100 KB including `_base_dow`, 7-day `_recent_days`, and `_day_flags`), `_savings_store` (~45 KB for 400 daily buckets + ~1.3 KB/year for permanent `"YYYY-MM"` monthly rollups), and `_history_store` (~150 KB max for 7-day chart history + `backfill_version` + `day_flags`) **MUST** flush via single-shot `Store.async_delay_save(..., STORAGE_SAVE_DELAY_SECONDS)` (`10800`s = 3 hours, guarded by `_habit_save_pending` / `_savings_save_pending` / `_history_save_pending` so 15-minute updates never reset the timer and `is_dirty` stays `True` until disk write) plus `EVENT_HOMEASSISTANT_STOP` dirty-only shutdown flush (`_async_flush_stores_now(force=False)`). Never call `async_save` on 1-minute or 15-minute ticks.
-3. **In-RAM Telemetry & Throttled State Pushes (`coordinator.py`, `sensor.py`, `switch.py`, `button.py`, `select.py`)**:
+3. **In-RAM Telemetry & Throttled State Pushes (`coordinator.py`, `sensor.py`, `switch.py`, `select.py`)**:
    - 60-second telemetry (`_bucket_samples`), Chart Day browser navigation (`chart_day_offset`), and Euro Savings browser navigation (`savings_browse_period`, `savings_browse_offset`) live strictly in RAM.
    - `SolixReconstructedLoadSensor` overrides `_handle_coordinator_update` as a no-op so 15-minute solves & UI toggles never bypass its `>= 25 W` AND `>= 300 s` state-write throttle, and excludes all 7 `LoadBreakdown` keys (including `battery_net_w`) in `_unrecorded_attributes`.
-   - UI-only controls (`SolixShowTomorrowSwitch`, `SolixChartDayAwaySwitch`, `SolixChartDayNoCookingSwitch`, `SolixChartDayHomeAllDaySwitch`, all `ButtonEntity` classes, `SolixSavingsPeriodSelect`, and `SolixChartDaySelect`) inherit their plain entity base (NOT `CoordinatorEntity`) to avoid 15-minute fan-out broadcasts (`O(1)` updates via targeted listeners). `_BaseChartDayFlagSwitch` excludes `"date"` in `_unrecorded_attributes`.
+   - UI-only controls (`SolixChartDayAwaySwitch`, `SolixChartDayNoCookingSwitch`, `SolixChartDayHomeAllDaySwitch`, `SolixSavingsPeriodSelect`, and `SolixChartDaySelect`) inherit their plain entity base (NOT `CoordinatorEntity`) to avoid 15-minute fan-out broadcasts (`O(1)` updates via targeted listeners). Dashboard navigation buttons invoke `solix_optimizer.navigate_chart`, `solix_optimizer.navigate_savings`, and `solix_optimizer.reoptimize` services directly (zero `button.*` entities). `_BaseChartDayFlagSwitch` excludes `"date"` in `_unrecorded_attributes`.
 
 ### C. Hardware Power Guardrails (`models.py`, `controller.py`, `config_flow.py`)
 - A single 16A AC battery circuit allows at most **`3,500 W`** (`max_power_per_unit_w`, user-configurable).
@@ -83,7 +83,7 @@ It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. 
 | `recorder_bridge.py` | Read-only 2-tier HA Recorder fetcher (`async_fetch_recorder_backfill_data`), weather/Nord Pool service bridges, & reinstall `.storage/` recovery | HA Core |
 | `coordinator.py` | `DataUpdateCoordinator`, `build_device_info`, timers, single-shot 3-hour deferred `.storage/` flushes, fast `<15ms` toggle re-solve cache, & runtime controls | HA Core |
 | `config_flow.py` | 4-step Config Flow + Options Flow with collapsed `section()` blocks & `FileSelector` `restore_backup` (`strings.json` == `translations/en.json`) | HA Core |
-| `sensor.py`, `switch.py`, `number.py`, `button.py`, `select.py`, `diagnostics.py`, `__init__.py` | HA entity platforms, services, and one-click Diagnostics download | HA Core |
+| `sensor.py`, `switch.py`, `number.py`, `select.py`, `diagnostics.py`, `__init__.py` | HA entity platforms (14 active + 11 optional config/diagnostic entities disabled by default), services (`navigate_chart`, `navigate_savings`, `reoptimize`, `export_backup`, `restore_backup`, `bootstrap_habits`), & Diagnostics download | HA Core |
 
 ---
 
