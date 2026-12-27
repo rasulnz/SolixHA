@@ -263,6 +263,7 @@ class SolixHabitLoadForecastSensor(_BaseSolixSensor):
             "bootstrapped": fc.is_bootstrapped,
             "no_cooking_tonight": self.coordinator.no_cooking_tonight,
             "away_today": self.coordinator.away_today,
+            "home_all_day": self.coordinator.home_all_day,
             "vacation_mode": self.coordinator.vacation_mode,
         }
         if res is not None:

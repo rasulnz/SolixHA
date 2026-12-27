@@ -583,45 +583,65 @@ def _build_quick_toggles_card(ctx: DashboardContext) -> dict[str, Any] | None:
     toggle_specs = (
         ("no_cooking_tonight", "No Cooking Tonight\n(Resets at midnight)", "mdi:food-takeout-box"),
         ("away_today", "Away Today\n(Resets at midnight)", "mdi:home-export-outline"),
+        ("home_all_day", "Home All Day\n(High load)", "mdi:home-lightning-bolt-outline"),
         ("vacation_mode", "Vacation Mode\n(Until cancelled)", "mdi:airplane"),
-        ("reoptimize", "Re-Optimize Now", "mdi:refresh-auto"),
     )
     for key, label, icon in toggle_specs:
         if key in ctx.entity_map:
-            ent_id = ctx.entity_map[key]
-            tap_action = (
-                {"action": "call-service", "service": "button.press", "target": {"entity_id": ent_id}}
-                if key == "reoptimize"
-                else {"action": "toggle"}
-            )
             toggle_buttons.append(
                 {
                     "type": "button",
-                    "entity": ent_id,
+                    "entity": ctx.entity_map[key],
                     "name": label,
                     "icon": icon,
-                    "show_state": key != "reoptimize",
-                    "tap_action": tap_action,
+                    "show_state": True,
+                    "tap_action": {"action": "toggle"},
                 }
             )
-    if not toggle_buttons:
-        return None
-    return {
-        "type": "vertical-stack",
-        "grid_options": {"columns": 18},
-        "cards": [
-            {
-                "type": "markdown",
-                "title": "Quick Toggles",
-                "content": "Select one active override (mutually exclusive) or re-optimize immediately.",
+
+    reoptimize_btn: dict[str, Any] | None = None
+    if "reoptimize" in ctx.entity_map:
+        ent_id = ctx.entity_map["reoptimize"]
+        reoptimize_btn = {
+            "type": "button",
+            "entity": ent_id,
+            "name": "Re-Optimize Now",
+            "icon": "mdi:refresh-auto",
+            "icon_height": "24px",
+            "show_state": False,
+            "tap_action": {
+                "action": "call-service",
+                "service": "button.press",
+                "target": {"entity_id": ent_id},
             },
+        }
+
+    if not toggle_buttons and reoptimize_btn is None:
+        return None
+
+    cards: list[dict[str, Any]] = [
+        {
+            "type": "markdown",
+            "title": "Quick Toggles",
+            "content": "Select one active override (mutually exclusive) or re-optimize immediately.",
+        }
+    ]
+    if toggle_buttons:
+        cards.append(
             {
                 "type": "grid",
                 "columns": 2,
                 "square": False,
                 "cards": toggle_buttons,
-            },
-        ],
+            }
+        )
+    if reoptimize_btn is not None:
+        cards.append(reoptimize_btn)
+
+    return {
+        "type": "vertical-stack",
+        "grid_options": {"columns": 18},
+        "cards": cards,
     }
 
 

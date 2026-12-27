@@ -20,6 +20,7 @@ from .const import (
     CHART_HISTORY_RETENTION_DAYS,
     DEFAULT_FALLBACK_LOAD_W,
     DEFAULT_HABIT_WINDOW_WEEKS,
+    DEFAULT_HOME_ALL_DAY_EVENING_CUTOFF_HOUR,
     DEFAULT_NO_COOKING_END_HOUR,
     DEFAULT_NO_COOKING_START_HOUR,
     DEFAULT_NOWCAST_TAU_HOURS,
@@ -204,6 +205,34 @@ def _modifier_applies_to_hour(mod: LoadModifier, hour: int) -> bool:
     if not mod.active:
         return False
     return _hour_in_window(hour, mod.start_hour, mod.end_hour)
+
+
+def _modifier_applies_to_date(
+    mod: LoadModifier, slot_date: date, now_date: date | None = None
+) -> bool:
+    """Return True if a modifier's day scope covers `slot_date`."""
+    if mod.all_days:
+        return True
+    if mod.active_until is not None:
+        if now_date is None:
+            return slot_date <= mod.active_until
+        return now_date <= slot_date <= mod.active_until
+    return now_date is None or slot_date == now_date
+
+
+def compute_home_all_day_until(
+    now_local: datetime,
+    cutoff_hour: int = DEFAULT_HOME_ALL_DAY_EVENING_CUTOFF_HOUR,
+) -> date:
+    """Return the inclusive local end date for smart one-shot 'Home All Day'.
+
+    Toggling before `cutoff_hour` (default 18:00) applies to Today only and resets at
+    midnight; toggling at or after `cutoff_hour` applies to Today & Tomorrow so the
+    boosted daytime forecast survives the overnight charging window and resets the
+    following midnight.
+    """
+    today = now_local.date()
+    return today + timedelta(days=1) if now_local.hour >= cutoff_hour else today
 
 
 class HabitForecaster:
@@ -473,8 +502,13 @@ class HabitForecaster:
         or 'Away Today'), protecting the long-term weekly habit baseline.
         """
         if active_modifiers:
+            slot_date = slot_start.date()
             for mod in active_modifiers:
-                if mod.pause_habit_learning and _modifier_applies_to_hour(mod, slot_start.hour):
+                if (
+                    mod.pause_habit_learning
+                    and _modifier_applies_to_date(mod, slot_date)
+                    and _modifier_applies_to_hour(mod, slot_start.hour)
+                ):
                     return False
 
         dow = slot_start.weekday()
@@ -676,11 +710,14 @@ class HabitForecaster:
                 )
                 pred_w = w_now * max(0.0, float(current_load_w)) + (1.0 - w_now) * baseline_w
 
-        # Apply active event modifiers (today-only by default, or all_days for Vacation Mode)
+        # Apply active event modifiers (today-only, date-bounded, or all_days for Vacation Mode)
         if active_modifiers:
-            is_today = now is None or (slot_local.date() == now.date())
+            now_date = now.date() if now is not None else None
+            slot_date = slot_local.date()
             for mod in active_modifiers:
-                if (mod.all_days or is_today) and _modifier_applies_to_hour(mod, slot_local.hour):
+                if _modifier_applies_to_date(mod, slot_date, now_date) and _modifier_applies_to_hour(
+                    mod, slot_local.hour
+                ):
                     if mod.override_w is not None:
                         pred_w = float(mod.override_w)
                     else:

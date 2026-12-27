@@ -40,6 +40,7 @@ from .const import (
     CONF_DEGRADATION_COST,
     CONF_ENERGY_TAX_EX_VAT,
     CONF_HABIT_WINDOW_WEEKS,
+    CONF_HOME_ALL_DAY_SCALE_FACTOR,
     CONF_INVERT_BATTERY_POWER_SIGN,
     CONF_MAX_CHARGE_POWER_W,
     CONF_MAX_DISCHARGE_POWER_W,
@@ -90,6 +91,7 @@ from .const import (
     DEFAULT_DEGRADATION_COST_EUR_KWH,
     DEFAULT_ENERGY_TAX_EX_VAT,
     DEFAULT_HABIT_WINDOW_WEEKS,
+    DEFAULT_HOME_ALL_DAY_SCALE_FACTOR,
     DEFAULT_MAX_CHARGE_POWER_W,
     DEFAULT_MAX_DISCHARGE_POWER_W,
     DEFAULT_MAX_POWER_PER_UNIT_W,
@@ -608,6 +610,20 @@ def _step3_schema(defaults: dict[str, Any]) -> vol.Schema:
                             selector.NumberSelectorConfig(
                                 min=0.1,
                                 max=1.0,
+                                step=0.05,
+                                mode=selector.NumberSelectorMode.BOX,
+                            )
+                        ),
+                        vol.Optional(
+                            CONF_HOME_ALL_DAY_SCALE_FACTOR,
+                            default=defaults.get(
+                                CONF_HOME_ALL_DAY_SCALE_FACTOR,
+                                DEFAULT_HOME_ALL_DAY_SCALE_FACTOR,
+                            ),
+                        ): selector.NumberSelector(
+                            selector.NumberSelectorConfig(
+                                min=1.0,
+                                max=3.0,
                                 step=0.05,
                                 mode=selector.NumberSelectorMode.BOX,
                             )

@@ -68,6 +68,7 @@ from .const import (
     CONF_DEGRADATION_COST,
     CONF_ENERGY_TAX_EX_VAT,
     CONF_HABIT_WINDOW_WEEKS,
+    CONF_HOME_ALL_DAY_SCALE_FACTOR,
     CONF_INVERT_BATTERY_POWER_SIGN,
     CONF_MAX_CHARGE_POWER_W,
     CONF_MAX_DISCHARGE_POWER_W,
@@ -121,6 +122,9 @@ from .const import (
     DEFAULT_ENERGY_TAX_EX_VAT,
     DEFAULT_HABIT_WINDOW_WEEKS,
     DEFAULT_HISTORY_FALLBACK_DAYS,
+    DEFAULT_HOME_ALL_DAY_END_HOUR,
+    DEFAULT_HOME_ALL_DAY_SCALE_FACTOR,
+    DEFAULT_HOME_ALL_DAY_START_HOUR,
     DEFAULT_MAX_CHARGE_POWER_W,
     DEFAULT_MAX_DISCHARGE_POWER_W,
     DEFAULT_MAX_POWER_PER_UNIT_W,
@@ -159,6 +163,7 @@ from .forecaster import (
     HabitForecaster,
     backfill_forecaster_from_recorder_data,
     build_chart_history_slot,
+    compute_home_all_day_until,
     entities_needing_state_history_fallback,
     merge_chart_history_slots,
     reconstruct_chart_history_slots,
@@ -255,6 +260,9 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         # Runtime one-shot daily event toggles (auto-reset at midnight)
         self.no_cooking_tonight: bool = False
         self.away_today: bool = False
+        # Smart one-shot high-load toggle (resets at midnight, or tomorrow midnight if enabled >= 18:00)
+        self.home_all_day: bool = False
+        self.home_all_day_until: date | None = None
         # Persistent Vacation Mode (stays ON until manually cancelled; survives midnight & reboots)
         self.vacation_mode: bool = False
         # Dashboard UI chart day browser: +1 = Tomorrow, 0 = Today, -1..-7 = Past days
@@ -447,6 +455,25 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                         self._cfg.get(CONF_AWAY_SCALE_FACTOR, DEFAULT_AWAY_SCALE_FACTOR)
                     ),
                     min_load_w=baseload_w,
+                    pause_habit_learning=True,
+                )
+            )
+        if self.home_all_day:
+            mods.append(
+                LoadModifier(
+                    name="home_all_day",
+                    active=True,
+                    start_hour=DEFAULT_HOME_ALL_DAY_START_HOUR,
+                    end_hour=DEFAULT_HOME_ALL_DAY_END_HOUR,
+                    delta_w=0.0,
+                    scale_factor=float(
+                        self._cfg.get(
+                            CONF_HOME_ALL_DAY_SCALE_FACTOR,
+                            DEFAULT_HOME_ALL_DAY_SCALE_FACTOR,
+                        )
+                    ),
+                    min_load_w=0.0,
+                    active_until=self.home_all_day_until,
                     pause_habit_learning=True,
                 )
             )
@@ -1207,11 +1234,18 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         await self.async_request_refresh()
 
     async def _handle_midnight_reset(self, now: datetime) -> None:
-        """Auto-reset one-shot daily event toggles and prune >7-day chart history."""
-        changed = self.no_cooking_tonight or self.away_today
+        """Auto-reset expired one-shot daily event toggles and prune >7-day chart history."""
+        today = dt_util.as_local(now).date()
+        home_all_day_expired = self.home_all_day and (
+            self.home_all_day_until is None or today > self.home_all_day_until
+        )
+        changed = self.no_cooking_tonight or self.away_today or home_all_day_expired
         self.no_cooking_tonight = False
         self.away_today = False
-        if self._prune_chart_history(dt_util.as_local(now).date()):
+        if home_all_day_expired:
+            self.home_all_day = False
+            self.home_all_day_until = None
+        if self._prune_chart_history(today):
             self._chart_history_dirty = True
             self._schedule_deferred_save()
         self._notify_chart_day()
@@ -1408,6 +1442,21 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             badges.append("🥡 No Cooking Tonight (evening load reduced)")
         elif self.away_today:
             badges.append("🏠 Away Today (reduced load forecast)")
+        elif self.home_all_day:
+            scale = float(
+                self._cfg.get(
+                    CONF_HOME_ALL_DAY_SCALE_FACTOR, DEFAULT_HOME_ALL_DAY_SCALE_FACTOR
+                )
+            )
+            until_note = ""
+            if (
+                self.home_all_day_until is not None
+                and self.home_all_day_until > dt_util.as_local(dt_util.now()).date()
+            ):
+                until_note = " — active today & tomorrow"
+            badges.append(
+                f"⚡ Home All Day ({scale:.2g}× daytime load forecast{until_note})"
+            )
 
         temp_c = self.read_battery_temperature_c()
         cold_cfg = self._build_cold_derating_config()
@@ -2083,6 +2132,8 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self.no_cooking_tonight = bool(enabled)
         if self.no_cooking_tonight:
             self.away_today = False
+            self.home_all_day = False
+            self.home_all_day_until = None
             self.vacation_mode = False
         self._sync_today_day_flags()
         await self._async_fast_reoptimize()
@@ -2091,15 +2142,43 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self.away_today = bool(enabled)
         if self.away_today:
             self.no_cooking_tonight = False
+            self.home_all_day = False
+            self.home_all_day_until = None
             self.vacation_mode = False
         self._sync_today_day_flags()
         await self._async_fast_reoptimize()
+
+    async def async_set_home_all_day(self, enabled: bool) -> None:
+        self.home_all_day = bool(enabled)
+        if self.home_all_day:
+            self.home_all_day_until = compute_home_all_day_until(dt_util.as_local(dt_util.now()))
+            self.no_cooking_tonight = False
+            self.away_today = False
+            self.vacation_mode = False
+        else:
+            self.home_all_day_until = None
+        self._sync_today_day_flags()
+        await self._async_fast_reoptimize()
+
+    async def async_restore_home_all_day(self, active_until: date | None) -> None:
+        """Restore non-expired Home All Day toggle after HA restart and re-solve immediately."""
+        today = dt_util.as_local(dt_util.now()).date()
+        if active_until is None or active_until < today:
+            return
+        if not self.home_all_day and not self.vacation_mode:
+            self.home_all_day = True
+            self.home_all_day_until = active_until
+            self.no_cooking_tonight = False
+            self.away_today = False
+            await self._async_fast_reoptimize()
 
     async def async_set_vacation_mode(self, enabled: bool) -> None:
         self.vacation_mode = bool(enabled)
         if self.vacation_mode:
             self.no_cooking_tonight = False
             self.away_today = False
+            self.home_all_day = False
+            self.home_all_day_until = None
         await self._async_fast_reoptimize()
 
     async def async_restore_vacation_mode(self) -> None:
@@ -2108,6 +2187,8 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             self.vacation_mode = True
             self.no_cooking_tonight = False
             self.away_today = False
+            self.home_all_day = False
+            self.home_all_day_until = None
             await self._async_fast_reoptimize()
 
     def set_show_tomorrow(self, enabled: bool) -> None:

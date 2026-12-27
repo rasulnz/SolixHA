@@ -72,6 +72,10 @@ DEFAULT_NO_COOKING_START_HOUR = 17
 DEFAULT_NO_COOKING_END_HOUR = 19
 DEFAULT_NO_COOKING_REDUCTION_W = 650.0  # 650 W x 2 h = 1.3 kWh evening cooking reduction
 DEFAULT_AWAY_SCALE_FACTOR = 0.45  # Scale forecasted load to 45% (floored at baseload) when away
+DEFAULT_HOME_ALL_DAY_START_HOUR = 8
+DEFAULT_HOME_ALL_DAY_END_HOUR = 22
+DEFAULT_HOME_ALL_DAY_SCALE_FACTOR = 2.0  # Scale daytime (08:00-22:00) load to 200% on busy days
+DEFAULT_HOME_ALL_DAY_EVENING_CUTOFF_HOUR = 18  # Toggling >= 18:00 covers Today & Tomorrow
 
 # Persistent Vacation Mode defaults (stays ON until manually cancelled)
 DEFAULT_VACATION_BASELOAD_W = 250.0  # Flat standby baseload (fridge, router, HA Pi, cameras)
@@ -173,6 +177,7 @@ CONF_NO_COOKING_START_HOUR = "no_cooking_start_hour"
 CONF_NO_COOKING_END_HOUR = "no_cooking_end_hour"
 CONF_NO_COOKING_REDUCTION_W = "no_cooking_reduction_w"
 CONF_AWAY_SCALE_FACTOR = "away_scale_factor"
+CONF_HOME_ALL_DAY_SCALE_FACTOR = "home_all_day_scale_factor"
 CONF_VACATION_BASELOAD_W = "vacation_baseload_w"
 CONF_VACATION_MIN_DISCHARGE_W = "vacation_min_discharge_w"
 CONF_COLD_DERATING_START_C = "cold_derating_start_c"

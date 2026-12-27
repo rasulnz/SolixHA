@@ -697,3 +697,50 @@ def test_day_boundary_soc_continuity_and_tomorrow_charging_spread() -> None:
         assert res.slots[i].soc_end_pct == pytest.approx(res.slots[i + 1].soc_start_pct, abs=1e-6)
     # Profitable overnight spread (0.14 -> 0.36 = €0.22/kWh) triggers Grid Charge on Tomorrow
     assert any(s.action == ACTION_CHARGE for s in res.slots[96:120])
+
+
+def test_home_all_day_modifier_increases_overnight_charging_soc() -> None:
+    """Enabling Home All Day boosts daytime demand so optimizer buffers higher overnight SoC."""
+    # 24h at 60-min resolution: cheap overnight (00:00-06:00 @ €0.15), expensive day (08:00-22:00 @ €0.35)
+    buy = [0.15] * 6 + [0.22] * 2 + [0.35] * 14 + [0.20] * 2
+    sell = [p - 0.05 for p in buy]
+    slots = _make_slots(buy, sell, dt_minutes=60)
+
+    # Baseline daytime load (300 W x 14h = 4.2 kWh -> ~55% overnight SoC on 7 kWh battery)
+    base_loads = [200.0] * 8 + [300.0] * 14 + [200.0] * 2
+    # Home All Day (2.0x daytime load during 08:00-22:00 -> 600 W x 14h = 8.4 kWh -> ~95-100% SoC)
+    boosted_loads = [200.0] * 8 + [600.0] * 14 + [200.0] * 2
+
+    bat = BatteryConfig(
+        capacity_kwh=7.0,
+        min_soc_pct=5.0,
+        max_soc_pct=100.0,
+        allow_grid_export=False,
+        degradation_cost_eur_kwh=0.025,
+    )
+    res_base = optimize_schedule(
+        OptimizationInput(
+            battery=bat,
+            initial_soc_pct=10.0,
+            slots=slots,
+            load_forecast_w=base_loads,
+            solar_forecast_w=[0.0] * 24,
+            terminal_price_eur_kwh=0.16,
+        )
+    )
+    res_home = optimize_schedule(
+        OptimizationInput(
+            battery=bat,
+            initial_soc_pct=10.0,
+            slots=slots,
+            load_forecast_w=boosted_loads,
+            solar_forecast_w=[0.0] * 24,
+            terminal_price_eur_kwh=0.16,
+        )
+    )
+
+    peak_soc_base = max(s.soc_end_pct for s in res_base.slots[:7])
+    peak_soc_home = max(s.soc_end_pct for s in res_home.slots[:7])
+    assert peak_soc_base < 75.0
+    assert peak_soc_home >= 90.0
+    assert peak_soc_home > peak_soc_base + 20.0
