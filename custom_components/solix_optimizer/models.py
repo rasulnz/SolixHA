@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from .const import (
@@ -316,6 +316,7 @@ class LoadModifier:
     min_load_w: float = 0.0  # Minimum baseload floor (W) when reducing load
     override_w: float | None = None  # If set, replaces forecast with flat wattage (e.g. Vacation)
     all_days: bool = False  # True for multi-day Vacation Mode; False for today-only toggles
+    active_until: date | None = None  # Inclusive local end date (e.g. tomorrow when toggled >= 18:00)
     pause_habit_learning: bool = True
 
 

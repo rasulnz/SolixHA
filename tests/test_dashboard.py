@@ -20,7 +20,9 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
         "show_tomorrow": "switch.attic_SolixFlow_battery_optimizer_show_tomorrow_s_plan",
         "no_cooking_tonight": "switch.attic_SolixFlow_battery_optimizer_no_cooking_tonight_takeout",
         "away_today": "switch.attic_SolixFlow_battery_optimizer_away_low_usage_today",
+        "home_all_day": "switch.attic_SolixFlow_battery_optimizer_home_all_day_high_load",
         "vacation_mode": "switch.attic_SolixFlow_battery_optimizer_vacation_mode_profit_arbitrage",
+        "reoptimize": "button.attic_SolixFlow_battery_optimizer_re_optimize_now",
         "savings_today": "sensor.attic_SolixFlow_battery_optimizer_savings_today",
         "savings_browser": "sensor.solixflow_savings_browser",
         "savings_browse_period": "select.solixflow_savings_browse_period",
@@ -72,7 +74,13 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     toggles_grid = toggles_stack["cards"][1]
     assert toggles_grid["type"] == "grid"
     assert toggles_grid["columns"] == 2
+    assert len(toggles_grid["cards"]) == 4
     assert all(c["type"] == "button" for c in toggles_grid["cards"])
+    assert any(c["entity"] == ent_map["home_all_day"] for c in toggles_grid["cards"])
+    reopt_btn = toggles_stack["cards"][2]
+    assert reopt_btn["type"] == "button"
+    assert reopt_btn["entity"] == ent_map["reoptimize"]
+    assert reopt_btn["tap_action"]["action"] == "call-service"
 
     savings_stack = view["sections"][0]["cards"][2]
     assert savings_stack["type"] == "vertical-stack"

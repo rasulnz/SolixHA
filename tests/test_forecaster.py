@@ -6,10 +6,17 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from custom_components.solix_optimizer.const import PV_COUPLING_AC, PV_COUPLING_DC_BATTERY
+from custom_components.solix_optimizer.const import (
+    DEFAULT_HOME_ALL_DAY_END_HOUR,
+    DEFAULT_HOME_ALL_DAY_SCALE_FACTOR,
+    DEFAULT_HOME_ALL_DAY_START_HOUR,
+    PV_COUPLING_AC,
+    PV_COUPLING_DC_BATTERY,
+)
 from custom_components.solix_optimizer.forecaster import (
     HabitForecaster,
     build_chart_history_slot,
+    compute_home_all_day_until,
     habit_window_to_alpha,
     reconstruct_gross_load,
 )
@@ -256,6 +263,124 @@ def test_forecast_interval_crossing_midnight_advances_weekday() -> None:
     assert 500.0 < pred < 700.0
 
 
+def test_home_all_day_daytime_scaling_smart_cutoff_and_pauses_learning() -> None:
+    """Home All Day scales 08:00-22:00 only, covers tomorrow if toggled >= 18:00, and pauses learning."""
+    from datetime import date, timezone
+
+    cet = timezone(timedelta(hours=1))
+    fc = HabitForecaster()
+
+    # Smart one-shot cutoff helper: < 18:00 -> today only; >= 18:00 -> today & tomorrow
+    day_morning = datetime(2026, 6, 1, 10, 0, tzinfo=cet)
+    day_evening = datetime(2026, 6, 1, 18, 0, tzinfo=cet)
+    assert compute_home_all_day_until(day_morning) == date(2026, 6, 1)
+    assert compute_home_all_day_until(day_evening) == date(2026, 6, 2)
+
+    # Train 5 weeks of 500 W daytime (12:00 CET) and 250 W overnight (03:00 CET)
+    base_mon_noon = datetime(2026, 5, 4, 12, 0, tzinfo=cet)
+    base_mon_night = datetime(2026, 5, 4, 3, 0, tzinfo=cet)
+    for w in range(5):
+        off = timedelta(days=7 * w)
+        fc.observe(base_mon_noon + off, 500.0)
+        fc.observe(base_mon_noon + off + timedelta(days=1), 500.0)
+        fc.observe(base_mon_night + off + timedelta(days=1), 250.0)
+
+    baseline_mon_noon = fc.predict_slot_baseline(datetime(2026, 6, 1, 12, 0, tzinfo=cet))
+    baseline_tue_noon = fc.predict_slot_baseline(datetime(2026, 6, 2, 12, 0, tzinfo=cet))
+    baseline_tue_night = fc.predict_slot_baseline(datetime(2026, 6, 2, 3, 0, tzinfo=cet))
+
+    # Case 1: Toggled in morning (10:00 CET) -> applies Today 08:00-22:00 only, NOT Tomorrow
+    mod_morning = LoadModifier(
+        name="home_all_day",
+        active=True,
+        start_hour=DEFAULT_HOME_ALL_DAY_START_HOUR,
+        end_hour=DEFAULT_HOME_ALL_DAY_END_HOUR,
+        scale_factor=DEFAULT_HOME_ALL_DAY_SCALE_FACTOR,
+        active_until=compute_home_all_day_until(day_morning),
+        pause_habit_learning=True,
+    )
+    # 11:00 UTC == 12:00 CET (inside 08:00-22:00 local)
+    today_noon_utc = datetime(2026, 6, 1, 11, 0, tzinfo=UTC)
+    tomorrow_noon_utc = datetime(2026, 6, 2, 11, 0, tzinfo=UTC)
+    assert fc.forecast_interval(
+        today_noon_utc,
+        today_noon_utc + timedelta(minutes=15),
+        now=day_morning,
+        active_modifiers=[mod_morning],
+    ) == pytest.approx(baseline_mon_noon * DEFAULT_HOME_ALL_DAY_SCALE_FACTOR, abs=1.0)
+    assert fc.forecast_interval(
+        tomorrow_noon_utc,
+        tomorrow_noon_utc + timedelta(minutes=15),
+        now=day_morning,
+        active_modifiers=[mod_morning],
+    ) == pytest.approx(baseline_tue_noon, abs=1.0)
+
+    # Case 2: Toggled in evening (20:30 CET) -> covers Today AND Tomorrow 08:00-22:00, NOT overnight or Day+2
+    now_evening = datetime(2026, 6, 1, 20, 30, tzinfo=cet)
+    mod_evening = LoadModifier(
+        name="home_all_day",
+        active=True,
+        start_hour=DEFAULT_HOME_ALL_DAY_START_HOUR,
+        end_hour=DEFAULT_HOME_ALL_DAY_END_HOUR,
+        scale_factor=DEFAULT_HOME_ALL_DAY_SCALE_FACTOR,
+        active_until=compute_home_all_day_until(now_evening),
+        pause_habit_learning=True,
+    )
+    # Overnight 03:00 CET (02:00 UTC) is outside 08:00-22:00 -> untouched
+    tomorrow_night_utc = datetime(2026, 6, 2, 2, 0, tzinfo=UTC)
+    assert fc.forecast_interval(
+        tomorrow_night_utc,
+        tomorrow_night_utc + timedelta(minutes=15),
+        now=now_evening,
+        active_modifiers=[mod_evening],
+    ) == pytest.approx(baseline_tue_night, abs=1.0)
+    # Tomorrow daytime 12:00 CET -> scaled by 2.0x
+    assert fc.forecast_interval(
+        tomorrow_noon_utc,
+        tomorrow_noon_utc + timedelta(minutes=15),
+        now=now_evening,
+        active_modifiers=[mod_evening],
+    ) == pytest.approx(baseline_tue_noon * DEFAULT_HOME_ALL_DAY_SCALE_FACTOR, abs=1.0)
+    # Day+2 daytime 12:00 CET -> untouched (> active_until)
+    day2_noon_utc = datetime(2026, 6, 3, 11, 0, tzinfo=UTC)
+    baseline_wed_noon = fc.predict_slot_baseline(datetime(2026, 6, 3, 12, 0, tzinfo=cet))
+    assert fc.forecast_interval(
+        day2_noon_utc,
+        day2_noon_utc + timedelta(minutes=15),
+        now=now_evening,
+        active_modifiers=[mod_evening],
+    ) == pytest.approx(baseline_wed_noon, abs=1.0)
+
+    # Habit learning paused during active daytime window, resumes overnight and after active_until
+    assert (
+        fc.observe(
+            datetime(2026, 6, 2, 12, 0, tzinfo=cet),
+            2400.0,
+            active_modifiers=[mod_evening],
+        )
+        is False
+    )
+    assert fc.predict_slot_baseline(datetime(2026, 6, 2, 12, 0, tzinfo=cet)) == pytest.approx(
+        baseline_tue_noon
+    )
+    assert (
+        fc.observe(
+            datetime(2026, 6, 2, 3, 0, tzinfo=cet),
+            260.0,
+            active_modifiers=[mod_evening],
+        )
+        is True
+    )
+    assert (
+        fc.observe(
+            datetime(2026, 6, 3, 12, 0, tzinfo=cet),
+            520.0,
+            active_modifiers=[mod_evening],
+        )
+        is True
+    )
+
+
 def test_retroactive_away_flag_excludes_full_day_and_is_reversible() -> None:
     """Flagging a past day as Away removes the full day's distortion from the rolling baseline."""
     fc = HabitForecaster(habit_window_weeks=4)
@@ -438,4 +563,3 @@ def test_load_dict_backward_compatible_with_legacy_payload() -> None:
     restored = HabitForecaster()
     restored.load_dict(legacy)
     assert restored.predict_slot_baseline(dt) == pytest.approx(1600.0)
-

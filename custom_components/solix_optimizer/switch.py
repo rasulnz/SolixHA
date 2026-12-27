@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
@@ -29,6 +30,7 @@ async def async_setup_entry(
             SolixAllowGridExportSwitch(coord, entry),
             SolixNoCookingTonightSwitch(coord, entry),
             SolixAwayTodaySwitch(coord, entry),
+            SolixHomeAllDaySwitch(coord, entry),
             SolixVacationModeSwitch(coord, entry),
             SolixShowTomorrowSwitch(coord, entry),
             SolixChartDayAwaySwitch(coord, entry),
@@ -141,6 +143,49 @@ class SolixAwayTodaySwitch(_BaseSolixSwitch):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.coordinator.async_set_away_today(False)
+
+
+class SolixHomeAllDaySwitch(_BaseSolixSwitch, RestoreEntity):
+    """Smart one-shot toggle: Home All Day / High Load (resets at midnight, or tomorrow midnight if enabled >= 18:00)."""
+
+    def __init__(self, coordinator: SolixOptimizerCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(
+            coordinator,
+            entry,
+            "home_all_day",
+            "Home All Day (High Load)",
+            "mdi:home-lightning-bolt-outline",
+        )
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last_state = await self.async_get_last_state()
+        if last_state is not None and last_state.state == STATE_ON:
+            raw_until = last_state.attributes.get("active_until")
+            active_until: date | None = None
+            if isinstance(raw_until, str):
+                try:
+                    active_until = date.fromisoformat(raw_until)
+                except ValueError:
+                    active_until = None
+            self.hass.async_create_task(
+                self.coordinator.async_restore_home_all_day(active_until)
+            )
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.home_all_day
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        until = self.coordinator.home_all_day_until
+        return {"active_until": until.isoformat() if until is not None else None}
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_home_all_day(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_home_all_day(False)
 
 
 class SolixVacationModeSwitch(_BaseSolixSwitch, RestoreEntity):
