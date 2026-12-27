@@ -254,3 +254,188 @@ def test_forecast_interval_crossing_midnight_advances_weekday() -> None:
     # 60-min slot spanning Mon 23:30 -> Tue 00:30 averages Mon 23:30/23:45 (200W) and Tue 00:00/00:15 (1000W)
     pred = fc.forecast_interval(mon + timedelta(days=35), mon + timedelta(days=35, hours=1))
     assert 500.0 < pred < 700.0
+
+
+def test_retroactive_away_flag_excludes_full_day_and_is_reversible() -> None:
+    """Flagging a past day as Away removes the full day's distortion from the rolling baseline."""
+    fc = HabitForecaster(habit_window_weeks=4)
+    base_mon = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)  # Monday
+
+    # 4 normal Mondays across morning, evening, and late night
+    for w in range(4):
+        day = base_mon + timedelta(days=7 * w)
+        fc.observe(day.replace(hour=10, minute=0), 750.0)
+        fc.observe(day.replace(hour=18, minute=0), 2000.0)
+        fc.observe(day.replace(hour=22, minute=0), 500.0)
+
+    baseline_morning = fc.predict_slot_baseline(base_mon.replace(hour=10, minute=0))
+    baseline_evening = fc.predict_slot_baseline(base_mon.replace(hour=18, minute=0))
+    baseline_night = fc.predict_slot_baseline(base_mon.replace(hour=22, minute=0))
+
+    # Week 5 Monday: user forgot to toggle Away Today -> low 120 W usage all day
+    away_mon = base_mon + timedelta(days=28)
+    fc.observe(away_mon.replace(hour=10, minute=0), 120.0)
+    fc.observe(away_mon.replace(hour=18, minute=0), 120.0)
+    fc.observe(away_mon.replace(hour=22, minute=0), 120.0)
+
+    # Without retroactive flag, baseline load estimates are dragged down across the entire day
+    distorted_morning = fc.predict_slot_baseline(base_mon.replace(hour=10, minute=0))
+    distorted_evening = fc.predict_slot_baseline(base_mon.replace(hour=18, minute=0))
+    distorted_night = fc.predict_slot_baseline(base_mon.replace(hour=22, minute=0))
+    assert distorted_morning < baseline_morning - 50.0
+    assert distorted_evening < baseline_evening - 150.0
+    assert distorted_night < baseline_night - 30.0
+
+    # Retroactively mark that past date as Away -> exact pre-outlier baseline restored everywhere
+    changed = fc.set_day_flags(away_mon.date(), away=True)
+    assert changed is True
+    assert fc.get_day_flags(away_mon.date()) == {"away": True, "no_cooking": False}
+    assert fc.predict_slot_baseline(base_mon.replace(hour=10, minute=0)) == pytest.approx(
+        baseline_morning
+    )
+    assert fc.predict_slot_baseline(base_mon.replace(hour=18, minute=0)) == pytest.approx(
+        baseline_evening
+    )
+    assert fc.predict_slot_baseline(base_mon.replace(hour=22, minute=0)) == pytest.approx(
+        baseline_night
+    )
+
+    # Unmarking Away cleanly re-includes the day's observations
+    assert fc.set_day_flags(away_mon.date(), away=False) is True
+    assert fc.get_day_flags(away_mon.date()) == {"away": False, "no_cooking": False}
+    assert fc.predict_slot_baseline(base_mon.replace(hour=18, minute=0)) == pytest.approx(
+        distorted_evening
+    )
+
+
+def test_retroactive_no_cooking_flag_excludes_only_evening_window() -> None:
+    """Flagging a past day as No Cooking excludes only the evening cooking window."""
+    fc = HabitForecaster(habit_window_weeks=4, no_cooking_start_hour=17, no_cooking_end_hour=19)
+    base_mon = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
+
+    # 4 normal Mondays
+    for w in range(4):
+        day = base_mon + timedelta(days=7 * w)
+        fc.observe(day.replace(hour=10, minute=0), 700.0)
+        fc.observe(day.replace(hour=17, minute=30), 2200.0)
+        fc.observe(day.replace(hour=18, minute=30), 2100.0)
+        fc.observe(day.replace(hour=21, minute=0), 600.0)
+
+    baseline_1730 = fc.predict_slot_baseline(base_mon.replace(hour=17, minute=30))
+    baseline_1830 = fc.predict_slot_baseline(base_mon.replace(hour=18, minute=30))
+
+    # Week 5 Monday: normal/busier daytime + night, but skipped cooking during 17:00-19:00
+    no_cook_mon = base_mon + timedelta(days=28)
+    fc.observe(no_cook_mon.replace(hour=10, minute=0), 1100.0)
+    fc.observe(no_cook_mon.replace(hour=17, minute=30), 250.0)
+    fc.observe(no_cook_mon.replace(hour=18, minute=30), 250.0)
+    fc.observe(no_cook_mon.replace(hour=21, minute=0), 900.0)
+
+    morning_with_day = fc.predict_slot_baseline(base_mon.replace(hour=10, minute=0))
+    night_with_day = fc.predict_slot_baseline(base_mon.replace(hour=21, minute=0))
+    assert fc.predict_slot_baseline(base_mon.replace(hour=17, minute=30)) < baseline_1730 - 150.0
+    assert fc.predict_slot_baseline(base_mon.replace(hour=18, minute=30)) < baseline_1830 - 150.0
+
+    # Retroactively flag No Cooking -> evening cooking window restored, daytime & night preserved
+    assert fc.set_day_flags(no_cook_mon.date(), no_cooking=True) is True
+    assert fc.predict_slot_baseline(base_mon.replace(hour=17, minute=30)) == pytest.approx(
+        baseline_1730
+    )
+    assert fc.predict_slot_baseline(base_mon.replace(hour=18, minute=30)) == pytest.approx(
+        baseline_1830
+    )
+    assert fc.predict_slot_baseline(base_mon.replace(hour=10, minute=0)) == pytest.approx(
+        morning_with_day
+    )
+    assert fc.predict_slot_baseline(base_mon.replace(hour=21, minute=0)) == pytest.approx(
+        night_with_day
+    )
+
+    # Updating cooking window to 18:00-20:00 immediately re-includes 17:30 while excluding 18:30
+    fc.set_no_cooking_window(18, 20)
+    assert fc.predict_slot_baseline(base_mon.replace(hour=17, minute=30)) < baseline_1730 - 150.0
+    assert fc.predict_slot_baseline(base_mon.replace(hour=18, minute=30)) == pytest.approx(
+        baseline_1830
+    )
+
+
+def test_retroactive_flags_persist_roundtrip_and_survive_pruning() -> None:
+    """Flags & recent days survive serialization round-trip and stay excluded when pruned."""
+    fc = HabitForecaster(habit_window_weeks=4, no_cooking_start_hour=17, no_cooking_end_hour=19)
+    base_mon = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
+
+    for w in range(3):
+        day = base_mon + timedelta(days=7 * w)
+        fc.observe(day.replace(hour=10, minute=0), 800.0)
+        fc.observe(day.replace(hour=18, minute=0), 2000.0)
+
+    baseline_10 = fc.predict_slot_baseline(base_mon.replace(hour=10, minute=0))
+    baseline_18 = fc.predict_slot_baseline(base_mon.replace(hour=18, minute=0))
+
+    # Recent outlier Monday (away) and Tuesday (no cooking)
+    mon_out = base_mon + timedelta(days=21)
+    tue_out = mon_out + timedelta(days=1)
+    fc.observe(mon_out.replace(hour=10, minute=0), 100.0)
+    fc.observe(mon_out.replace(hour=18, minute=0), 100.0)
+    fc.observe(tue_out.replace(hour=10, minute=0), 900.0)
+    fc.observe(tue_out.replace(hour=18, minute=0), 200.0)
+
+    fc.set_day_flags(mon_out.date(), away=True)
+    fc.set_day_flags(tue_out.date(), no_cooking=True)
+
+    # Round-trip serialization preserves flags, recent observations, and baseline
+    restored = HabitForecaster(
+        habit_window_weeks=4, no_cooking_start_hour=17, no_cooking_end_hour=19
+    )
+    restored.load_dict(fc.to_dict())
+    assert restored.get_day_flags(mon_out.date()) == {"away": True, "no_cooking": False}
+    assert restored.get_day_flags(tue_out.date()) == {"away": False, "no_cooking": True}
+    assert restored.predict_slot_baseline(mon_out.replace(hour=18, minute=0)) == pytest.approx(
+        baseline_18
+    )
+    mon_10_before_prune = restored.predict_slot_baseline(mon_out.replace(hour=10, minute=0))
+
+    # Advance >7 days and prune -> excluded outliers must NEVER enter permanent base EWMA
+    pruned = restored.prune_recent_days(tue_out.date() + timedelta(days=8))
+    assert pruned is True
+    assert restored.predict_slot_baseline(mon_out.replace(hour=10, minute=0)) == pytest.approx(
+        mon_10_before_prune
+    )
+    assert restored.predict_slot_baseline(mon_out.replace(hour=18, minute=0)) == pytest.approx(
+        baseline_18
+    )
+    assert restored.predict_slot_baseline(mon_out.replace(hour=10, minute=0)) > baseline_10
+
+
+def test_retroactive_flag_works_on_backfilled_past_7_days() -> None:
+    """Past days seeded by Recorder backfill within 7 days can be retroactively flagged."""
+    fc = HabitForecaster(habit_window_weeks=4)
+    start_mon = datetime(2026, 6, 1, 18, 0, tzinfo=UTC)
+    samples: list[tuple[datetime, float]] = []
+    # 3 normal Mondays at 2000 W + 4th (recent) Monday at 100 W
+    for w in range(3):
+        samples.append((start_mon + timedelta(days=7 * w), 2000.0))
+    recent_mon = start_mon + timedelta(days=21)
+    samples.append((recent_mon, 100.0))
+
+    assert fc.seed_from_backfill(samples) == 4
+    distorted = fc.predict_slot_baseline(recent_mon)
+    assert distorted < 1800.0
+
+    assert fc.set_day_flags(recent_mon.date(), away=True) is True
+    assert fc.predict_slot_baseline(recent_mon) == pytest.approx(2000.0, abs=1.0)
+
+
+def test_load_dict_backward_compatible_with_legacy_payload() -> None:
+    """Legacy persisted payloads without base_dow/recent_days/day_flags load cleanly."""
+    fc = HabitForecaster()
+    dt = datetime(2026, 6, 8, 18, 0, tzinfo=UTC)
+    fc.observe(dt, 1600.0)
+    legacy = fc.to_dict()
+    for key in ("base_dow", "base_weekday_prior", "base_weekend_prior", "recent_days", "day_flags"):
+        legacy.pop(key, None)
+
+    restored = HabitForecaster()
+    restored.load_dict(legacy)
+    assert restored.predict_slot_baseline(dt) == pytest.approx(1600.0)
+

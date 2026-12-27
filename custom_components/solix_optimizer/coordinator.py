@@ -224,7 +224,13 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self.forecaster = HabitForecaster(
             habit_window_weeks=int(
                 self._cfg.get(CONF_HABIT_WINDOW_WEEKS, DEFAULT_HABIT_WINDOW_WEEKS)
-            )
+            ),
+            no_cooking_start_hour=int(
+                self._cfg.get(CONF_NO_COOKING_START_HOUR, DEFAULT_NO_COOKING_START_HOUR)
+            ),
+            no_cooking_end_hour=int(
+                self._cfg.get(CONF_NO_COOKING_END_HOUR, DEFAULT_NO_COOKING_END_HOUR)
+            ),
         )
         self.savings = SavingsTracker()
         self.battery = self._build_battery_config()
@@ -262,6 +268,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self._bucket_start: datetime | None = None
         self._bucket_samples: list[LoadBreakdown] = []
         self._chart_history: dict[str, dict[str, dict[str, Any]]] = {}
+        self._chart_day_flags: dict[str, dict[str, bool]] = {}
         self._chart_history_dirty: bool = False
         self._chart_history_backfilled: bool = False
         self._startup_backfill_scheduled: bool = False
@@ -618,7 +625,21 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 stale.append(day_str)
         for k in stale:
             del self._chart_history[k]
-        return bool(stale)
+
+        stale_flags = []
+        for day_str in self._chart_day_flags:
+            try:
+                d = date.fromisoformat(day_str)
+            except ValueError:
+                stale_flags.append(day_str)
+                continue
+            if d < cutoff or d > today:
+                stale_flags.append(day_str)
+        for k in stale_flags:
+            del self._chart_day_flags[k]
+
+        pruned_fc = self.forecaster.prune_recent_days(today)
+        return bool(stale or stale_flags or pruned_fc)
 
     def _export_chart_history_dict(self) -> dict[str, Any]:
         return {
@@ -626,6 +647,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 CHART_HISTORY_BACKFILL_VERSION if self._chart_history_backfilled else 0
             ),
             "days": self._chart_history,
+            "day_flags": self._chart_day_flags,
         }
 
     def _load_chart_history_dict(self, data: dict[str, Any], today: date) -> None:
@@ -643,6 +665,25 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                     str(k): v for k, v in slots_map.items() if isinstance(v, dict)
                 }
         self._chart_history = parsed
+
+        parsed_flags: dict[str, dict[str, bool]] = {}
+        raw_flags = data.get("day_flags", {}) if isinstance(data, dict) else {}
+        if isinstance(raw_flags, dict):
+            for day_str, flag_map in raw_flags.items():
+                try:
+                    date.fromisoformat(str(day_str))
+                except ValueError:
+                    continue
+                if isinstance(flag_map, dict):
+                    away_v = bool(flag_map.get("away", False))
+                    no_cook_v = bool(flag_map.get("no_cooking", False))
+                    if away_v or no_cook_v:
+                        parsed_flags[str(day_str)] = {
+                            "away": away_v,
+                            "no_cooking": no_cook_v,
+                        }
+        self._chart_day_flags = parsed_flags
+
         self._prune_chart_history(today)
         try:
             stored_ver = int(data.get("backfill_version", 0))
@@ -650,6 +691,139 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             stored_ver = 0
         self._chart_history_backfilled = stored_ver >= CHART_HISTORY_BACKFILL_VERSION
         self._chart_history_dirty = False
+
+    def _sync_day_flags_from_stores(self, today: date) -> None:
+        """Reconcile persisted per-date flags between history storage and HabitForecaster."""
+        cutoff = today - timedelta(days=CHART_HISTORY_RETENTION_DAYS)
+        merged: dict[str, dict[str, bool]] = {}
+        for source in (self.forecaster.get_all_day_flags(), self._chart_day_flags):
+            for day_str, flag_map in source.items():
+                try:
+                    d = date.fromisoformat(day_str)
+                except ValueError:
+                    continue
+                if d < cutoff or d > today:
+                    continue
+                prev = merged.get(day_str, {"away": False, "no_cooking": False})
+                away_v = prev["away"] or bool(flag_map.get("away", False))
+                no_cook_v = prev["no_cooking"] or bool(flag_map.get("no_cooking", False))
+                if away_v or no_cook_v:
+                    merged[day_str] = {"away": away_v, "no_cooking": no_cook_v}
+
+        self._chart_day_flags = merged
+        for day_str, flag_map in merged.items():
+            self.forecaster.set_day_flags(
+                day_str,
+                away=flag_map["away"],
+                no_cooking=flag_map["no_cooking"],
+            )
+        self.forecaster.mark_saved()
+        self._chart_history_dirty = False
+
+    def selected_past_chart_date(self, ref_date: date | None = None) -> date | None:
+        """Return the local calendar date currently viewed in the chart if date < today."""
+        if self.chart_day_offset >= 0:
+            return None
+        today = ref_date or dt_util.as_local(dt_util.now()).date()
+        return today + timedelta(days=self.chart_day_offset)
+
+    def get_day_flags(self, target_date: date | str) -> dict[str, bool]:
+        """Return persisted {'away': bool, 'no_cooking': bool} flags for a calendar date."""
+        key = target_date.isoformat() if isinstance(target_date, date) else str(target_date)
+        raw = self._chart_day_flags.get(key)
+        if raw is not None:
+            return {
+                "away": bool(raw.get("away", False)),
+                "no_cooking": bool(raw.get("no_cooking", False)),
+            }
+        return self.forecaster.get_day_flags(key)
+
+    def get_selected_past_day_flag(self, flag: str) -> bool:
+        """Return whether the currently selected past chart day has `flag` enabled."""
+        target = self.selected_past_chart_date()
+        if target is None:
+            return False
+        return bool(self.get_day_flags(target).get(flag, False))
+
+    async def async_set_past_day_flag(
+        self,
+        target_date: date | str,
+        *,
+        away: bool | None = None,
+        no_cooking: bool | None = None,
+    ) -> bool:
+        """Retroactively toggle 'away' / 'no_cooking' for a past day and refresh optimizer."""
+        day_obj = (
+            target_date
+            if isinstance(target_date, date)
+            else date.fromisoformat(str(target_date))
+        )
+        today = dt_util.as_local(dt_util.now()).date()
+        oldest_allowed = today - timedelta(days=CHART_HISTORY_RETENTION_DAYS)
+        if day_obj >= today or day_obj < oldest_allowed:
+            _LOGGER.debug(
+                "Ignoring retroactive day flag for %s (allowed range: %s .. %s)",
+                day_obj.isoformat(),
+                oldest_allowed.isoformat(),
+                (today - timedelta(days=1)).isoformat(),
+            )
+            return False
+
+        day_str = day_obj.isoformat()
+        cur = self.get_day_flags(day_str)
+        new_away = cur["away"] if away is None else bool(away)
+        new_no_cooking = cur["no_cooking"] if no_cooking is None else bool(no_cooking)
+        if new_away == cur["away"] and new_no_cooking == cur["no_cooking"]:
+            return False
+
+        if new_away or new_no_cooking:
+            self._chart_day_flags[day_str] = {
+                "away": new_away,
+                "no_cooking": new_no_cooking,
+            }
+        else:
+            self._chart_day_flags.pop(day_str, None)
+
+        self.forecaster.set_day_flags(
+            day_str, away=new_away, no_cooking=new_no_cooking
+        )
+        self._chart_history_dirty = True
+        self._schedule_deferred_save()
+        self._notify_chart_day()
+        await self._async_fast_reoptimize()
+        return True
+
+    async def async_set_selected_past_day_flag(
+        self,
+        *,
+        away: bool | None = None,
+        no_cooking: bool | None = None,
+    ) -> bool:
+        """Toggle 'away' / 'no_cooking' on the past day currently selected in the chart."""
+        target = self.selected_past_chart_date()
+        if target is None:
+            return False
+        return await self.async_set_past_day_flag(
+            target, away=away, no_cooking=no_cooking
+        )
+
+    def _sync_today_day_flags(self) -> None:
+        """Mirror today's proactive Away / No Cooking switches into persisted daily flags."""
+        today_str = dt_util.as_local(dt_util.now()).date().isoformat()
+        new_away = bool(self.away_today)
+        new_no_cooking = bool(self.no_cooking_tonight)
+        if new_away or new_no_cooking:
+            self._chart_day_flags[today_str] = {
+                "away": new_away,
+                "no_cooking": new_no_cooking,
+            }
+        else:
+            self._chart_day_flags.pop(today_str, None)
+        if self.forecaster.set_day_flags(
+            today_str, away=new_away, no_cooking=new_no_cooking
+        ):
+            self._chart_history_dirty = True
+            self._schedule_deferred_save()
 
     def _schedule_startup_backfill(self) -> None:
         """Schedule non-blocking habit and/or 7-day chart history backfill once HA is ready."""
@@ -681,9 +855,11 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             except ValueError as err:
                 _LOGGER.warning("Ignoring corrupt savings store: %s", err)
 
+        today = dt_util.as_local(dt_util.now()).date()
         history_data = await self._history_store.async_load()
         if isinstance(history_data, dict):
-            self._load_chart_history_dict(history_data, dt_util.now().date())
+            self._load_chart_history_dict(history_data, today)
+        self._sync_day_flags_from_stores(today)
 
         # 60-second in-RAM telemetry sampler
         self._unsubs.append(
@@ -1881,6 +2057,11 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             payload = await self.hass.async_add_executor_job(read_backup_file, path_obj)
 
         stats = validate_and_restore_backup(payload, self.forecaster, self.savings)
+        today = dt_util.as_local(dt_util.now()).date()
+        self._chart_day_flags = self.forecaster.get_all_day_flags()
+        self._prune_chart_history(today)
+        self._chart_history_dirty = True
+        self._notify_chart_day()
         await self._async_flush_stores_now(force=True)
         await self.async_request_refresh()
         return stats
@@ -1903,6 +2084,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         if self.no_cooking_tonight:
             self.away_today = False
             self.vacation_mode = False
+        self._sync_today_day_flags()
         await self._async_fast_reoptimize()
 
     async def async_set_away_today(self, enabled: bool) -> None:
@@ -1910,6 +2092,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         if self.away_today:
             self.no_cooking_tonight = False
             self.vacation_mode = False
+        self._sync_today_day_flags()
         await self._async_fast_reoptimize()
 
     async def async_set_vacation_mode(self, enabled: bool) -> None:

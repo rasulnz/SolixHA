@@ -13,12 +13,15 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 from .const import (
+    CHART_HISTORY_RETENTION_DAYS,
     DEFAULT_FALLBACK_LOAD_W,
     DEFAULT_HABIT_WINDOW_WEEKS,
+    DEFAULT_NO_COOKING_END_HOUR,
+    DEFAULT_NO_COOKING_START_HOUR,
     DEFAULT_NOWCAST_TAU_HOURS,
     DEFAULT_NOWCAST_WEIGHT_0,
     DEFAULT_OUTLIER_SIGMA_K,
@@ -184,18 +187,23 @@ class _SlotStats:
         )
 
 
-def _modifier_applies_to_hour(mod: LoadModifier, hour: int) -> bool:
-    """Return True if a modifier's [start_hour, end_hour) window covers `hour`."""
-    if not mod.active:
-        return False
-    start = mod.start_hour % 24
-    end = mod.end_hour % 24
+def _hour_in_window(hour: int, start_hour: int, end_hour: int) -> bool:
+    """Return True if `hour` (0..23) falls within [start_hour, end_hour)."""
+    start = start_hour % 24
+    end = end_hour % 24
     if start == end:
-        return True  # Full 24-hour modifier (e.g., Away Today)
+        return True  # Full 24-hour window (e.g., Away Today)
     if start < end:
         return start <= hour < end
     # Wraps past midnight (e.g., 22:00 -> 02:00)
     return hour >= start or hour < end
+
+
+def _modifier_applies_to_hour(mod: LoadModifier, hour: int) -> bool:
+    """Return True if a modifier's [start_hour, end_hour) window covers `hour`."""
+    if not mod.active:
+        return False
+    return _hour_in_window(hour, mod.start_hour, mod.end_hour)
 
 
 class HabitForecaster:
@@ -207,6 +215,9 @@ class HabitForecaster:
         outlier_sigma_k: float = DEFAULT_OUTLIER_SIGMA_K,
         shrinkage_n0: float = DEFAULT_SHRINKAGE_N0,
         fallback_load_w: float = DEFAULT_FALLBACK_LOAD_W,
+        no_cooking_start_hour: int = DEFAULT_NO_COOKING_START_HOUR,
+        no_cooking_end_hour: int = DEFAULT_NO_COOKING_END_HOUR,
+        recent_days_retention: int = CHART_HISTORY_RETENTION_DAYS,
     ) -> None:
         self._window_weeks = max(
             MIN_HABIT_WINDOW_WEEKS, min(MAX_HABIT_WINDOW_WEEKS, int(habit_window_weeks))
@@ -215,8 +226,22 @@ class HabitForecaster:
         self._outlier_k = float(outlier_sigma_k)
         self._shrinkage_n0 = float(shrinkage_n0)
         self._fallback_load_w = float(fallback_load_w)
+        self._no_cooking_start_hour = int(no_cooking_start_hour) % 24
+        self._no_cooking_end_hour = int(no_cooking_end_hour) % 24
+        self._recent_days_retention = max(1, int(recent_days_retention))
 
-        # 7 individual days (0=Mon .. 6=Sun), each with 96 15-min slots
+        # Permanent base EWMA stats for history older than the retroactive editable window
+        self._base_dow: list[list[_SlotStats]] = [
+            [_SlotStats() for _ in range(SLOTS_PER_DAY_15M)] for _ in range(7)
+        ]
+        self._base_weekday_prior: list[_SlotStats] = [
+            _SlotStats() for _ in range(SLOTS_PER_DAY_15M)
+        ]
+        self._base_weekend_prior: list[_SlotStats] = [
+            _SlotStats() for _ in range(SLOTS_PER_DAY_15M)
+        ]
+
+        # Effective 7 individual days (0=Mon .. 6=Sun), each with 96 15-min slots
         self._dow: list[list[_SlotStats]] = [
             [_SlotStats() for _ in range(SLOTS_PER_DAY_15M)] for _ in range(7)
         ]
@@ -227,6 +252,13 @@ class HabitForecaster:
         self._weekend_prior: list[_SlotStats] = [
             _SlotStats() for _ in range(SLOTS_PER_DAY_15M)
         ]
+
+        # Raw 15-min gross load observations for recent days (today + past 7 days) so past
+        # days can be retroactively flagged/unflagged as Away or No Cooking without losing data.
+        self._recent_days: dict[str, dict[int, float]] = {}
+        # Per-date retroactive exclusion flags: {"YYYY-MM-DD": {"away": bool, "no_cooking": bool}}
+        self._day_flags: dict[str, dict[str, bool]] = {}
+
         self._bootstrapped: bool = False
         self._first_live_ts: float | None = None
         self._dirty: bool = False
@@ -275,18 +307,158 @@ class HabitForecaster:
         self._bootstrapped = True
         self._dirty = True
 
-    def _update_slot(self, slot_start: datetime, gross_load_w: float) -> None:
-        dow = slot_start.weekday()
-        idx = slot_index_15m(slot_start)
-        val = max(0.0, float(gross_load_w))
+    def set_no_cooking_window(self, start_hour: int, end_hour: int) -> None:
+        """Update the evening cooking window [start_hour, end_hour) for No Cooking flags."""
+        new_start = int(start_hour) % 24
+        new_end = int(end_hour) % 24
+        if new_start != self._no_cooking_start_hour or new_end != self._no_cooking_end_hour:
+            self._no_cooking_start_hour = new_start
+            self._no_cooking_end_hour = new_end
+            if any(f.get("no_cooking") for f in self._day_flags.values()):
+                self._rebuild_from_base()
 
-        self._dow[dow][idx].update(val, self._alpha, self._outlier_k)
+    def get_day_flags(self, day: date | str) -> dict[str, bool]:
+        """Return {'away': bool, 'no_cooking': bool} for the given date."""
+        key = day.isoformat() if isinstance(day, date) else str(day)
+        raw = self._day_flags.get(key)
+        return {
+            "away": bool(raw.get("away", False)) if raw else False,
+            "no_cooking": bool(raw.get("no_cooking", False)) if raw else False,
+        }
+
+    def get_all_day_flags(self) -> dict[str, dict[str, bool]]:
+        """Return a normalized copy of all active per-date flags."""
+        return {
+            d: {
+                "away": bool(f.get("away", False)),
+                "no_cooking": bool(f.get("no_cooking", False)),
+            }
+            for d, f in sorted(self._day_flags.items())
+            if f.get("away") or f.get("no_cooking")
+        }
+
+    def set_day_flags(
+        self,
+        day: date | str,
+        *,
+        away: bool | None = None,
+        no_cooking: bool | None = None,
+    ) -> bool:
+        """Retroactively set/clear 'away' and/or 'no_cooking' for a date and rebuild baseline."""
+        key = day.isoformat() if isinstance(day, date) else str(day)
+        date.fromisoformat(key)
+
+        cur = self.get_day_flags(key)
+        new_away = cur["away"] if away is None else bool(away)
+        new_no_cooking = cur["no_cooking"] if no_cooking is None else bool(no_cooking)
+        if new_away == cur["away"] and new_no_cooking == cur["no_cooking"]:
+            return False
+
+        if new_away or new_no_cooking:
+            self._day_flags[key] = {"away": new_away, "no_cooking": new_no_cooking}
+        else:
+            self._day_flags.pop(key, None)
+
+        self._rebuild_from_base()
+        self._dirty = True
+        return True
+
+    def _is_slot_excluded_by_flags(self, date_str: str, slot_idx: int) -> bool:
+        flags = self._day_flags.get(date_str)
+        if not flags:
+            return False
+        if flags.get("away"):
+            return True
+        if flags.get("no_cooking"):
+            hour = slot_idx // 4
+            return _hour_in_window(
+                hour, self._no_cooking_start_hour, self._no_cooking_end_hour
+            )
+        return False
+
+    def _apply_slot_to(
+        self,
+        dow_stats: list[list[_SlotStats]],
+        wk_prior: list[_SlotStats],
+        we_prior: list[_SlotStats],
+        dow: int,
+        idx: int,
+        gross_load_w: float,
+    ) -> None:
+        val = max(0.0, float(gross_load_w))
+        dow_stats[dow][idx].update(val, self._alpha, self._outlier_k)
         # Pooled prior updates slightly slower (more samples per week)
         prior_alpha = self._alpha * 0.5
         if dow < 5:
-            self._weekday_prior[idx].update(val, prior_alpha, self._outlier_k)
+            wk_prior[idx].update(val, prior_alpha, self._outlier_k)
         else:
-            self._weekend_prior[idx].update(val, prior_alpha, self._outlier_k)
+            we_prior[idx].update(val, prior_alpha, self._outlier_k)
+
+    def _rebuild_from_base(self) -> None:
+        """Recompute active EWMA stats from permanent base + non-excluded recent days."""
+        self._dow = [
+            [_SlotStats(s.mean_w, s.var_w2, s.count) for s in day]
+            for day in self._base_dow
+        ]
+        self._weekday_prior = [
+            _SlotStats(s.mean_w, s.var_w2, s.count) for s in self._base_weekday_prior
+        ]
+        self._weekend_prior = [
+            _SlotStats(s.mean_w, s.var_w2, s.count) for s in self._base_weekend_prior
+        ]
+        for date_str in sorted(self._recent_days.keys()):
+            try:
+                dow = date.fromisoformat(date_str).weekday()
+            except ValueError:
+                continue
+            slots = self._recent_days[date_str]
+            for idx in sorted(slots.keys()):
+                if self._is_slot_excluded_by_flags(date_str, idx):
+                    continue
+                self._apply_slot_to(
+                    self._dow,
+                    self._weekday_prior,
+                    self._weekend_prior,
+                    dow,
+                    idx,
+                    slots[idx],
+                )
+
+    def prune_recent_days(self, ref_date: date) -> bool:
+        """Fold days older than retention into base EWMA (respecting flags) and prune them."""
+        cutoff_str = (ref_date - timedelta(days=self._recent_days_retention)).isoformat()
+        aged_days = sorted(d for d in self._recent_days if d < cutoff_str)
+        stale_flag_days = [
+            d for d in self._day_flags if d < cutoff_str and d not in self._recent_days
+        ]
+        if not aged_days and not stale_flag_days:
+            return False
+
+        for d_str in aged_days:
+            slots = self._recent_days.pop(d_str)
+            try:
+                dow = date.fromisoformat(d_str).weekday()
+            except ValueError:
+                self._day_flags.pop(d_str, None)
+                continue
+            for idx in sorted(slots.keys()):
+                if self._is_slot_excluded_by_flags(d_str, idx):
+                    continue
+                self._apply_slot_to(
+                    self._base_dow,
+                    self._base_weekday_prior,
+                    self._base_weekend_prior,
+                    dow,
+                    idx,
+                    slots[idx],
+                )
+            self._day_flags.pop(d_str, None)
+
+        for d_str in stale_flag_days:
+            self._day_flags.pop(d_str, None)
+
+        self._dirty = True
+        return True
 
     def observe(
         self,
@@ -305,13 +477,59 @@ class HabitForecaster:
                 if mod.pause_habit_learning and _modifier_applies_to_hour(mod, slot_start.hour):
                     return False
 
-        self._update_slot(slot_start, gross_load_w)
+        dow = slot_start.weekday()
+        idx = slot_index_15m(slot_start)
+        val = max(0.0, float(gross_load_w))
+        slot_date = slot_start.date()
+        date_str = slot_date.isoformat()
+
+        max_recent_str = max(self._recent_days.keys()) if self._recent_days else None
+        latest_date = slot_date
+        if max_recent_str is not None:
+            max_recent_date = date.fromisoformat(max_recent_str)
+            if max_recent_date > latest_date:
+                latest_date = max_recent_date
+
+        cutoff = latest_date - timedelta(days=self._recent_days_retention)
+        excluded = self._is_slot_excluded_by_flags(date_str, idx)
+
+        if slot_date < cutoff:
+            if not excluded:
+                self._apply_slot_to(
+                    self._base_dow,
+                    self._base_weekday_prior,
+                    self._base_weekend_prior,
+                    dow,
+                    idx,
+                    val,
+                )
+                self._rebuild_from_base()
+        else:
+            existing_day = self._recent_days.get(date_str)
+            is_in_order = (max_recent_str is None or date_str >= max_recent_str) and (
+                existing_day is None or idx not in existing_day
+            )
+            self._recent_days.setdefault(date_str, {})[idx] = val
+            self.prune_recent_days(latest_date)
+            if is_in_order:
+                if not excluded:
+                    self._apply_slot_to(
+                        self._dow,
+                        self._weekday_prior,
+                        self._weekend_prior,
+                        dow,
+                        idx,
+                        val,
+                    )
+            else:
+                self._rebuild_from_base()
+
         ts = slot_start.timestamp()
         if self._first_live_ts is None or ts < self._first_live_ts:
             self._first_live_ts = ts
 
         self._dirty = True
-        return True
+        return not excluded
 
     def seed_from_backfill(
         self,
@@ -328,6 +546,8 @@ class HabitForecaster:
         - Skips any (day_of_week, 15-min slot) that already had observations before this
           backfill call, making repeated backfill invocations strictly idempotent and
           protecting existing live slots from dilution by older history.
+        - Retains the most recent 7 days in `_recent_days` so newly backfilled past days
+          can immediately be retroactively flagged as Away or No Cooking.
         - Marks `bootstrapped = True` only when at least one historical slot was seeded.
         """
         existing_slots: set[tuple[int, int]] = {
@@ -347,6 +567,19 @@ class HabitForecaster:
 
         ordered.sort(key=lambda item: item[0])
 
+        latest_date: date | None = (
+            date.fromisoformat(max(self._recent_days.keys())) if self._recent_days else None
+        )
+        if ordered:
+            max_ordered_date = ordered[-1][1].date()
+            if latest_date is None or max_ordered_date > latest_date:
+                latest_date = max_ordered_date
+        cutoff_str = (
+            (latest_date - timedelta(days=self._recent_days_retention)).isoformat()
+            if latest_date is not None
+            else ""
+        )
+
         seen_epochs: set[int] = set()
         inserted = 0
         for slot_epoch, slot_dt, val in ordered:
@@ -357,10 +590,25 @@ class HabitForecaster:
             if (dow, idx) in existing_slots:
                 continue
             seen_epochs.add(slot_epoch)
-            self._update_slot(slot_dt, val)
+            date_str = slot_dt.date().isoformat()
+            if date_str < cutoff_str:
+                if not self._is_slot_excluded_by_flags(date_str, idx):
+                    self._apply_slot_to(
+                        self._base_dow,
+                        self._base_weekday_prior,
+                        self._base_weekend_prior,
+                        dow,
+                        idx,
+                        val,
+                    )
+            else:
+                self._recent_days.setdefault(date_str, {})[idx] = val
             inserted += 1
 
         if inserted > 0:
+            if latest_date is not None:
+                self.prune_recent_days(latest_date)
+            self._rebuild_from_base()
             if mark_bootstrapped:
                 self._bootstrapped = True
             self._dirty = True
@@ -468,6 +716,15 @@ class HabitForecaster:
             "dow": [[s.to_list() for s in day] for day in self._dow],
             "weekday_prior": [s.to_list() for s in self._weekday_prior],
             "weekend_prior": [s.to_list() for s in self._weekend_prior],
+            "base_dow": [[s.to_list() for s in day] for day in self._base_dow],
+            "base_weekday_prior": [s.to_list() for s in self._base_weekday_prior],
+            "base_weekend_prior": [s.to_list() for s in self._base_weekend_prior],
+            "recent_days": {
+                d: {str(idx): round(val, 2) for idx, val in sorted(slots.items())}
+                for d, slots in sorted(self._recent_days.items())
+                if slots
+            },
+            "day_flags": self.get_all_day_flags(),
         }
         if self._first_live_ts is not None:
             payload["first_live_ts"] = self._first_live_ts
@@ -509,6 +766,86 @@ class HabitForecaster:
         self._first_live_ts = float(raw_first_live) if raw_first_live is not None else None
         if "window_weeks" in data:
             self.habit_window_weeks = int(data["window_weeks"])
+
+        # Parse optional per-date retroactive flags
+        parsed_flags: dict[str, dict[str, bool]] = {}
+        raw_flags = data.get("day_flags")
+        if isinstance(raw_flags, dict):
+            for day_str, flag_map in raw_flags.items():
+                try:
+                    date.fromisoformat(str(day_str))
+                except ValueError:
+                    continue
+                if isinstance(flag_map, dict):
+                    away_v = bool(flag_map.get("away", False))
+                    no_cook_v = bool(flag_map.get("no_cooking", False))
+                    if away_v or no_cook_v:
+                        parsed_flags[str(day_str)] = {
+                            "away": away_v,
+                            "no_cooking": no_cook_v,
+                        }
+        self._day_flags = parsed_flags
+
+        # Parse optional base EWMA + recent daily log (backward-compatible with legacy payloads)
+        base_dow_raw = data.get("base_dow")
+        has_valid_base = (
+            isinstance(base_dow_raw, list)
+            and len(base_dow_raw) == 7
+            and all(
+                isinstance(d, list) and len(d) == SLOTS_PER_DAY_15M for d in base_dow_raw
+            )
+        )
+        if has_valid_base:
+            self._base_dow = [
+                [_SlotStats.from_list(item) for item in day_raw] for day_raw in base_dow_raw
+            ]
+            base_wk_raw = data.get("base_weekday_prior")
+            base_we_raw = data.get("base_weekend_prior")
+            self._base_weekday_prior = (
+                [_SlotStats.from_list(item) for item in base_wk_raw]
+                if isinstance(base_wk_raw, list) and len(base_wk_raw) == SLOTS_PER_DAY_15M
+                else [_SlotStats() for _ in range(SLOTS_PER_DAY_15M)]
+            )
+            self._base_weekend_prior = (
+                [_SlotStats.from_list(item) for item in base_we_raw]
+                if isinstance(base_we_raw, list) and len(base_we_raw) == SLOTS_PER_DAY_15M
+                else [_SlotStats() for _ in range(SLOTS_PER_DAY_15M)]
+            )
+            parsed_recent: dict[str, dict[int, float]] = {}
+            raw_recent = data.get("recent_days")
+            if isinstance(raw_recent, dict):
+                for day_str, slot_map in raw_recent.items():
+                    try:
+                        date.fromisoformat(str(day_str))
+                    except ValueError:
+                        continue
+                    if not isinstance(slot_map, dict):
+                        continue
+                    day_slots: dict[int, float] = {}
+                    for k_raw, v_raw in slot_map.items():
+                        try:
+                            idx = int(k_raw)
+                            val = float(v_raw)
+                        except (TypeError, ValueError):
+                            continue
+                        if 0 <= idx < SLOTS_PER_DAY_15M and math.isfinite(val):
+                            day_slots[idx] = max(0.0, val)
+                    if day_slots:
+                        parsed_recent[str(day_str)] = day_slots
+            self._recent_days = parsed_recent
+            self._rebuild_from_base()
+        else:
+            self._base_dow = [
+                [_SlotStats(s.mean_w, s.var_w2, s.count) for s in day] for day in self._dow
+            ]
+            self._base_weekday_prior = [
+                _SlotStats(s.mean_w, s.var_w2, s.count) for s in self._weekday_prior
+            ]
+            self._base_weekend_prior = [
+                _SlotStats(s.mean_w, s.var_w2, s.count) for s in self._weekend_prior
+            ]
+            self._recent_days = {}
+
         self._dirty = False
 
 
