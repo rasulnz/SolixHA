@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
-from custom_components.solix_optimizer.dashboard import build_dashboard_config
+from custom_components.solix_optimizer.dashboard import (
+    DASHBOARD_ICON,
+    DASHBOARD_TABS,
+    DASHBOARD_TITLE,
+    DashboardContext,
+    DashboardTab,
+    _build_mode_banners,
+    build_dashboard_config,
+)
 
 
 def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
@@ -122,3 +130,95 @@ def test_dashboard_config_with_7day_chart_browser() -> None:
     assert all(s["show"]["in_header"] is True for s in day_conds[2]["card"]["cards"][0]["series"])
     assert day_conds[8]["conditions"][0]["state"] == "7 days ago"
     assert day_conds[8]["card"]["cards"][0]["span"]["offset"] == "-7d"
+
+
+def test_default_tab_registry_contains_primary_battery_plan_tab() -> None:
+    """Default DASHBOARD_TABS exposes the primary Battery Plan tab with unique paths."""
+    assert len(DASHBOARD_TABS) == 1
+    first_tab = DASHBOARD_TABS[0]
+    assert first_tab.path == "plan"
+    assert first_tab.title == "Battery Plan"
+    assert first_tab.icon == DASHBOARD_ICON
+    assert first_tab.view_type == "sections"
+    assert first_tab.max_columns == 3
+    assert len({tab.path for tab in DASHBOARD_TABS}) == len(DASHBOARD_TABS)
+
+    cfg = build_dashboard_config({"action": "sensor.solix_action"})
+    assert cfg["title"] == DASHBOARD_TITLE
+    assert len(cfg["views"]) == len(DASHBOARD_TABS)
+    view = cfg["views"][0]
+    assert view["title"] == "Battery Plan"
+    assert view["path"] == "plan"
+    assert view["icon"] == DASHBOARD_ICON
+    assert view["type"] == "sections"
+    assert view["max_columns"] == 3
+
+
+def test_multi_tab_dashboard_renders_additional_views_with_shared_context() -> None:
+    """Adding new DashboardTab entries produces multiple native Lovelace views in order."""
+    ent_map = {
+        "action": "sensor.solix_action",
+        "shadow_mode": "switch.solix_shadow_mode",
+    }
+
+    def _build_diagnostics_sections(ctx: DashboardContext) -> list[dict[str, object]]:
+        return [
+            {
+                "type": "grid",
+                "column_span": 2,
+                "cards": [
+                    *_build_mode_banners(ctx),
+                    {
+                        "type": "markdown",
+                        "title": "Axis Limit",
+                        "content": f"{ctx.axis_limit} W",
+                    },
+                ],
+            }
+        ]
+
+    def _build_panel_cards(ctx: DashboardContext) -> list[dict[str, object]]:
+        return [{"type": "markdown", "content": ctx.entity("action", "fallback")}]
+
+    custom_tabs = (
+        *DASHBOARD_TABS,
+        DashboardTab(
+            path="diagnostics",
+            title="Diagnostics",
+            icon="mdi:chart-box-outline",
+            builder=_build_diagnostics_sections,
+            max_columns=2,
+        ),
+        DashboardTab(
+            path="raw",
+            title="Raw",
+            icon="mdi:code-json",
+            builder=_build_panel_cards,
+            view_type="panel",
+        ),
+    )
+
+    cfg = build_dashboard_config(
+        ent_map,
+        hard_max_power_w=7000.0,
+        use_apexcharts=True,
+        tabs=custom_tabs,
+    )
+
+    assert len(cfg["views"]) == 3
+    assert [v["path"] for v in cfg["views"]] == ["plan", "diagnostics", "raw"]
+    assert [v["title"] for v in cfg["views"]] == ["Battery Plan", "Diagnostics", "Raw"]
+
+    diag_view = cfg["views"][1]
+    assert diag_view["type"] == "sections"
+    assert diag_view["max_columns"] == 2
+    diag_cards = diag_view["sections"][0]["cards"]
+    assert diag_cards[0]["conditions"][0]["entity"] == ent_map["shadow_mode"]
+    assert diag_cards[2]["content"] == "8000 W"
+
+    panel_view = cfg["views"][2]
+    assert panel_view["type"] == "panel"
+    assert "sections" not in panel_view
+    assert "max_columns" not in panel_view
+    assert panel_view["cards"][0]["content"] == ent_map["action"]
+
