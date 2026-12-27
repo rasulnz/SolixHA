@@ -30,6 +30,7 @@ from .const import (
     SLOTS_PER_DAY_15M,
 )
 from .models import LoadBreakdown, LoadModifier
+from .price_adapter import TariffConfig, compute_effective_prices
 
 
 def habit_window_to_alpha(window_weeks: int) -> float:
@@ -551,7 +552,12 @@ class BackfillSensorConfig:
 
 
 def _unit_multiplier(unit: str | None) -> float:
-    return 1000.0 if (unit and str(unit).strip().lower() == "kw") else 1.0
+    clean = str(unit).strip().lower() if unit else ""
+    if clean == "kw":
+        return 1000.0
+    if clean == "mw":
+        return 1_000_000.0
+    return 1.0
 
 
 def _parse_timestamp(raw: Any) -> float | None:
@@ -569,7 +575,9 @@ def _parse_timestamp(raw: Any) -> float | None:
     return None
 
 
-def _parse_watts(raw_val: Any, unit: str | None) -> float | None:
+def _parse_sensor_value(
+    raw_val: Any, unit: str | None, kind: str = "power"
+) -> float | None:
     if raw_val is None:
         return None
     if isinstance(raw_val, str) and raw_val.strip().lower() in _INVALID_STATE_VALUES:
@@ -580,7 +588,53 @@ def _parse_watts(raw_val: Any, unit: str | None) -> float | None:
         return None
     if not math.isfinite(val):
         return None
+
+    if kind == "soc":
+        return max(0.0, min(100.0, val))
+    if kind == "price":
+        clean_unit = str(unit).strip().lower() if unit else ""
+        if "mwh" in clean_unit:
+            return val / 1000.0
+        if "ct" in clean_unit or "cent" in clean_unit or clean_unit.startswith("c/"):
+            return val / 100.0
+        if abs(val) > 5.0:
+            return val / 1000.0
+        return val
     return val * _unit_multiplier(unit)
+
+
+def _parse_watts(raw_val: Any, unit: str | None) -> float | None:
+    return _parse_sensor_value(raw_val, unit, kind="power")
+
+
+def entities_needing_state_history_fallback(
+    stat_ids: Iterable[str],
+    statistics: Mapping[str, Sequence[Mapping[str, Any]]],
+    coverage_start: datetime,
+    tolerance_seconds: float = 7200.0,
+) -> list[str]:
+    """Return entities with missing or incomplete Long-Term Statistics coverage.
+
+    Triggers bounded state-history fallback if an entity has no LTS rows at all
+    or if its earliest LTS timestamp starts more than `tolerance_seconds` after
+    `coverage_start` (e.g., LTS only started yesterday evening while raw Recorder
+    state history covers earlier days).
+    """
+    threshold = coverage_start.timestamp() + float(tolerance_seconds)
+    missing: list[str] = []
+    for ent_id in sorted(set(stat_ids)):
+        rows = statistics.get(ent_id)
+        if not rows:
+            missing.append(ent_id)
+            continue
+        earliest: float | None = None
+        for row in rows:
+            ts = _parse_timestamp(row.get("start"))
+            if ts is not None and (earliest is None or ts < earliest):
+                earliest = ts
+        if earliest is None or earliest > threshold:
+            missing.append(ent_id)
+    return missing
 
 
 def _accumulate_segment(
@@ -634,8 +688,10 @@ def bucket_statistics_to_15m(
     entity_units: Mapping[str, str | None],
     start_time: datetime,
     end_time: datetime,
+    *,
+    entity_kinds: Mapping[str, str] | None = None,
 ) -> dict[int, dict[str, float]]:
-    """Convert HA Recorder statistics rows (hourly or 5-min) into 15-minute slot means (W)."""
+    """Convert HA Recorder statistics rows (hourly or 5-min) into 15-minute slot means."""
     window_start = start_time.timestamp()
     window_end = end_time.timestamp()
     if window_end <= window_start:
@@ -644,10 +700,11 @@ def bucket_statistics_to_15m(
     weighted: dict[int, dict[str, list[float]]] = {}
     for ent_id, rows in statistics.items():
         unit = entity_units.get(ent_id)
+        kind = entity_kinds.get(ent_id, "power") if entity_kinds else "power"
         for row in rows:
-            val_w = _parse_watts(row.get("mean"), unit)
+            val = _parse_sensor_value(row.get("mean"), unit, kind=kind)
             start_ts = _parse_timestamp(row.get("start"))
-            if val_w is None or start_ts is None:
+            if val is None or start_ts is None:
                 continue
             end_ts = _parse_timestamp(row.get("end"))
             if end_ts is None or end_ts <= start_ts:
@@ -655,7 +712,7 @@ def bucket_statistics_to_15m(
             _accumulate_segment(
                 weighted,
                 ent_id,
-                val_w,
+                val,
                 start_ts,
                 end_ts,
                 window_start,
@@ -666,9 +723,9 @@ def bucket_statistics_to_15m(
 
 
 def _extract_state_event(
-    item: Any, fallback_unit: str | None
+    item: Any, fallback_unit: str | None, kind: str = "power"
 ) -> tuple[float, float | None] | None:
-    """Extract (timestamp, watts_or_None) from an HA State/LazyState object or dict."""
+    """Extract (timestamp, value_or_None) from an HA State/LazyState object or dict."""
     if isinstance(item, Mapping):
         raw_state = item.get("state") if "state" in item else item.get("s")
         raw_ts = (
@@ -696,7 +753,7 @@ def _extract_state_event(
     ts = _parse_timestamp(raw_ts)
     if ts is None:
         return None
-    return ts, _parse_watts(raw_state, unit)
+    return ts, _parse_sensor_value(raw_state, unit, kind=kind)
 
 
 def bucket_state_history_to_15m(
@@ -704,8 +761,10 @@ def bucket_state_history_to_15m(
     entity_units: Mapping[str, str | None],
     start_time: datetime,
     end_time: datetime,
+    *,
+    entity_kinds: Mapping[str, str] | None = None,
 ) -> dict[int, dict[str, float]]:
-    """Convert HA Recorder state history events into time-weighted 15-minute slot means (W)."""
+    """Convert HA Recorder state history events into time-weighted 15-minute slot means."""
     window_start = start_time.timestamp()
     window_end = end_time.timestamp()
     if window_end <= window_start:
@@ -714,17 +773,18 @@ def bucket_state_history_to_15m(
     weighted: dict[int, dict[str, list[float]]] = {}
     for ent_id, states in state_history.items():
         fallback_unit = entity_units.get(ent_id)
+        kind = entity_kinds.get(ent_id, "power") if entity_kinds else "power"
         events: list[tuple[float, float | None]] = []
         for item in states:
-            parsed = _extract_state_event(item, fallback_unit)
+            parsed = _extract_state_event(item, fallback_unit, kind=kind)
             if parsed is not None:
                 events.append(parsed)
         if not events:
             continue
 
         events.sort(key=lambda ev: ev[0])
-        for idx, (ev_ts, val_w) in enumerate(events):
-            if val_w is None:
+        for idx, (ev_ts, val) in enumerate(events):
+            if val is None:
                 continue
             next_ts = events[idx + 1][0] if idx + 1 < len(events) else window_end
             if next_ts <= ev_ts:
@@ -732,7 +792,7 @@ def bucket_state_history_to_15m(
             _accumulate_segment(
                 weighted,
                 ent_id,
-                val_w,
+                val,
                 ev_ts,
                 next_ts,
                 window_start,
@@ -834,3 +894,200 @@ def backfill_forecaster_from_recorder_data(
     if not samples:
         return 0
     return forecaster.seed_from_backfill(samples)
+
+
+@dataclass(frozen=True, slots=True)
+class ChartHistoryBackfillConfig:
+    """Sensor mapping, tariff rules, and fallbacks for 7-day chart history backfill."""
+
+    sensors: BackfillSensorConfig
+    battery_soc_entities: tuple[str, ...] = ()
+    price_buy_entity: str | None = None
+    price_sell_entity: str | None = None
+    tariff: TariffConfig = field(default_factory=TariffConfig)
+    fallback_soc_pct: float = 50.0
+    fallback_buy_price: float = 0.0
+    fallback_sell_price: float = 0.0
+    extra_entity_units: dict[str, str | None] = field(default_factory=dict)
+
+    @property
+    def entity_ids(self) -> set[str]:
+        return self.sensors.entity_ids | {
+            e
+            for e in (
+                *self.battery_soc_entities,
+                self.price_buy_entity,
+                self.price_sell_entity,
+            )
+            if e
+        }
+
+    @property
+    def entity_units(self) -> dict[str, str | None]:
+        units = dict(self.sensors.entity_units)
+        units.update(self.extra_entity_units)
+        return units
+
+    @property
+    def entity_kinds(self) -> dict[str, str]:
+        kinds: dict[str, str] = {ent: "power" for ent in self.sensors.entity_ids}
+        for ent in self.battery_soc_entities:
+            if ent:
+                kinds[ent] = "soc"
+        for ent in (self.price_buy_entity, self.price_sell_entity):
+            if ent:
+                kinds[ent] = "price"
+        return kinds
+
+
+def reconstruct_chart_history_slots(
+    config: ChartHistoryBackfillConfig,
+    start_time: datetime,
+    end_time: datetime,
+    *,
+    statistics: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    state_history: Mapping[str, Sequence[Any]] | None = None,
+    local_tz: tzinfo | None = None,
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Reconstruct 15-minute chart history slots grouped by local calendar day."""
+    units = config.entity_units
+    kinds = config.entity_kinds
+    merged: dict[int, dict[str, float]] = {}
+    if statistics:
+        merged = bucket_statistics_to_15m(
+            statistics, units, start_time, end_time, entity_kinds=kinds
+        )
+    if state_history:
+        hist_slots = bucket_state_history_to_15m(
+            state_history, units, start_time, end_time, entity_kinds=kinds
+        )
+        for slot_epoch, ent_map in hist_slots.items():
+            merged.setdefault(slot_epoch, {}).update(ent_map)
+
+    if not merged:
+        return {}
+
+    tz = local_tz or end_time.tzinfo or UTC
+    sensors = config.sensors
+    p1_net_ent = sensors.p1_net_entity
+    p1_imp_ent = sensors.p1_import_entity
+    p1_exp_ent = sensors.p1_export_entity
+    pv_ent = sensors.pv_entity
+    batt_signed_ents = sensors.battery_power_entities
+    batt_ch_ents = sensors.battery_charge_entities
+    batt_dis_ents = sensors.battery_discharge_entities
+    soc_ents = config.battery_soc_entities
+    price_buy_ent = config.price_buy_entity
+    price_sell_ent = config.price_sell_entity
+
+    by_day: dict[str, dict[str, dict[str, Any]]] = {}
+    for slot_epoch in sorted(merged.keys()):
+        row_map = merged[slot_epoch]
+        if p1_net_ent and p1_net_ent in row_map:
+            p1_net = row_map[p1_net_ent]
+        elif (p1_imp_ent and p1_imp_ent in row_map) or (
+            p1_exp_ent and p1_exp_ent in row_map
+        ):
+            p1_net = row_map.get(p1_imp_ent or "", 0.0) - row_map.get(p1_exp_ent or "", 0.0)
+        else:
+            continue
+
+        pv_w = row_map.get(pv_ent, 0.0) if pv_ent else 0.0
+        batt_signed = (
+            sum(row_map.get(e, 0.0) for e in batt_signed_ents)
+            if batt_signed_ents
+            else None
+        )
+        batt_ch = sum(row_map.get(e, 0.0) for e in batt_ch_ents)
+        batt_dis = sum(row_map.get(e, 0.0) for e in batt_dis_ents)
+        bd = reconstruct_gross_load(
+            p1_net_w=p1_net,
+            pv_w=pv_w,
+            battery_signed_w=batt_signed,
+            battery_charge_w=batt_ch,
+            battery_discharge_w=batt_dis,
+            invert_battery_sign=sensors.invert_battery_sign,
+            pv_coupling_mode=sensors.pv_coupling_mode,
+        )
+
+        soc_vals = [row_map[e] for e in soc_ents if e in row_map]
+        soc_pct = (sum(soc_vals) / len(soc_vals)) if soc_vals else config.fallback_soc_pct
+
+        raw_buy = row_map.get(price_buy_ent) if price_buy_ent else None
+        raw_sell = row_map.get(price_sell_ent) if price_sell_ent else None
+        if raw_buy is not None:
+            buy_p, sell_p = compute_effective_prices(raw_buy, raw_sell, config.tariff)
+        else:
+            buy_p, sell_p = config.fallback_buy_price, config.fallback_sell_price
+
+        slot_dt = datetime.fromtimestamp(slot_epoch, tz=UTC).astimezone(tz)
+        day_str = slot_dt.date().isoformat()
+        key = slot_dt.isoformat()
+        slot_dict = build_chart_history_slot(
+            slot_start_iso=key,
+            breakdown=bd,
+            soc_pct=soc_pct,
+            buy_price=buy_p,
+            sell_price=sell_p,
+        )
+        slot_dict["source"] = "backfill"
+        by_day.setdefault(day_str, {})[key] = slot_dict
+
+    return by_day
+
+
+def _is_protected_live_chart_slot(slot: Mapping[str, Any] | None) -> bool:
+    """Return True if an existing chart slot is live SolixFlow telemetry that must not be overwritten."""
+    if slot is None:
+        return False
+    if slot.get("placeholder"):
+        return False
+    source = slot.get("source")
+    if source == "live":
+        return True
+    if source == "backfill":
+        return False
+    # Legacy persisted slots (prior to `source` tagging): preserve slots with real telemetry
+    # while allowing backfill to replace all-zero idle price placeholders.
+    return bool(
+        slot.get("action") != "idle"
+        or slot.get("grid_import_w", 0) != 0
+        or slot.get("solar_charge_w", 0) != 0
+        or slot.get("grid_charge_w", 0) != 0
+        or slot.get("self_consumption_w", 0) != 0
+        or slot.get("export_w", 0) != 0
+    )
+
+
+def merge_chart_history_slots(
+    existing_history: dict[str, dict[str, dict[str, Any]]],
+    backfilled_history: Mapping[str, Mapping[str, Mapping[str, Any]]],
+) -> int:
+    """Idempotently merge Recorder-backfilled chart slots into `existing_history`.
+
+    Never overwrites live SolixFlow telemetry. Replaces price-only placeholders while
+    preserving their exact Nord Pool buy/sell prices, and skips identical existing
+    backfill slots so repeated runs return 0 and avoid unnecessary storage writes.
+    """
+    changed = 0
+    for day_str, slots_map in backfilled_history.items():
+        day_map = existing_history.setdefault(day_str, {})
+        for key, new_slot in slots_map.items():
+            existing = day_map.get(key)
+            if _is_protected_live_chart_slot(existing):
+                continue
+            candidate = dict(new_slot)
+            if existing is not None:
+                if (
+                    existing.get("placeholder") or not candidate.get("buy_price")
+                ) and existing.get("buy_price"):
+                    candidate["buy_price"] = existing["buy_price"]
+                if (
+                    existing.get("placeholder") or not candidate.get("sell_price")
+                ) and existing.get("sell_price"):
+                    candidate["sell_price"] = existing["sell_price"]
+                if existing == candidate:
+                    continue
+            day_map[key] = candidate
+            changed += 1
+    return changed

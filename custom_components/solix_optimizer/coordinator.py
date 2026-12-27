@@ -43,6 +43,7 @@ from .backup import (
 )
 from .const import (
     ACTION_IDLE,
+    CHART_HISTORY_BACKFILL_VERSION,
     CHART_HISTORY_RETENTION_DAYS,
     CONF_ALLOW_GRID_EXPORT,
     CONF_APPLY_VAT_TO_SELL,
@@ -154,9 +155,13 @@ from .const import (
 from .controller import ControllerConfig, SolixController
 from .forecaster import (
     BackfillSensorConfig,
+    ChartHistoryBackfillConfig,
     HabitForecaster,
     backfill_forecaster_from_recorder_data,
     build_chart_history_slot,
+    entities_needing_state_history_fallback,
+    merge_chart_history_slots,
+    reconstruct_chart_history_slots,
     reconstruct_gross_load,
 )
 from .models import (
@@ -173,7 +178,6 @@ from .optimizer import optimize_schedule
 from .price_adapter import (
     TariffConfig,
     build_price_slots,
-    compute_effective_prices,
     convert_nordpool_service_response,
 )
 from .savings import SavingsTracker
@@ -259,6 +263,8 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self._bucket_samples: list[LoadBreakdown] = []
         self._chart_history: dict[str, dict[str, dict[str, Any]]] = {}
         self._chart_history_dirty: bool = False
+        self._chart_history_backfilled: bool = False
+        self._startup_backfill_scheduled: bool = False
         self._cached_price_slots: list[Any] = []
         self._cached_solar_forecast_w: list[float] = []
         self._latest_breakdown: LoadBreakdown | None = None
@@ -533,30 +539,35 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         for cb in list(self._chart_day_listeners):
             cb()
 
+    def valid_chart_day_offsets(self, ref_date: date | None = None) -> list[int]:
+        """Return valid chart day offsets in descending order (+1, 0, and past days with data)."""
+        today = ref_date or dt_util.now().date()
+        return [1, 0] + [
+            -d
+            for d in range(1, CHART_HISTORY_RETENTION_DAYS + 1)
+            if self._chart_history.get((today - timedelta(days=d)).isoformat())
+        ]
+
     def min_chart_day_offset(self, ref_date: date | None = None) -> int:
         """Earliest past day offset (-1..-7) that actually has recorded chart history, or 0."""
-        today = ref_date or dt_util.now().date()
-        min_off = 0
-        for d_off in range(1, CHART_HISTORY_RETENTION_DAYS + 1):
-            day_str = (today - timedelta(days=d_off)).isoformat()
-            if self._chart_history.get(day_str):
-                min_off = -d_off
-        return min_off
+        return min(self.valid_chart_day_offsets(ref_date))
 
     def available_chart_day_options(self, ref_date: date | None = None) -> list[str]:
         """Return selectable chart days: Tomorrow, Today, plus past days with data (up to 7d)."""
-        today = ref_date or dt_util.now().date()
-        opts = ["Tomorrow", "Today"]
-        for d_off in range(1, CHART_HISTORY_RETENTION_DAYS + 1):
-            day_str = (today - timedelta(days=d_off)).isoformat()
-            if self._chart_history.get(day_str):
-                opts.append(self.chart_day_label_for_offset(-d_off))
-        return opts
+        return [
+            self.chart_day_label_for_offset(off)
+            for off in self.valid_chart_day_offsets(ref_date)
+        ]
 
     def set_chart_day_offset(self, offset: int) -> None:
         """Set active chart day (+1=Tomorrow, 0=Today, -1..-7=past days with data)."""
-        min_off = self.min_chart_day_offset()
-        clamped = max(min_off, min(1, int(offset)))
+        valid_offsets = self.valid_chart_day_offsets()
+        target = int(offset)
+        if target in valid_offsets:
+            clamped = target
+        else:
+            # Clamp to the closest valid offset so UI never lands on an empty date
+            clamped = min(valid_offsets, key=lambda off: (abs(off - target), -off))
         if clamped != self.chart_day_offset:
             self.chart_day_offset = clamped
             self.show_tomorrow = clamped == 1
@@ -564,12 +575,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
     def step_chart_day_offset(self, delta: int) -> None:
         """Step chart day backward (-1) or forward (+1), skipping empty past days."""
-        today = dt_util.now().date()
-        valid_offsets = [1, 0] + [
-            -d
-            for d in range(1, CHART_HISTORY_RETENTION_DAYS + 1)
-            if self._chart_history.get((today - timedelta(days=d)).isoformat())
-        ]
+        valid_offsets = self.valid_chart_day_offsets()
         if self.chart_day_offset not in valid_offsets:
             self.set_chart_day_offset(0)
             return
@@ -577,6 +583,26 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         # valid_offsets is descending (+1, 0, -1, ...): delta < 0 means older (idx + 1)
         new_idx = max(0, min(len(valid_offsets) - 1, idx - int(delta)))
         self.set_chart_day_offset(valid_offsets[new_idx])
+
+    def needs_chart_history_backfill(self, ref_date: date | None = None) -> bool:
+        """Return True when past 7-day chart history should be backfilled from Recorder."""
+        today = ref_date or dt_util.now().date()
+        if self.min_chart_day_offset(today) == 0:
+            return True
+        if not self._chart_history_backfilled:
+            complete_past_days = sum(
+                1
+                for d_off in range(1, CHART_HISTORY_RETENTION_DAYS + 1)
+                if len(
+                    self._chart_history.get(
+                        (today - timedelta(days=d_off)).isoformat(), {}
+                    )
+                )
+                >= 90
+            )
+            if complete_past_days < CHART_HISTORY_RETENTION_DAYS:
+                return True
+        return False
 
     def _prune_chart_history(self, today: date) -> bool:
         """Keep only today and the last CHART_HISTORY_RETENTION_DAYS (7) days."""
@@ -595,7 +621,12 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         return bool(stale)
 
     def _export_chart_history_dict(self) -> dict[str, Any]:
-        return {"days": self._chart_history}
+        return {
+            "backfill_version": (
+                CHART_HISTORY_BACKFILL_VERSION if self._chart_history_backfilled else 0
+            ),
+            "days": self._chart_history,
+        }
 
     def _load_chart_history_dict(self, data: dict[str, Any], today: date) -> None:
         days_raw = data.get("days", {}) if isinstance(data, dict) else {}
@@ -613,7 +644,26 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 }
         self._chart_history = parsed
         self._prune_chart_history(today)
+        try:
+            stored_ver = int(data.get("backfill_version", 0))
+        except (TypeError, ValueError):
+            stored_ver = 0
+        self._chart_history_backfilled = stored_ver >= CHART_HISTORY_BACKFILL_VERSION
         self._chart_history_dirty = False
+
+    def _schedule_startup_backfill(self) -> None:
+        """Schedule non-blocking habit and/or 7-day chart history backfill once HA is ready."""
+        if self._startup_backfill_scheduled:
+            return
+        self._startup_backfill_scheduled = True
+        if self.forecaster.needs_backfill(MIN_HABIT_BOOTSTRAP_OBSERVATIONS):
+            self.hass.async_create_task(
+                self._async_startup_bootstrap(days=DEFAULT_BOOTSTRAP_DAYS)
+            )
+        elif self.needs_chart_history_backfill():
+            self.hass.async_create_task(
+                self.async_backfill_chart_history(days=CHART_HISTORY_RETENTION_DAYS)
+            )
 
     async def async_initialize(self) -> None:
         """Load persisted .storage/ data, bootstrap if cold start, and register timers."""
@@ -634,18 +684,6 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         history_data = await self._history_store.async_load()
         if isinstance(history_data, dict):
             self._load_chart_history_dict(history_data, dt_util.now().date())
-
-        # Cold-start / insufficient-history Recorder backfill (runs once, non-blocking;
-        # also runs 7-day chart backfill and refreshes forecasts immediately once seeded)
-        if self.forecaster.needs_backfill(MIN_HABIT_BOOTSTRAP_OBSERVATIONS):
-            self.hass.async_create_task(
-                self._async_startup_bootstrap(days=DEFAULT_BOOTSTRAP_DAYS)
-            )
-        elif self.min_chart_day_offset() == 0:
-            # Already bootstrapped habits, but no past chart days yet -> single read-only backfill
-            self.hass.async_create_task(
-                self.async_backfill_chart_history(days=CHART_HISTORY_RETENTION_DAYS)
-            )
 
         # 60-second in-RAM telemetry sampler
         self._unsubs.append(
@@ -700,7 +738,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._handle_ha_stop)
         )
 
-        # Re-run optimization once HA finishes booting all other integrations (e.g. Nord Pool)
+        # Re-run optimization & startup backfill once HA finishes booting all integrations
         if not self.hass.is_running:
             self._unsubs.append(
                 self.hass.bus.async_listen_once(
@@ -711,6 +749,10 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         # Take an initial telemetry sample & run initial optimization
         await self._handle_telemetry_sample(dt_util.now())
         await self.async_config_entry_first_refresh()
+
+        # When HA is already running (UI install / reload), entity units & prices are loaded now
+        if self.hass.is_running:
+            self._schedule_startup_backfill()
 
     async def async_shutdown(self) -> None:
         """Unsubscribe listeners and flush dirty stores cleanly."""
@@ -724,6 +766,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
     async def _handle_ha_started(self, _event: Event) -> None:
         await self.async_request_refresh()
+        self._schedule_startup_backfill()
 
     def _dump_habits_on_save(self) -> dict[str, Any]:
         self._habit_save_pending = False
@@ -965,13 +1008,15 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             bucket_key = bucket_local.isoformat()
             is_new_day = bucket_day not in self._chart_history
             day_map = self._chart_history.setdefault(bucket_day, {})
-            day_map[bucket_key] = build_chart_history_slot(
+            live_slot = build_chart_history_slot(
                 slot_start_iso=bucket_key,
                 breakdown=avg_bd,
                 soc_pct=self._read_current_soc_pct(),
                 buy_price=self._last_slot_buy_price,
                 sell_price=self._last_slot_sell_price,
             )
+            live_slot["source"] = "live"
+            day_map[bucket_key] = live_slot
             self._prune_chart_history(bucket_local.date())
             self._chart_history_dirty = True
             self._schedule_deferred_save()
@@ -1052,6 +1097,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                     "soc_pct": curr_soc,
                     "buy_price": round(s.buy_price, 5),
                     "sell_price": round(s.sell_price, 5),
+                    "placeholder": True,
                 }
             else:
                 # Keep actual recorded battery telemetry, refresh exact prices
@@ -1603,15 +1649,17 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Recorder statistics bootstrap query failed: %s", err)
 
-        # Fall back to bounded state history only for configured sensors lacking LTS rows
-        missing_ids = sorted(ent_id for ent_id in stat_ids if not stats.get(ent_id))
+        # Fall back to bounded state history for sensors with missing or partial LTS coverage
+        hist_days = min(lookback_days, DEFAULT_HISTORY_FALLBACK_DAYS)
+        hist_start = end_time - timedelta(days=hist_days)
+        missing_ids = entities_needing_state_history_fallback(
+            stat_ids, stats, hist_start
+        )
         state_history: dict[str, list[Any]] = {}
         if missing_ids:
             try:
                 from homeassistant.components.recorder.history import get_significant_states
 
-                hist_days = min(lookback_days, DEFAULT_HISTORY_FALLBACK_DAYS)
-                hist_start = end_time - timedelta(days=hist_days)
                 state_history = await recorder.async_add_executor_job(
                     partial(
                         get_significant_states,
@@ -1652,88 +1700,19 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         await self.async_backfill_chart_history(days=CHART_HISTORY_RETENTION_DAYS)
         return inserted
 
-    async def async_backfill_chart_history(
-        self, days: int = CHART_HISTORY_RETENTION_DAYS
-    ) -> int:
-        """Backfill missing past 7-day + Today chart history from HA Recorder statistics.
-
-        Read-only Recorder query using existing P1, battery SoC, charge/discharge, solar,
-        and price sensors (zero new config fields required, zero SQLite writes). Never
-        overwrites exact 15-minute live slots already recorded by SolixFlow.
-        """
-        try:
-            from homeassistant.components.recorder import get_instance
-            from homeassistant.components.recorder.statistics import statistics_during_period
-        except ImportError:
-            _LOGGER.debug("Recorder statistics unavailable; skipping chart history backfill")
-            return 0
-
-        now_local = dt_util.as_local(dt_util.now())
-        today = now_local.date()
-        lookback = max(1, min(CHART_HISTORY_RETENTION_DAYS, int(days)))
-        start_time = now_local.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(
-            days=lookback
-        )
-
-        p1_net_ent = self._cfg.get(CONF_P1_NET_POWER_ENTITY)
-        p1_imp_ent = self._cfg.get(CONF_P1_IMPORT_POWER_ENTITY)
-        p1_exp_ent = self._cfg.get(CONF_P1_EXPORT_POWER_ENTITY)
-        pv_ent = self._cfg.get(CONF_PV_POWER_ENTITY)
-        soc_ents: list[str] = list(self._cfg.get(CONF_BATTERY_SOC_ENTITIES, []))
-        batt_signed_ents: list[str] = list(self._cfg.get(CONF_BATTERY_POWER_ENTITIES, []))
-        batt_ch_ents: list[str] = list(self._cfg.get(CONF_BATTERY_CHARGE_POWER_ENTITIES, []))
-        batt_dis_ents: list[str] = list(self._cfg.get(CONF_BATTERY_DISCHARGE_POWER_ENTITIES, []))
+    def _build_chart_backfill_config(self) -> ChartHistoryBackfillConfig:
+        sensors = self._build_backfill_sensor_config()
+        soc_ents = tuple(self._cfg.get(CONF_BATTERY_SOC_ENTITIES, []))
         price_buy_ent = self._cfg.get(CONF_PRICE_BUY_ENTITY)
         price_sell_ent = self._cfg.get(CONF_PRICE_SELL_ENTITY)
 
-        stat_ids = {
-            e
-            for e in [
-                p1_net_ent,
-                p1_imp_ent,
-                p1_exp_ent,
-                pv_ent,
-                *soc_ents,
-                *batt_signed_ents,
-                *batt_ch_ents,
-                *batt_dis_ents,
-                price_buy_ent,
-                price_sell_ent,
-            ]
-            if e
-        }
-        if not stat_ids:
-            return 0
-
-        try:
-            stats = await get_instance(self.hass).async_add_executor_job(
-                statistics_during_period,
-                self.hass,
-                start_time,
-                now_local,
-                stat_ids,
-                "hour",
-                None,
-                {"mean"},
-            )
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("Recorder chart history backfill query failed: %s", err)
-            return 0
-
-        power_ents = {
-            e
-            for e in [
-                p1_net_ent,
-                p1_imp_ent,
-                p1_exp_ent,
-                pv_ent,
-                *batt_signed_ents,
-                *batt_ch_ents,
-                *batt_dis_ents,
-            ]
-            if e
-        }
-        price_ents = {e for e in (price_buy_ent, price_sell_ent) if e}
+        extra_units: dict[str, str | None] = {}
+        for ent_id in (*soc_ents, price_buy_ent, price_sell_ent):
+            if not ent_id:
+                continue
+            st_obj = self.hass.states.get(ent_id)
+            unit = st_obj.attributes.get("unit_of_measurement") if st_obj else None
+            extra_units[ent_id] = str(unit) if unit is not None else None
 
         # Check if price_buy_ent is official HA Core Nord Pool (raw wholesale spot)
         is_nordpool = False
@@ -1749,95 +1728,109 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
             tariff_cfg = replace(tariff_cfg, pricing_mode=PRICING_MODE_SPOT_FORMULA)
 
-        by_ts: dict[float, dict[str, float]] = {}
-        for ent_id, rows in stats.items():
-            st_obj = self.hass.states.get(ent_id)
-            unit = str(st_obj.attributes.get("unit_of_measurement", "")).strip().lower() if st_obj else ""
-            for row in rows:
-                mean_val = row.get("mean")
-                ts = row.get("start")
-                if mean_val is None or ts is None:
-                    continue
-                val = float(mean_val)
-                if ent_id in power_ents and unit == "kw":
-                    val *= 1000.0
-                elif ent_id in price_ents and ("mwh" in unit or abs(val) > 5.0):
-                    val /= 1000.0
-                ts_f = ts.timestamp() if isinstance(ts, datetime) else float(ts)
-                by_ts.setdefault(ts_f, {})[ent_id] = val
+        return ChartHistoryBackfillConfig(
+            sensors=sensors,
+            battery_soc_entities=soc_ents,
+            price_buy_entity=price_buy_ent,
+            price_sell_entity=price_sell_ent,
+            tariff=tariff_cfg,
+            fallback_soc_pct=self._read_current_soc_pct(),
+            fallback_buy_price=self._last_slot_buy_price,
+            fallback_sell_price=self._last_slot_sell_price,
+            extra_entity_units=extra_units,
+        )
 
-        invert_sign = bool(self._cfg.get(CONF_INVERT_BATTERY_POWER_SIGN, False))
-        pv_mode = str(self._cfg.get(CONF_PV_COUPLING_MODE, PV_COUPLING_AC))
-        fallback_soc = self._read_current_soc_pct()
-        backfilled = 0
+    async def async_backfill_chart_history(
+        self, days: int = CHART_HISTORY_RETENTION_DAYS
+    ) -> int:
+        """Backfill missing past 7-day + Today chart history from HA Recorder.
 
-        for ts_f in sorted(by_ts.keys()):
-            row_map = by_ts[ts_f]
-            if p1_net_ent and p1_net_ent in row_map:
-                p1_net = row_map[p1_net_ent]
-            elif (p1_imp_ent and p1_imp_ent in row_map) or (
-                p1_exp_ent and p1_exp_ent in row_map
-            ):
-                p1_net = row_map.get(p1_imp_ent or "", 0.0) - row_map.get(
-                    p1_exp_ent or "", 0.0
-                )
-            else:
-                continue
+        Queries Long-Term Statistics first (fast, low SD-card overhead), then falls back
+        to bounded Recorder state history (`get_significant_states`) for any configured
+        P1, battery SoC/power, PV, or price sensor with missing or incomplete LTS coverage.
+        Read-only and idempotent: never overwrites live 15-minute slots recorded by SolixFlow.
+        """
+        try:
+            from homeassistant.components.recorder import get_instance
+            from homeassistant.components.recorder.statistics import statistics_during_period
+        except ImportError:
+            _LOGGER.debug("Recorder unavailable; skipping chart history backfill")
+            return 0
 
-            pv_w = row_map.get(pv_ent, 0.0) if pv_ent else 0.0
-            batt_signed = (
-                sum(row_map.get(e, 0.0) for e in batt_signed_ents)
-                if batt_signed_ents
-                else None
+        chart_cfg = self._build_chart_backfill_config()
+        stat_ids = chart_cfg.entity_ids
+        if not stat_ids:
+            return 0
+
+        try:
+            recorder = get_instance(self.hass)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Recorder instance unavailable; skipping chart backfill: %s", err)
+            return 0
+
+        now_local = dt_util.as_local(dt_util.now())
+        today = now_local.date()
+        lookback = max(1, min(CHART_HISTORY_RETENTION_DAYS, int(days)))
+        start_time = now_local.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(
+            days=lookback
+        )
+
+        stats: dict[str, list[dict[str, Any]]] = {}
+        try:
+            stats = await recorder.async_add_executor_job(
+                statistics_during_period,
+                self.hass,
+                start_time,
+                now_local,
+                stat_ids,
+                "hour",
+                None,
+                {"mean"},
             )
-            batt_ch = sum(row_map.get(e, 0.0) for e in batt_ch_ents)
-            batt_dis = sum(row_map.get(e, 0.0) for e in batt_dis_ents)
-            bd = reconstruct_gross_load(
-                p1_net_w=p1_net,
-                pv_w=pv_w,
-                battery_signed_w=batt_signed,
-                battery_charge_w=batt_ch,
-                battery_discharge_w=batt_dis,
-                invert_battery_sign=invert_sign,
-                pv_coupling_mode=pv_mode,
-            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Recorder chart statistics backfill query failed: %s", err)
 
-            soc_vals = [row_map[e] for e in soc_ents if e in row_map]
-            soc_pct = (sum(soc_vals) / len(soc_vals)) if soc_vals else fallback_soc
+        # Fall back to bounded Recorder state history for any sensor lacking full 7-day LTS
+        missing_ids = entities_needing_state_history_fallback(
+            stat_ids, stats, start_time
+        )
+        state_history: dict[str, list[Any]] = {}
+        history_ok = not missing_ids
+        if missing_ids:
+            try:
+                from homeassistant.components.recorder.history import get_significant_states
 
-            raw_buy = row_map.get(price_buy_ent) if price_buy_ent else None
-            raw_sell = row_map.get(price_sell_ent) if price_sell_ent else None
-            if raw_buy is not None:
-                buy_p, sell_p = compute_effective_prices(raw_buy, raw_sell, tariff_cfg)
-            else:
-                buy_p, sell_p = self._last_slot_buy_price, self._last_slot_sell_price
-
-            hour_dt = dt_util.as_local(datetime.fromtimestamp(ts_f, tz=dt_util.UTC))
-            day_str = hour_dt.date().isoformat()
-            day_map = self._chart_history.setdefault(day_str, {})
-
-            for m in (0, 15, 30, 45):
-                slot_dt = hour_dt.replace(minute=m, second=0, microsecond=0)
-                if slot_dt + timedelta(minutes=15) > now_local:
-                    continue
-                key = slot_dt.isoformat()
-                existing = day_map.get(key)
-                # Never overwrite exact 15-min live telemetry already recorded by SolixFlow
-                if existing is not None and (
-                    existing.get("action") != "idle"
-                    or existing.get("grid_import_w", 0) > 0
-                    or existing.get("solar_charge_w", 0) > 0
-                ):
-                    continue
-                slot_dict = build_chart_history_slot(
-                    slot_start_iso=key,
-                    breakdown=bd,
-                    soc_pct=soc_pct,
-                    buy_price=existing["buy_price"] if (existing and existing.get("buy_price")) else buy_p,
-                    sell_price=existing["sell_price"] if (existing and existing.get("sell_price")) else sell_p,
+                state_history = await recorder.async_add_executor_job(
+                    partial(
+                        get_significant_states,
+                        self.hass,
+                        start_time,
+                        now_local,
+                        missing_ids,
+                        include_start_time_state=True,
+                        significant_changes_only=True,
+                        minimal_response=True,
+                        no_attributes=True,
+                    )
                 )
-                day_map[key] = slot_dict
-                backfilled += 1
+                history_ok = True
+            except ImportError:
+                _LOGGER.debug("Recorder state history unavailable; skipping chart fallback")
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Recorder chart state history fallback failed: %s", err)
+
+        backfilled_slots = reconstruct_chart_history_slots(
+            config=chart_cfg,
+            start_time=start_time,
+            end_time=now_local,
+            statistics=stats,
+            state_history=state_history,
+            local_tz=now_local.tzinfo,
+        )
+        backfilled = merge_chart_history_slots(self._chart_history, backfilled_slots)
+
+        if history_ok:
+            self._chart_history_backfilled = True
 
         if backfilled > 0:
             self._prune_chart_history(today)
