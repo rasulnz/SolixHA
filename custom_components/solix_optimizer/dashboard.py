@@ -273,6 +273,10 @@ def _build_apex_chart_pair(
         ],
     }
 
+    # On Today, show live current Buy/Sell ("before_now") alongside daily Average Buy/Sell.
+    # On Tomorrow and Past Days, the plotted series' last point (23:45) is not meaningful
+    # as a header summary, so hide it from the header and show Average Buy/Sell instead.
+    price_line_header: Any = "before_now" if is_today else False
     price_series: list[dict[str, Any]] = [
         {
             "entity": action_ent,
@@ -285,7 +289,7 @@ def _build_apex_chart_pair(
             "opacity": 0.25,
             "stroke_width": 2,
             "float_precision": 5,
-            "show": {"in_header": price_header_mode},
+            "show": {"in_header": price_line_header},
             "data_generator": (
                 "return (entity.attributes.schedule || [])"
                 ".map(s => [new Date(s.start).getTime(), s.buy_price]);"
@@ -303,38 +307,33 @@ def _build_apex_chart_pair(
             "color": "#1abc9c",
             "stroke_width": 2,
             "float_precision": 5,
-            "show": {"in_header": price_header_mode},
+            "show": {"in_header": price_line_header},
             "data_generator": (
                 "return (entity.attributes.schedule || [])"
                 ".map(s => [new Date(s.start).getTime(), s.sell_price]);"
             ),
         },
+        {
+            "entity": action_ent,
+            "attribute": "average_buy_price",
+            "name": "Average Buy (€/kWh)",
+            "unit": " €/kWh",
+            "yaxis_id": "price",
+            "color": "#e67e22",
+            "float_precision": 5,
+            "show": {"in_header": "raw", "in_chart": False, "legend_value": False},
+        },
+        {
+            "entity": action_ent,
+            "attribute": "average_sell_price",
+            "name": "Average Sell (€/kWh)",
+            "unit": " €/kWh",
+            "yaxis_id": "price",
+            "color": "#16a085",
+            "float_precision": 5,
+            "show": {"in_header": "raw", "in_chart": False, "legend_value": False},
+        },
     ]
-    if not is_past:
-        price_series.extend(
-            [
-                {
-                    "entity": action_ent,
-                    "attribute": "average_buy_price",
-                    "name": "Average Buy (€/kWh)",
-                    "unit": " €/kWh",
-                    "yaxis_id": "price",
-                    "color": "#e67e22",
-                    "float_precision": 5,
-                    "show": {"in_header": "raw", "in_chart": False, "legend_value": False},
-                },
-                {
-                    "entity": action_ent,
-                    "attribute": "average_sell_price",
-                    "name": "Average Sell (€/kWh)",
-                    "unit": " €/kWh",
-                    "yaxis_id": "price",
-                    "color": "#16a085",
-                    "float_precision": 5,
-                    "show": {"in_header": "raw", "in_chart": False, "legend_value": False},
-                },
-            ]
-        )
 
     price_card: dict[str, Any] = {
         "type": "custom:apexcharts-card",

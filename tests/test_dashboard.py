@@ -184,6 +184,20 @@ def test_dashboard_config_with_7day_chart_browser() -> None:
     assert day_conds[2]["conditions"][0]["state"] == "Yesterday"
     assert day_conds[2]["card"]["cards"][0]["span"]["offset"] == "-1d"
     assert all(s["show"]["in_header"] is True for s in day_conds[2]["card"]["cards"][0]["series"])
+    # Price chart headers: Today shows live before_now + averages; Tomorrow & Past days show only averages
+    today_price_series = day_conds[1]["card"]["cards"][1]["series"]
+    assert today_price_series[0]["show"]["in_header"] == "before_now"
+    assert today_price_series[1]["show"]["in_header"] == "before_now"
+    assert today_price_series[2]["attribute"] == "average_buy_price"
+    assert today_price_series[3]["attribute"] == "average_sell_price"
+    for non_today_idx in (0, 2):  # Tomorrow, Yesterday
+        p_series = day_conds[non_today_idx]["card"]["cards"][1]["series"]
+        assert p_series[0]["show"]["in_header"] is False
+        assert p_series[1]["show"]["in_header"] is False
+        assert p_series[2]["attribute"] == "average_buy_price"
+        assert p_series[2]["show"]["in_header"] == "raw"
+        assert p_series[3]["attribute"] == "average_sell_price"
+        assert p_series[3]["show"]["in_header"] == "raw"
     assert day_conds[8]["conditions"][0]["state"] == "7 days ago"
     assert day_conds[8]["card"]["cards"][0]["span"]["offset"] == "-7d"
 
