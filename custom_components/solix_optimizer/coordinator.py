@@ -857,10 +857,16 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         )
 
     @callback
-    def _handle_price_state_change(self, _event: Event) -> None:
+    def _handle_price_state_change(self, event: Event) -> None:
+        new_state = event.data.get("new_state") if hasattr(event, "data") else None
+        if new_state is not None and new_state.state in ("unknown", "unavailable"):
+            return
         now = dt_util.now()
+        # Never debounce when self.data is None so startup/outage recovery
+        # runs immediately the moment Nord Pool / price sensor comes online.
         if (
-            self._last_full_refresh_at is not None
+            self.data is not None
+            and self._last_full_refresh_at is not None
             and (now - self._last_full_refresh_at).total_seconds() < 30.0
         ):
             return
