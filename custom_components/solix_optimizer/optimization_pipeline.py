@@ -8,12 +8,17 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from .config_factory import build_cold_derating_config, build_tariff_config
+from .config_factory import (
+    build_cold_derating_config,
+    build_smart_feed_in_config,
+    build_tariff_config,
+)
 from .const import (
     CONF_PRICE_BUY_ENTITY,
     CONF_PRICE_SELL_ENTITY,
     CONF_PV_AZIMUTH_DEG,
     CONF_PV_PEAK_KWP,
+    CONF_PV_POWER_ENTITY,
     CONF_PV_TILT_DEG,
     CONF_SOLAR_FORECAST_ENTITY,
     CONF_VACATION_MIN_DISCHARGE_W,
@@ -35,7 +40,7 @@ from .models import (
     apply_temperature_derating,
 )
 from .optimizer import optimize_schedule
-from .price_adapter import TariffConfig, build_price_slots
+from .price_adapter import TariffConfig, build_price_slots, is_market_price_non_positive
 from .recorder_bridge import (
     async_fetch_official_nordpool_attributes,
     async_get_weather_forecasts,
@@ -44,7 +49,9 @@ from .solar_adapter import (
     align_solar_forecast,
     apply_live_solar_nowcast,
     build_solar_forecast,
+    detect_solar_curtailment,
 )
+from .telemetry import read_watts
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -61,6 +68,8 @@ class FetchedMarketInputs:
     used_buy_attrs: dict[str, Any]
     used_sell_attrs: dict[str, Any] | None
     used_tariff: TariffConfig
+    raw_solar_forecast_w: list[float]
+    current_slot_curtailed: bool = False
 
 
 @dataclass(slots=True)
@@ -136,7 +145,7 @@ async def async_fetch_market_inputs(
             hass, cfg.get(CONF_WEATHER_FALLBACK_ENTITY)
         )
 
-    solar_forecast_w = (
+    raw_solar_forecast_w = (
         primary_solar
         if primary_solar is not None
         else build_solar_forecast(
@@ -150,18 +159,43 @@ async def async_fetch_market_inputs(
             pv_azimuth_deg=float(cfg.get(CONF_PV_AZIMUTH_DEG, DEFAULT_PV_AZIMUTH_DEG)),
         )
     )
+    smart_feed_in = build_smart_feed_in_config(cfg)
+    pv_ent = cfg.get(CONF_PV_POWER_ENTITY)
+    live_pv_w = read_watts(hass, pv_ent) if pv_ent else None
+
+    first_slot = price_slots[0]
+    first_mid = first_slot.start + (first_slot.end - first_slot.start) / 2
+    current_slot_curtailed = detect_solar_curtailment(
+        smart_feed_in_enabled=smart_feed_in.enabled,
+        slot_time=first_mid,
+        latitude=hass.config.latitude,
+        longitude=hass.config.longitude,
+        expected_solar_w=raw_solar_forecast_w[0] if raw_solar_forecast_w else 0.0,
+        actual_pv_w=live_pv_w,
+        has_pv_sensor=bool(pv_ent),
+        market_price_non_positive=is_market_price_non_positive(
+            first_slot.buy_price,
+            first_slot.sell_price,
+            used_tariff,
+            spot_price=first_slot.spot_price,
+        ),
+    )
+
+    solar_forecast_w = list(raw_solar_forecast_w)
     if latest_breakdown is not None:
         unforecasted_exp = (
             max(0.0, -latest_breakdown.p1_net_w)
             if latest_breakdown.battery_discharge_w < 50.0
             else 0.0
         )
+        nowcast_pv_w = live_pv_w if live_pv_w is not None else latest_breakdown.pv_w
         solar_forecast_w = apply_live_solar_nowcast(
             solar_forecast_w=solar_forecast_w,
             slot_intervals=intervals,
             now=now,
-            current_pv_w=latest_breakdown.pv_w,
+            current_pv_w=nowcast_pv_w,
             unforecasted_p1_export_w=unforecasted_exp,
+            curtailed=current_slot_curtailed,
         )
 
     return FetchedMarketInputs(
@@ -170,6 +204,8 @@ async def async_fetch_market_inputs(
         used_buy_attrs=used_buy_attrs,
         used_sell_attrs=used_sell_attrs,
         used_tariff=used_tariff,
+        raw_solar_forecast_w=raw_solar_forecast_w,
+        current_slot_curtailed=current_slot_curtailed,
     )
 
 

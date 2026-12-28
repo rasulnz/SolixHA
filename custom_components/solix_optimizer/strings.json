@@ -72,6 +72,18 @@
               "apply_vat_to_sell": "Enable if your supplier credits VAT on exported power.",
               "saldering_enabled": "Enable if net metering (saldering) refunds Energy Tax on exported kWh; turn OFF for post-saldering feed-in pricing."
             }
+          },
+          "smart_feed_in": {
+            "name": "Smart Feed-In (Slim Terugleveren)",
+            "description": "Configure dynamic energy provider solar curtailment handling (such as Frank Energie's Slim Terugleveren) so curtailed slots during negative prices do not distort solar forecasts.",
+            "data": {
+              "smart_feed_in_enabled": "Enable Smart Feed-In (Slim Terugleveren)",
+              "smart_feed_in_bonus_pct": "Smart Feed-In Solar Bonus (%)"
+            },
+            "data_description": {
+              "smart_feed_in_enabled": "Enable reactive detection of dynamic provider solar inverter curtailment during zero or negative bare market prices so curtailed daytime slots are flagged and excluded from solar forecast learning.",
+              "smart_feed_in_bonus_pct": "Provider bonus percentage on top of the bare market price for solar PV feed-in between sunrise and sunset when market prices are positive (e.g. 15 for +15%). Applies only to solar PV feed-in, never to home battery grid exports."
+            }
           }
         }
       },
@@ -222,6 +234,18 @@
               "pv_peak_kwp": "Total installed solar panel peak power in kWp (e.g. 4.8).",
               "pv_tilt_deg": "Panel tilt angle from horizontal (0° = flat roof, 35° = typical pitched roof).",
               "pv_azimuth_deg": "Direction panels face: 90° = East, 180° = South, 270° = West."
+            }
+          },
+          "smart_feed_in": {
+            "name": "Smart Feed-In (Slim Terugleveren)",
+            "description": "Configure dynamic energy provider solar curtailment handling (such as Frank Energie's Slim Terugleveren) so curtailed slots during negative prices do not distort solar forecasts.",
+            "data": {
+              "smart_feed_in_enabled": "Enable Smart Feed-In (Slim Terugleveren)",
+              "smart_feed_in_bonus_pct": "Smart Feed-In Solar Bonus (%)"
+            },
+            "data_description": {
+              "smart_feed_in_enabled": "Enable reactive detection of dynamic provider solar inverter curtailment during zero or negative bare market prices so curtailed daytime slots are flagged and excluded from solar forecast learning.",
+              "smart_feed_in_bonus_pct": "Provider bonus percentage on top of the bare market price for solar PV feed-in between sunrise and sunset when market prices are positive (e.g. 15 for +15%). Applies only to solar PV feed-in, never to home battery grid exports."
             }
           }
         }

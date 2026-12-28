@@ -17,6 +17,8 @@ def build_chart_history_slot(
     soc_pct: float,
     buy_price: float,
     sell_price: float,
+    *,
+    solar_curtailed: bool = False,
 ) -> dict[str, Any]:
     """Build a compact ApexCharts-ready history slot dict from reconstructed telemetry."""
     pv_ac = breakdown.pv_w if breakdown.pv_included_in_balance else 0.0
@@ -44,7 +46,7 @@ def build_chart_history_slot(
         else 0.0
     )
     soc_r = round(max(0.0, min(100.0, float(soc_pct))), 1)
-    return {
+    slot_dict: dict[str, Any] = {
         "start": slot_start_iso,
         "action": action,
         "solar_charge_w": round(solar_ch),
@@ -58,6 +60,21 @@ def build_chart_history_slot(
         "buy_price": round(float(buy_price), 5),
         "sell_price": round(float(sell_price), 5),
     }
+    if solar_curtailed:
+        slot_dict["solar_curtailed"] = True
+    return slot_dict
+
+
+def is_solar_curtailed_slot(slot: Mapping[str, Any] | None) -> bool:
+    """Return True if a chart history slot is flagged as solar-curtailed."""
+    return bool(slot and slot.get("solar_curtailed", False))
+
+
+def filter_non_curtailed_solar_slots(
+    slots: Iterable[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Exclude solar-curtailed slots from history collections used for solar efficiency learning."""
+    return [dict(slot) for slot in slots if not is_solar_curtailed_slot(slot)]
 
 
 def chart_day_label_for_offset(offset: int) -> str:

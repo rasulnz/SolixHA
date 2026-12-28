@@ -51,6 +51,7 @@ from .config_factory import (
     build_battery_config,
     build_cold_derating_config,
     build_controller_config,
+    build_smart_feed_in_config,
     build_tariff_config,
 )
 from .const import (
@@ -62,6 +63,7 @@ from .const import (
     CONF_PRICE_BUY_ENTITY,
     CONF_PRICE_SELL_ENTITY,
     CONF_PV_COUPLING_MODE,
+    CONF_PV_POWER_ENTITY,
     DEFAULT_BACKUP_FILENAME,
     DEFAULT_BOOTSTRAP_DAYS,
     DEFAULT_HABIT_WINDOW_WEEKS,
@@ -83,7 +85,7 @@ from .controller import SolixController
 from .forecaster import HabitForecaster, compute_home_all_day_until
 from .models import ControlCommand, LoadBreakdown, LoadModifier, OptimizationResult
 from .optimization_pipeline import async_fetch_market_inputs, solve_battery_schedule
-from .price_adapter import TariffConfig
+from .price_adapter import TariffConfig, is_market_price_non_positive
 from .recorder_bridge import (
     async_fetch_recorder_backfill_data,
     build_backfill_sensor_config,
@@ -91,6 +93,7 @@ from .recorder_bridge import (
     find_latest_legacy_store_data,
 )
 from .savings import SavingsTracker
+from .solar_adapter import detect_solar_curtailment
 from .status_presenter import build_status_note as format_status_note
 
 _LOGGER = logging.getLogger(__name__)
@@ -133,6 +136,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         )
         self.savings = SavingsTracker()
         self.battery = build_battery_config(self._cfg)
+        self.smart_feed_in = build_smart_feed_in_config(self._cfg)
         self.controller = SolixController(build_controller_config(self._cfg))
 
         # HA deferred storage (3h delay protects Raspberry Pi SD card)
@@ -163,6 +167,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         # In-RAM 15-min telemetry accumulator & 7-day persisted chart history
         self._bucket_start: datetime | None = None
         self._bucket_samples: list[LoadBreakdown] = []
+        self._bucket_pv_available: bool = False
         self._chart_history: dict[str, dict[str, dict[str, Any]]] = {}
         self._chart_day_flags: dict[str, dict[str, bool]] = {}
         self._chart_history_dirty: bool = False
@@ -170,6 +175,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self._startup_backfill_scheduled: bool = False
         self._cached_price_slots: list[Any] = []
         self._cached_solar_forecast_w: list[float] = []
+        self._cached_raw_solar_forecast_w: list[float] = []
         self._latest_breakdown: LoadBreakdown | None = None
         self._last_published_load_w: float | None = None
         self._last_published_load_at: datetime | None = None
@@ -178,6 +184,9 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self._last_slot_planned_savings: float = 0.0
         self._last_slot_buy_price: float = 0.25
         self._last_slot_sell_price: float = 0.15
+        self._last_slot_spot_price: float | None = None
+        self._last_slot_tariff: TariffConfig = build_tariff_config(self._cfg)
+        self._last_slot_expected_solar_w: float = 0.0
 
         self._unsubs: list[CALLBACK_TYPE] = []
         self._load_listeners: list[Callable[[], None]] = []
@@ -651,6 +660,9 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             return
 
         self._latest_breakdown = breakdown
+        pv_ent = self._cfg.get(CONF_PV_POWER_ENTITY)
+        if pv_ent and tel.read_watts(self.hass, pv_ent) is not None:
+            self._bucket_pv_available = True
         now_local = dt_util.as_local(now)
         if self._bucket_start is None:
             self._bucket_start = now_local.replace(
@@ -712,12 +724,44 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             bucket_day = bucket_local.date().isoformat()
             bucket_key = bucket_local.isoformat()
             is_new_day = bucket_day not in self._chart_history
+
+            slot_buy = self._last_slot_buy_price
+            slot_sell = self._last_slot_sell_price
+            slot_spot = self._last_slot_spot_price
+            expected_solar_w = self._last_slot_expected_solar_w
+            for idx, cached_slot in enumerate(self._cached_price_slots):
+                if cached_slot.start <= bucket_local < cached_slot.end:
+                    slot_buy = cached_slot.buy_price
+                    slot_sell = cached_slot.sell_price
+                    slot_spot = cached_slot.spot_price
+                    if idx < len(self._cached_raw_solar_forecast_w):
+                        expected_solar_w = self._cached_raw_solar_forecast_w[idx]
+                    break
+
+            slot_mid = bucket_local + timedelta(minutes=7, seconds=30)
+            solar_curtailed = detect_solar_curtailment(
+                smart_feed_in_enabled=self.smart_feed_in.enabled,
+                slot_time=slot_mid,
+                latitude=self.hass.config.latitude,
+                longitude=self.hass.config.longitude,
+                expected_solar_w=expected_solar_w,
+                actual_pv_w=avg_bd.pv_w if self._bucket_pv_available else None,
+                has_pv_sensor=bool(self._cfg.get(CONF_PV_POWER_ENTITY)),
+                market_price_non_positive=is_market_price_non_positive(
+                    slot_buy,
+                    slot_sell,
+                    self._last_slot_tariff,
+                    spot_price=slot_spot,
+                ),
+            )
+
             live_slot = ch.build_chart_history_slot(
                 slot_start_iso=bucket_key,
                 breakdown=avg_bd,
                 soc_pct=self._read_current_soc_pct(),
                 buy_price=self._last_slot_buy_price,
                 sell_price=self._last_slot_sell_price,
+                solar_curtailed=solar_curtailed,
             )
             live_slot["source"] = "live"
             self._chart_history.setdefault(bucket_day, {})[bucket_key] = live_slot
@@ -728,6 +772,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 self._notify_chart_day()
 
         self._bucket_samples.clear()
+        self._bucket_pv_available = False
         self._bucket_start = dt_util.as_local(now).replace(
             minute=(now.minute // 15) * 15, second=0, microsecond=0
         )
@@ -839,6 +884,12 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         )
         self._cached_price_slots = fetched.price_slots
         self._cached_solar_forecast_w = fetched.solar_forecast_w
+        self._cached_raw_solar_forecast_w = fetched.raw_solar_forecast_w
+        self._last_slot_tariff = fetched.used_tariff
+        if fetched.price_slots:
+            self._last_slot_spot_price = fetched.price_slots[0].spot_price
+        if fetched.raw_solar_forecast_w:
+            self._last_slot_expected_solar_w = fetched.raw_solar_forecast_w[0]
         return await self._async_solve_and_dispatch(
             fetched.price_slots, fetched.solar_forecast_w, now
         )
