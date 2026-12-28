@@ -28,6 +28,8 @@ from .const import (
     DEFAULT_MIN_SOC_PCT,
     DEFAULT_MIN_SWITCH_GAIN_EUR,
     DEFAULT_ROUND_TRIP_EFFICIENCY,
+    DEFAULT_SMART_FEED_IN_BONUS_PCT,
+    DEFAULT_SMART_FEED_IN_ENABLED,
 )
 
 
@@ -174,6 +176,18 @@ def apply_temperature_derating(
 
 
 @dataclass(slots=True)
+class SmartFeedInConfig:
+    """Smart Feed-In (Slim Terugleveren) configuration for dynamic energy providers."""
+
+    enabled: bool = DEFAULT_SMART_FEED_IN_ENABLED
+    bonus_pct: float = DEFAULT_SMART_FEED_IN_BONUS_PCT
+
+    def __post_init__(self) -> None:
+        self.enabled = bool(self.enabled)
+        self.bonus_pct = max(0.0, min(100.0, float(self.bonus_pct)))
+
+
+@dataclass(slots=True)
 class PriceSlot:
     """Single dynamic electricity price interval."""
 
@@ -181,6 +195,7 @@ class PriceSlot:
     end: datetime
     buy_price: float  # All-in €/kWh (incl. fees, EB, BTW)
     sell_price: float  # Effective feed-in €/kWh (incl. fees/BTW/saldering rules)
+    spot_price: float | None = None  # Bare market/spot €/kWh (None in separate_buy_sell mode)
 
     @property
     def duration_hours(self) -> float:

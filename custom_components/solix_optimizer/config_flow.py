@@ -81,6 +81,8 @@ from .const import (
     CONF_SELL_SENSOR_EXTRA_FEE,
     CONF_SELL_SENSOR_IS_EX_VAT,
     CONF_SHADOW_MODE,
+    CONF_SMART_FEED_IN_BONUS_PCT,
+    CONF_SMART_FEED_IN_ENABLED,
     CONF_SOLAR_FORECAST_ENTITY,
     CONF_VACATION_BASELOAD_W,
     CONF_VACATION_MIN_DISCHARGE_W,
@@ -115,6 +117,8 @@ from .const import (
     DEFAULT_ROUND_TRIP_EFFICIENCY,
     DEFAULT_SALDERING_ENABLED,
     DEFAULT_SELL_FEE_EX_VAT,
+    DEFAULT_SMART_FEED_IN_BONUS_PCT,
+    DEFAULT_SMART_FEED_IN_ENABLED,
     DEFAULT_VACATION_BASELOAD_W,
     DEFAULT_VACATION_MIN_DISCHARGE_W,
     DEFAULT_VAT_RATE,
@@ -134,6 +138,7 @@ SECTION_ALT_SENSORS = "alt_sensors"
 SECTION_TARIFF = "tariff_options"
 SECTION_SELL_SENSOR = "sell_sensor"
 SECTION_WEATHER_FALLBACK = "weather_fallback"
+SECTION_SMART_FEED_IN = "smart_feed_in"
 SECTION_ECONOMICS = "economics"
 SECTION_COLD_DERATING = "cold_derating"
 SECTION_CONTROL_ENTITIES = "control_entities"
@@ -145,6 +150,7 @@ _ALL_SECTIONS = frozenset(
         SECTION_TARIFF,
         SECTION_SELL_SENSOR,
         SECTION_WEATHER_FALLBACK,
+        SECTION_SMART_FEED_IN,
         SECTION_ECONOMICS,
         SECTION_COLD_DERATING,
         SECTION_CONTROL_ENTITIES,
@@ -298,6 +304,23 @@ def _meters_schema(defaults: dict[str, Any]) -> vol.Schema:
     )
 
 
+def _smart_feed_in_fields_schema(defaults: dict[str, Any]) -> dict[Any, Any]:
+    return {
+        vol.Optional(
+            CONF_SMART_FEED_IN_ENABLED,
+            default=defaults.get(
+                CONF_SMART_FEED_IN_ENABLED, DEFAULT_SMART_FEED_IN_ENABLED
+            ),
+        ): selector.BooleanSelector(),
+        vol.Optional(
+            CONF_SMART_FEED_IN_BONUS_PCT,
+            default=defaults.get(
+                CONF_SMART_FEED_IN_BONUS_PCT, DEFAULT_SMART_FEED_IN_BONUS_PCT
+            ),
+        ): _num_box(min_v=0.0, max_v=100.0, step=0.5, unit="%"),
+    }
+
+
 def _setup_prices_solar_schema(defaults: dict[str, Any]) -> vol.Schema:
     return vol.Schema(
         {
@@ -315,6 +338,10 @@ def _setup_prices_solar_schema(defaults: dict[str, Any]) -> vol.Schema:
             ): _sensor_selector(False),
             vol.Required(SECTION_TARIFF): section(
                 vol.Schema(_tariff_fields_schema(defaults)),
+                {"collapsed": True},
+            ),
+            vol.Required(SECTION_SMART_FEED_IN): section(
+                vol.Schema(_smart_feed_in_fields_schema(defaults)),
                 {"collapsed": True},
             ),
         }
@@ -397,6 +424,16 @@ def _options_solar_schema(defaults: dict[str, Any]) -> vol.Schema:
                     }
                 ),
                 {"collapsed": True},
+            ),
+            vol.Required(SECTION_SMART_FEED_IN): section(
+                vol.Schema(_smart_feed_in_fields_schema(defaults)),
+                {
+                    "collapsed": not bool(
+                        defaults.get(
+                            CONF_SMART_FEED_IN_ENABLED, DEFAULT_SMART_FEED_IN_ENABLED
+                        )
+                    )
+                },
             ),
         }
     )

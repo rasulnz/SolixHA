@@ -6,6 +6,12 @@ import math
 from datetime import UTC, datetime
 from typing import Any
 
+from .const import (
+    CURTAILMENT_MAX_ACTUAL_RATIO,
+    CURTAILMENT_MIN_ACTUAL_FLOOR_W,
+    CURTAILMENT_MIN_EXPECTED_SOLAR_W,
+)
+
 # Weather condition -> approximate clear-sky solar transmittance fallback
 _CONDITION_TRANSMITTANCE: dict[str, float] = {
     "sunny": 1.00,
@@ -340,18 +346,61 @@ def build_solar_forecast(
     return [0.0] * len(slot_intervals)
 
 
+def detect_solar_curtailment(
+    *,
+    smart_feed_in_enabled: bool,
+    slot_time: datetime,
+    latitude: float,
+    longitude: float,
+    expected_solar_w: float,
+    actual_pv_w: float | None,
+    has_pv_sensor: bool,
+    market_price_non_positive: bool,
+    min_expected_solar_w: float = CURTAILMENT_MIN_EXPECTED_SOLAR_W,
+    max_actual_ratio: float = CURTAILMENT_MAX_ACTUAL_RATIO,
+    min_actual_floor_w: float = CURTAILMENT_MIN_ACTUAL_FLOOR_W,
+) -> bool:
+    """Reactively detect probable Smart Feed-In (Slim Terugleveren) inverter curtailment.
+
+    Returns True only when Smart Feed-In is enabled, a live PV sensor is configured and
+    available, bare market price is <= 0 €/kWh (or sell price <= 0 fallback), it is daytime
+    (solar elevation > 0°), expected solar generation is meaningful (>= 300 W), and actual
+    PV drops sharply (< 15% of expected or < 50 W).
+    """
+    if not smart_feed_in_enabled:
+        return False
+    if not has_pv_sensor or actual_pv_w is None:
+        return False
+    if not market_price_non_positive:
+        return False
+    expected_w = float(expected_solar_w)
+    if expected_w < float(min_expected_solar_w):
+        return False
+    if solar_elevation_deg(slot_time, latitude, longitude) <= 0.0:
+        return False
+    actual_w = max(0.0, float(actual_pv_w))
+    threshold_w = max(float(min_actual_floor_w), expected_w * float(max_actual_ratio))
+    return actual_w < threshold_w
+
+
 def apply_live_solar_nowcast(
     solar_forecast_w: list[float],
     slot_intervals: list[tuple[datetime, datetime]],
     now: datetime,
     current_pv_w: float | None = None,
     unforecasted_p1_export_w: float = 0.0,
+    *,
+    curtailed: bool = False,
 ) -> list[float]:
     """Blend live solar production / P1 export surplus into the immediate horizon (~1.5h).
 
     Ensures that if clouds clear unexpectedly and P1 flips negative (exporting to grid),
     the current slot immediately sees the real solar surplus so the LP can schedule
     charging for later profit arbitrage instead of spilling energy to the grid.
+
+    When `curtailed` is True (active Smart Feed-In inverter curtailment), live PV is only
+    applied to the currently active slot (index 0) and is NOT propagated into upcoming
+    forecast slots so positive-price solar generation is not dragged down.
     """
     if not solar_forecast_w or len(solar_forecast_w) != len(slot_intervals):
         return solar_forecast_w
@@ -362,6 +411,8 @@ def apply_live_solar_nowcast(
 
     blended = list(solar_forecast_w)
     for i, (start, _end) in enumerate(slot_intervals):
+        if curtailed and i > 0:
+            break
         lead_hours = max(0.0, (start - now).total_seconds() / 3600.0)
         if lead_hours >= 1.5:
             break

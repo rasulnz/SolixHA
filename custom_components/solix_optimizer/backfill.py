@@ -570,6 +570,7 @@ def _is_protected_live_chart_slot(slot: Mapping[str, Any] | None) -> bool:
     # while allowing backfill to replace all-zero idle price placeholders.
     return bool(
         slot.get("action") != "idle"
+        or slot.get("solar_curtailed")
         or slot.get("grid_import_w", 0) != 0
         or slot.get("solar_charge_w", 0) != 0
         or slot.get("grid_charge_w", 0) != 0

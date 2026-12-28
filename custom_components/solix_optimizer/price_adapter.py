@@ -210,6 +210,37 @@ def compute_effective_prices(
     return buy_p, min(sell_p, buy_p)
 
 
+def estimate_bare_spot_price(
+    buy_price: float,
+    tariff: TariffConfig,
+    *,
+    spot_price: float | None = None,
+) -> float | None:
+    """Return bare market/spot price (€/kWh), or None in separate_buy_sell mode."""
+    if spot_price is not None:
+        return float(spot_price)
+    if tariff.pricing_mode == PRICING_MODE_SEPARATE_ALL_IN:
+        return None
+    vat_mult = 1.0 + tariff.vat_rate
+    if vat_mult <= 0.0:
+        return None
+    return (float(buy_price) / vat_mult) - tariff.buy_fee_ex_vat - tariff.energy_tax_ex_vat
+
+
+def is_market_price_non_positive(
+    buy_price: float,
+    sell_price: float,
+    tariff: TariffConfig,
+    *,
+    spot_price: float | None = None,
+) -> bool:
+    """Return True when bare market/spot price is <= 0 €/kWh (falls back to sell_price <= 0)."""
+    bare_spot = estimate_bare_spot_price(buy_price, tariff, spot_price=spot_price)
+    if bare_spot is not None:
+        return bare_spot <= 1e-9
+    return float(sell_price) <= 1e-9
+
+
 def build_price_slots(
     buy_attributes: dict[str, Any],
     sell_attributes: dict[str, Any] | None = None,
@@ -228,12 +259,29 @@ def build_price_slots(
             sell_map[s_start] = s_price
 
     slots: list[PriceSlot] = []
+    vat_mult = 1.0 + cfg.vat_rate
     for start, end, raw_buy in buy_entries:
         if now is not None and end <= now:
             continue
         raw_sell = sell_map.get(start)
         buy_p, sell_p = compute_effective_prices(raw_buy, raw_sell, cfg)
-        slots.append(PriceSlot(start=start, end=end, buy_price=buy_p, sell_price=sell_p))
+        if cfg.pricing_mode == PRICING_MODE_SPOT_FORMULA:
+            spot_p: float | None = raw_buy
+        elif cfg.pricing_mode == PRICING_MODE_SEPARATE_ALL_IN and raw_sell is not None:
+            spot_p = None
+        elif vat_mult > 0.0:
+            spot_p = (buy_p / vat_mult) - cfg.buy_fee_ex_vat - cfg.energy_tax_ex_vat
+        else:
+            spot_p = None
+        slots.append(
+            PriceSlot(
+                start=start,
+                end=end,
+                buy_price=buy_p,
+                sell_price=sell_p,
+                spot_price=spot_p,
+            )
+        )
 
     return slots
 
