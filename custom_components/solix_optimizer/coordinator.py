@@ -833,7 +833,20 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         today = dt_util.as_local(dt_util.now()).date()
         target_date = today + timedelta(days=self.chart_day_offset)
         slots = schedule if schedule is not None else self.get_combined_chart_schedule()
-        return ch.compute_chart_day_totals(slots, target_date)
+        return ch.compute_chart_day_totals(
+            slots, target_date, as_local_fn=dt_util.as_local
+        )
+
+    def get_active_chart_average_prices(
+        self, schedule: list[dict[str, Any]] | None = None
+    ) -> tuple[float | None, float | None]:
+        """Compute duration-weighted average (buy, sell) €/kWh for the active chart day."""
+        today = dt_util.as_local(dt_util.now()).date()
+        target_date = today + timedelta(days=self.chart_day_offset)
+        slots = schedule if schedule is not None else self.get_combined_chart_schedule()
+        return ch.compute_chart_day_average_prices(
+            slots, target_date, as_local_fn=dt_util.as_local
+        )
 
     def build_status_note(self) -> str:
         """Generate a plain-English summary of the current battery, solar, and grid state."""

@@ -444,6 +444,8 @@ def combine_chart_schedule(
 def compute_chart_day_totals(
     schedule: list[dict[str, Any]],
     target_date: date,
+    *,
+    as_local_fn: Callable[[datetime], datetime] | None = None,
 ) -> dict[str, float]:
     """Compute daily energy totals (kWh) for the 5 power flows on `target_date`."""
     solar_ch_kwh = 0.0
@@ -460,7 +462,8 @@ def compute_chart_day_totals(
             start_dt = datetime.fromisoformat(str(raw_start))
         except ValueError:
             continue
-        if start_dt.date() != target_date:
+        local_start = as_local_fn(start_dt) if as_local_fn is not None else start_dt
+        if local_start.date() != target_date:
             continue
 
         dt_h = 0.25
@@ -487,3 +490,56 @@ def compute_chart_day_totals(
         "export_kwh": round(export_kwh, 2),
         "grid_import_kwh": round(grid_imp_kwh, 2),
     }
+
+
+def compute_chart_day_average_prices(
+    schedule: list[dict[str, Any]],
+    target_date: date,
+    *,
+    as_local_fn: Callable[[datetime], datetime] | None = None,
+) -> tuple[float | None, float | None]:
+    """Compute duration-weighted average (buy_price, sell_price) in €/kWh for `target_date`."""
+    total_h = 0.0
+    weighted_buy = 0.0
+    weighted_sell = 0.0
+
+    for item in schedule:
+        raw_start = item.get("start")
+        if not raw_start:
+            continue
+        try:
+            start_dt = datetime.fromisoformat(str(raw_start))
+        except ValueError:
+            continue
+        local_start = as_local_fn(start_dt) if as_local_fn is not None else start_dt
+        if local_start.date() != target_date:
+            continue
+
+        buy_raw = item.get("buy_price")
+        sell_raw = item.get("sell_price")
+        if buy_raw is None or sell_raw is None:
+            continue
+        try:
+            buy_p = float(buy_raw)
+            sell_p = float(sell_raw)
+        except (TypeError, ValueError):
+            continue
+
+        dt_h = 0.25
+        raw_end = item.get("end")
+        if raw_end:
+            try:
+                end_dt = datetime.fromisoformat(str(raw_end))
+                dur = (end_dt - start_dt).total_seconds() / 3600.0
+                if dur > 0.0:
+                    dt_h = dur
+            except ValueError:
+                pass
+
+        weighted_buy += buy_p * dt_h
+        weighted_sell += sell_p * dt_h
+        total_h += dt_h
+
+    if total_h <= 0.0:
+        return None, None
+    return round(weighted_buy / total_h, 5), round(weighted_sell / total_h, 5)

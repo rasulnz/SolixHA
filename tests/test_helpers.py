@@ -289,3 +289,59 @@ def test_forecaster_lazy_reexports_match_backfill_module() -> None:
     assert forecaster.BackfillSensorConfig is backfill.BackfillSensorConfig
     assert forecaster.ChartHistoryBackfillConfig is backfill.ChartHistoryBackfillConfig
     assert forecaster.merge_chart_history_slots is backfill.merge_chart_history_slots
+
+
+def test_compute_chart_day_average_prices_separates_today_and_tomorrow() -> None:
+    """Average buy/sell prices are computed per target local date (not combined horizon)."""
+    from datetime import timezone
+
+    from custom_components.solix_optimizer.chart_history import (
+        compute_chart_day_average_prices,
+    )
+
+    cet = timezone(timedelta(hours=1))
+    schedule = [
+        # Today (Dec 28 CET): 2 slots -> avg buy 0.20, avg sell 0.05
+        {
+            "start": "2026-12-28T10:00:00+01:00",
+            "end": "2026-12-28T10:15:00+01:00",
+            "buy_price": 0.15,
+            "sell_price": 0.02,
+        },
+        {
+            "start": "2026-12-28T18:00:00+01:00",
+            "end": "2026-12-28T18:15:00+01:00",
+            "buy_price": 0.25,
+            "sell_price": 0.08,
+        },
+        # Tomorrow (Dec 29 CET) stored in UTC (23:00 UTC Dec 28 = 00:00 CET Dec 29!)
+        {
+            "start": "2026-12-28T23:00:00+00:00",
+            "end": "2026-12-28T23:15:00+00:00",
+            "buy_price": 0.30,
+            "sell_price": 0.12,
+        },
+        {
+            "start": "2026-12-29T12:00:00+00:00",
+            "end": "2026-12-29T12:15:00+00:00",
+            "buy_price": 0.40,
+            "sell_price": 0.20,
+        },
+    ]
+
+    def _as_cet(dt: datetime) -> datetime:
+        return dt.astimezone(cet)
+
+    today_buy, today_sell = compute_chart_day_average_prices(
+        schedule, date(2026, 12, 28), as_local_fn=_as_cet
+    )
+    tomorrow_buy, tomorrow_sell = compute_chart_day_average_prices(
+        schedule, date(2026, 12, 29), as_local_fn=_as_cet
+    )
+
+    assert today_buy == pytest.approx(0.20)
+    assert today_sell == pytest.approx(0.05)
+    assert tomorrow_buy == pytest.approx(0.35)
+    assert tomorrow_sell == pytest.approx(0.16)
+    assert today_buy != tomorrow_buy
+    assert today_sell != tomorrow_sell

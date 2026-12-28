@@ -106,21 +106,15 @@ class SolixActionSensor(_BaseSolixSensor):
         res = self.coordinator.data
         schedule = self.coordinator.get_combined_chart_schedule()
         daily_totals = self.coordinator.get_active_chart_daily_totals(schedule)
+        avg_buy, avg_sell = self.coordinator.get_active_chart_average_prices(schedule)
         if res is None:
-            return {"schedule": schedule, "daily_totals": daily_totals}
+            return {
+                "schedule": schedule,
+                "daily_totals": daily_totals,
+                "average_buy_price": avg_buy,
+                "average_sell_price": avg_sell,
+            }
         temp_c = self.coordinator.read_battery_temperature_c()
-        total_h = 0.0
-        weighted_buy = 0.0
-        weighted_sell = 0.0
-        for slot in res.slots:
-            dt = max(0.0, (slot.end - slot.start).total_seconds() / 3600.0)
-            if dt <= 0.0:
-                continue
-            weighted_buy += slot.buy_price * dt
-            weighted_sell += slot.sell_price * dt
-            total_h += dt
-        avg_buy = round(weighted_buy / total_h, 5) if total_h > 0.0 else None
-        avg_sell = round(weighted_sell / total_h, 5) if total_h > 0.0 else None
         return {
             "solve_time_ms": round(res.solve_time_ms, 2),
             "terminal_soc_pct": round(res.terminal_soc_pct, 1),
