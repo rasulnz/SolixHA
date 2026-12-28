@@ -23,7 +23,6 @@ async def async_get_config_entry_diagnostics(
         "shadow_mode": coordinator.controller.config.shadow_mode,
         "smart_feed_in": {
             "enabled": coordinator.smart_feed_in.enabled,
-            "bonus_pct": coordinator.smart_feed_in.bonus_pct,
         },
         "backup": coordinator.build_backup_dict(),
     }

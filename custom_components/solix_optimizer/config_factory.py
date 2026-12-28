@@ -50,7 +50,6 @@ from .const import (
     CONF_SELL_SENSOR_EXTRA_FEE,
     CONF_SELL_SENSOR_IS_EX_VAT,
     CONF_SHADOW_MODE,
-    CONF_SMART_FEED_IN_BONUS_PCT,
     CONF_SMART_FEED_IN_ENABLED,
     CONF_VACATION_BASELOAD_W,
     CONF_VAT_RATE,
@@ -82,7 +81,6 @@ from .const import (
     DEFAULT_ROUND_TRIP_EFFICIENCY,
     DEFAULT_SALDERING_ENABLED,
     DEFAULT_SELL_FEE_EX_VAT,
-    DEFAULT_SMART_FEED_IN_BONUS_PCT,
     DEFAULT_SMART_FEED_IN_ENABLED,
     DEFAULT_VACATION_BASELOAD_W,
     DEFAULT_VAT_RATE,
@@ -192,9 +190,6 @@ def build_smart_feed_in_config(cfg: Mapping[str, Any]) -> SmartFeedInConfig:
     """Build SmartFeedInConfig dataclass from merged config entry data/options."""
     return SmartFeedInConfig(
         enabled=bool(cfg.get(CONF_SMART_FEED_IN_ENABLED, DEFAULT_SMART_FEED_IN_ENABLED)),
-        bonus_pct=float(
-            cfg.get(CONF_SMART_FEED_IN_BONUS_PCT, DEFAULT_SMART_FEED_IN_BONUS_PCT)
-        ),
     )
 
 

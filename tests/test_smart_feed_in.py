@@ -26,7 +26,6 @@ from custom_components.solix_optimizer.const import (
     CONF_PRICE_BUY_ENTITY,
     CONF_PRICING_MODE,
     CONF_PV_POWER_ENTITY,
-    CONF_SMART_FEED_IN_BONUS_PCT,
     CONF_SMART_FEED_IN_ENABLED,
     CONF_SOLAR_FORECAST_ENTITY,
     PRICING_MODE_BUY_ALL_IN_DERIVED_SELL,
@@ -58,25 +57,13 @@ SUMMER_NOON_UTC = datetime(2026, 6, 21, 11, 0, tzinfo=UTC)
 SUMMER_NIGHT_UTC = datetime(2026, 6, 21, 1, 0, tzinfo=UTC)
 
 
-def test_smart_feed_in_config_factory_defaults_and_clamping() -> None:
-    """SmartFeedInConfig defaults to disabled / 0.0% and clamps percentage safely."""
+def test_smart_feed_in_config_factory_defaults() -> None:
+    """SmartFeedInConfig defaults to disabled and preserves enabled flag."""
     default_cfg = build_smart_feed_in_config({})
     assert default_cfg.enabled is False
-    assert default_cfg.bonus_pct == pytest.approx(0.0)
 
-    enabled_cfg = build_smart_feed_in_config(
-        {
-            CONF_SMART_FEED_IN_ENABLED: True,
-            CONF_SMART_FEED_IN_BONUS_PCT: 15.0,
-        }
-    )
+    enabled_cfg = build_smart_feed_in_config({CONF_SMART_FEED_IN_ENABLED: True})
     assert enabled_cfg.enabled is True
-    assert enabled_cfg.bonus_pct == pytest.approx(15.0)
-
-    clamped_low = build_smart_feed_in_config({CONF_SMART_FEED_IN_BONUS_PCT: -5.0})
-    clamped_high = build_smart_feed_in_config({CONF_SMART_FEED_IN_BONUS_PCT: 150.0})
-    assert clamped_low.bonus_pct == pytest.approx(0.0)
-    assert clamped_high.bonus_pct == pytest.approx(100.0)
 
 
 def test_translations_and_strings_contain_smart_feed_in_descriptions() -> None:
@@ -90,12 +77,7 @@ def test_translations_and_strings_contain_smart_feed_in_descriptions() -> None:
     opts_sec = strings_data["options"]["step"]["solar"]["sections"]["smart_feed_in"]
     for sec in (setup_sec, opts_sec):
         assert CONF_SMART_FEED_IN_ENABLED in sec["data"]
-        assert CONF_SMART_FEED_IN_BONUS_PCT in sec["data"]
         assert CONF_SMART_FEED_IN_ENABLED in sec["data_description"]
-        bonus_desc = sec["data_description"][CONF_SMART_FEED_IN_BONUS_PCT].lower()
-        assert "sunrise" in bonus_desc and "sunset" in bonus_desc
-        assert "positive" in bonus_desc
-        assert "battery" in bonus_desc
 
 
 def test_bare_spot_price_detection_across_all_pricing_modes() -> None:
@@ -380,10 +362,10 @@ def test_chart_history_curtailment_flag_roundtrip_filter_and_backfill_protection
     assert existing["2026-06-21"]["2026-06-21T11:15:00+00:00"]["solar_curtailed"] is True
 
 
-def test_optimizer_does_not_apply_smart_feed_in_bonus_to_battery_export() -> None:
-    """Smart Feed-In config/bonus must NOT alter home battery export pricing in optimizer.py."""
-    base_cfg = {CONF_SMART_FEED_IN_ENABLED: False, CONF_SMART_FEED_IN_BONUS_PCT: 0.0}
-    sfi_cfg = {CONF_SMART_FEED_IN_ENABLED: True, CONF_SMART_FEED_IN_BONUS_PCT: 15.0}
+def test_optimizer_does_not_alter_battery_export_with_smart_feed_in() -> None:
+    """Smart Feed-In toggle must NOT alter home battery export pricing in optimizer.py."""
+    base_cfg = {CONF_SMART_FEED_IN_ENABLED: False}
+    sfi_cfg = {CONF_SMART_FEED_IN_ENABLED: True}
 
     slots = [
         PriceSlot(
@@ -454,7 +436,6 @@ async def test_async_fetch_market_inputs_detects_curtailment_and_preserves_upcom
         CONF_SOLAR_FORECAST_ENTITY: "sensor.solar_forecast",
         CONF_PV_POWER_ENTITY: "sensor.pv_power",
         CONF_SMART_FEED_IN_ENABLED: True,
-        CONF_SMART_FEED_IN_BONUS_PCT: 15.0,
     }
     latest_bd = LoadBreakdown(
         p1_net_w=400.0,

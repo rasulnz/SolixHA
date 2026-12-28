@@ -81,7 +81,6 @@ from .const import (
     CONF_SELL_SENSOR_EXTRA_FEE,
     CONF_SELL_SENSOR_IS_EX_VAT,
     CONF_SHADOW_MODE,
-    CONF_SMART_FEED_IN_BONUS_PCT,
     CONF_SMART_FEED_IN_ENABLED,
     CONF_SOLAR_FORECAST_ENTITY,
     CONF_VACATION_BASELOAD_W,
@@ -117,7 +116,6 @@ from .const import (
     DEFAULT_ROUND_TRIP_EFFICIENCY,
     DEFAULT_SALDERING_ENABLED,
     DEFAULT_SELL_FEE_EX_VAT,
-    DEFAULT_SMART_FEED_IN_BONUS_PCT,
     DEFAULT_SMART_FEED_IN_ENABLED,
     DEFAULT_VACATION_BASELOAD_W,
     DEFAULT_VACATION_MIN_DISCHARGE_W,
@@ -312,12 +310,6 @@ def _smart_feed_in_fields_schema(defaults: dict[str, Any]) -> dict[Any, Any]:
                 CONF_SMART_FEED_IN_ENABLED, DEFAULT_SMART_FEED_IN_ENABLED
             ),
         ): selector.BooleanSelector(),
-        vol.Optional(
-            CONF_SMART_FEED_IN_BONUS_PCT,
-            default=defaults.get(
-                CONF_SMART_FEED_IN_BONUS_PCT, DEFAULT_SMART_FEED_IN_BONUS_PCT
-            ),
-        ): _num_box(min_v=0.0, max_v=100.0, step=0.5, unit="%"),
     }
 
 

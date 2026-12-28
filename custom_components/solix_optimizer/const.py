@@ -157,12 +157,10 @@ CONF_PV_PEAK_KWP = "pv_peak_kwp"
 CONF_PV_TILT_DEG = "pv_tilt_deg"
 CONF_PV_AZIMUTH_DEG = "pv_azimuth_deg"
 CONF_SMART_FEED_IN_ENABLED = "smart_feed_in_enabled"
-CONF_SMART_FEED_IN_BONUS_PCT = "smart_feed_in_bonus_pct"
 
 DEFAULT_PV_TILT_DEG = 35.0  # Typical Dutch pitched roof tilt
 DEFAULT_PV_AZIMUTH_DEG = 180.0  # 180° = due South (90° = East, 270° = West)
 DEFAULT_SMART_FEED_IN_ENABLED = False
-DEFAULT_SMART_FEED_IN_BONUS_PCT = 0.0
 
 # Smart Feed-In (Slim Terugleveren) reactive curtailment detection thresholds
 CURTAILMENT_MIN_EXPECTED_SOLAR_W = 300.0
