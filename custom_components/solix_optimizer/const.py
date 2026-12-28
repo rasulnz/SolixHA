@@ -103,8 +103,8 @@ PRICING_MODES = (
 DEFAULT_VAT_RATE = 0.21  # 21% Dutch BTW
 DEFAULT_ENERGY_TAX_EX_VAT = 0.08802  # 2027 Dutch energiebelasting Schijf 1 (ex BTW), user-editable annually
 DEFAULT_BUY_FEE_EX_VAT = 0.015  # Typical Energy Provider purchase fee (ex BTW)
-DEFAULT_SELL_FEE_EX_VAT = 0.015  # Typical Energy Provider feed-in fee (ex BTW)
-DEFAULT_APPLY_VAT_TO_SELL = True
+DEFAULT_SELL_FEE_EX_VAT = 0.0105  # Typical Energy Provider feed-in fee (ex BTW)
+DEFAULT_APPLY_VAT_TO_SELL = False  # Post-saldering 2027 residential feed-in is ex-BTW
 DEFAULT_SALDERING_ENABLED = False  # Dutch salderingsregeling ends Jan 1, 2027
 
 # PV Coupling Modes

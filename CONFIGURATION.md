@@ -56,8 +56,8 @@ Turns your electricity price sensor into exact all-in **Buy** and **Sell / Feed-
 | **VAT / BTW Rate** | `0.21` | Decimal tax rate (`0.21` = 21% Dutch BTW). |
 | **Energy Tax (EB) ex VAT (€/kWh)** | `0.08802` | Statutory government electricity tax excluding VAT. |
 | **Provider Buy Surcharge ex VAT (€/kWh)** | `0.015` | Your energy provider's purchasing markup per kWh, excluding VAT. |
-| **Provider Feed-In Fee ex VAT (€/kWh)** | `0.015` | Feed-in fee deducted by your provider on exported kWh, excluding VAT. |
-| **Apply VAT (BTW) to Feed-In Price** | `ON` | Keep ON if your provider credits VAT on exported energy. |
+| **Provider Feed-In Fee ex VAT (€/kWh)** | `0.0105` | Feed-in fee deducted by your provider on exported kWh, excluding VAT. |
+| **Apply VAT (BTW) to Feed-In Price** | `OFF` | Keep OFF for post-saldering (2027+) residential contracts where feed-in is paid ex-BTW; turn ON only if your provider credits VAT on exported energy. |
 | **Saldering Enabled** | `OFF` | Turn **ON** if net metering (*saldering*) refunds Energy Tax on exported kWh. Keep **OFF** for post-saldering / non-net-metered feed-in contracts. |
 
 ### Collapsed: Separate Feed-In / Sell Price Sensor (Optional)
