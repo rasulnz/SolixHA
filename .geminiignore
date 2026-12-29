@@ -1,0 +1,13 @@
+# Exclude large/binary/sandbox/mirror files from Gemini CLI context & indexing
+dev/
+.venv-libs/
+custom_components/solix_optimizer/brand/
+custom_components/solix_optimizer/translations/en.json
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.pyc
+__pycache__/
+.pytest_cache/
+.ruff_cache/
