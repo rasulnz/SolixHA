@@ -120,6 +120,18 @@ def _has_apexcharts_resource(hass: HomeAssistant) -> bool:
         return False
 
 
+def _build_compact_time_xaxis() -> dict[str, Any]:
+    """Build compact 24h local-time X-axis config so tick labels do not overlap on mobile."""
+    return {
+        "labels": {
+            "format": "HH:mm",
+            "datetimeUTC": False,
+            "hideOverlappingLabels": True,
+            "rotate": 0,
+        }
+    }
+
+
 def _build_apex_chart_pair(
     action_ent: str,
     axis_limit: int,
@@ -146,7 +158,7 @@ def _build_apex_chart_pair(
         "type": "custom:apexcharts-card",
         "header": {
             "show": True,
-            "title": f"SolixFlow — {title_prefix} Battery {plan_noun} (4 States + SoC)",
+            "title": f"{title_prefix} Battery {plan_noun}",
             "show_states": True,
         },
         "graph_span": "24h",
@@ -156,15 +168,30 @@ def _build_apex_chart_pair(
             "chart": {"height": 300, "stacked": False},
             "legend": {"position": "top"},
             "grid": {"borderColor": "rgba(255,255,255,0.08)"},
+            "xaxis": _build_compact_time_xaxis(),
+            "annotations": {
+                "yaxis": [
+                    {
+                        "y": 0,
+                        "yAxisIndex": 0,
+                        "borderColor": "rgba(255,255,255,0.28)",
+                        "strokeDashArray": 0,
+                    }
+                ]
+            },
             "tooltip": {"shared": True, "intersect": False, "x": {"format": "ddd HH:mm"}},
         },
         "yaxis": [
             {
                 "id": "power",
-                "min": -axis_limit,
+                "min": "|-250|",
                 "max": axis_limit,
                 "decimals": 0,
-                "apex_config": {"tickAmount": 6, "title": {"text": "Power (W)"}},
+                "apex_config": {
+                    "tickAmount": 6,
+                    "forceNiceScale": True,
+                    "title": {"text": "Power (W)"},
+                },
             },
             {
                 "id": "soc",
@@ -216,8 +243,8 @@ def _build_apex_chart_pair(
                 "curve": "stepline",
                 "yaxis_id": "power",
                 "color": "#3498db",
-                "opacity": 0.45,
-                "stroke_width": 2,
+                "opacity": 0.35,
+                "stroke_width": 1.2,
                 "show": {"in_header": price_header_mode},
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
@@ -244,11 +271,12 @@ def _build_apex_chart_pair(
                 "entity": action_ent,
                 "name": "Grid Consumption (Import)",
                 "unit": " W",
-                "type": "line",
+                "type": "area",
                 "curve": "stepline",
                 "yaxis_id": "power",
                 "color": "#ff6b6b",
-                "stroke_width": 1.8,
+                "opacity": 0.22,
+                "stroke_width": 1.2,
                 "show": {"in_header": price_header_mode},
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
@@ -339,7 +367,7 @@ def _build_apex_chart_pair(
         "type": "custom:apexcharts-card",
         "header": {
             "show": True,
-            "title": f"{title_prefix} Dynamic Electricity Prices (Buy vs. Sell)",
+            "title": f"{title_prefix} Electricity Prices",
             "show_states": True,
         },
         "graph_span": "24h",
@@ -352,6 +380,7 @@ def _build_apex_chart_pair(
                 "borderColor": "rgba(255,255,255,0.08)",
                 "padding": {"left": 31, "right": 78},
             },
+            "xaxis": _build_compact_time_xaxis(),
             "tooltip": {"shared": True, "intersect": False, "x": {"format": "ddd HH:mm"}},
         },
         "yaxis": [

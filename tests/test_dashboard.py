@@ -389,3 +389,72 @@ def test_dashboard_config_past_day_retroactive_flag_toggles() -> None:
         assert "Battery History" in sub_cards[1]["header"]["title"]
 
 
+def test_dashboard_mobile_chart_readability_defaults() -> None:
+    """Charts use compact titles, auto-scaled negative power Y-axis, HH:mm ticks, and translucent areas."""
+    ent_map = {
+        "action": "sensor.solix_action",
+        "chart_day": "select.solix_chart_day",
+    }
+    cfg = build_dashboard_config(ent_map, hard_max_power_w=3500.0, use_apexcharts=True)
+    plan_cards = cfg["views"][0]["sections"][0]["cards"][0]["cards"]
+    day_conds = {
+        c["conditions"][0]["state"]: c["card"]["cards"]
+        for c in plan_cards
+        if c.get("type") == "conditional"
+        and c["conditions"][0].get("entity") == "select.solix_chart_day"
+    }
+
+    # 1. Shortened chart header titles across Today, Tomorrow, Yesterday, and older past days
+    assert day_conds["Today"][0]["header"]["title"] == "Today's Battery Plan"
+    assert day_conds["Today"][1]["header"]["title"] == "Today's Electricity Prices"
+    assert day_conds["Tomorrow"][0]["header"]["title"] == "Tomorrow's Battery Plan"
+    assert day_conds["Tomorrow"][1]["header"]["title"] == "Tomorrow's Electricity Prices"
+    assert day_conds["Yesterday"][0]["header"]["title"] == "Yesterday's Battery History"
+    assert day_conds["Yesterday"][1]["header"]["title"] == "Yesterday's Electricity Prices"
+    assert day_conds["2 days ago"][0]["header"]["title"] == "2 days ago — Battery History"
+    assert day_conds["2 days ago"][1]["header"]["title"] == "2 days ago — Electricity Prices"
+
+    battery_card, price_card = day_conds["Today"]
+
+    # 2. Power Y-axis auto-scales negative bound with padding + nice scale and adds 0 W baseline
+    power_axis = battery_card["yaxis"][0]
+    assert power_axis["id"] == "power"
+    assert power_axis["min"] == "|-250|"
+    assert power_axis["max"] == 4500
+    assert power_axis["apex_config"]["forceNiceScale"] is True
+    zero_annotations = battery_card["apex_config"]["annotations"]["yaxis"]
+    assert len(zero_annotations) == 1
+    assert zero_annotations[0]["y"] == 0
+    assert zero_annotations[0]["yAxisIndex"] == 0
+
+    # 3. Compact local-time HH:mm X-axis labels on both Battery Plan and Electricity Prices charts
+    expected_xaxis = {
+        "labels": {
+            "format": "HH:mm",
+            "datetimeUTC": False,
+            "hideOverlappingLabels": True,
+            "rotate": 0,
+        }
+    }
+    assert battery_card["apex_config"]["xaxis"] == expected_xaxis
+    assert price_card["apex_config"]["xaxis"] == expected_xaxis
+    assert battery_card["apex_config"]["xaxis"] is not price_card["apex_config"]["xaxis"]
+
+    # 4. Translucent area fills + thin strokes for Self-Consumption and Grid Consumption; colors preserved
+    series_by_name = {s["name"]: s for s in battery_card["series"]}
+    self_cons = series_by_name["Self-Consumption (Home)"]
+    assert self_cons["type"] == "area"
+    assert self_cons["color"] == "#3498db"
+    assert self_cons["opacity"] == 0.35
+    assert self_cons["stroke_width"] == 1.2
+
+    grid_import = series_by_name["Grid Consumption (Import)"]
+    assert grid_import["type"] == "area"
+    assert grid_import["color"] == "#ff6b6b"
+    assert grid_import["opacity"] == 0.22
+    assert grid_import["stroke_width"] == 1.2
+
+    assert series_by_name["Solar Charge (PV)"]["color"] == "#f1c40f"
+    assert series_by_name["Grid Charge"]["color"] == "#2ecc71"
+    assert series_by_name["Grid Export (Sell)"]["color"] == "#e67e22"
+    assert series_by_name["Planned SoC (%)"]["color"] == "#e0e0e0"
