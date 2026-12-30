@@ -60,7 +60,7 @@ jobs:
           cat <<'EOF' > ~/.gemini/settings.json
           {
             "model": {
-              "maxSessionTurns": 35
+              "maxSessionTurns": 60
             },
             "security": {
               "environmentVariableRedaction": {
