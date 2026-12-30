@@ -799,3 +799,63 @@ async def test_startup_schedules_gap_backfill_when_initial_backfill_already_comp
     assert coord._chart_history[t1600.date().isoformat()][t1615.isoformat()]["source"] == "backfill"
     assert coord._chart_history[t1600.date().isoformat()][t1615.isoformat()]["grid_import_w"] == 900
 
+
+def test_sample_load_breakdown_prefers_split_battery_sensors_over_stale_signed() -> None:
+    """When both split charge/discharge and legacy signed sensors exist, live split sensors win."""
+    from types import SimpleNamespace
+
+    from custom_components.solix_optimizer.const import (
+        CONF_BATTERY_CHARGE_POWER_ENTITIES,
+        CONF_BATTERY_DISCHARGE_POWER_ENTITIES,
+        CONF_BATTERY_POWER_ENTITIES,
+        CONF_P1_NET_POWER_ENTITY,
+    )
+    from custom_components.solix_optimizer.telemetry import sample_load_breakdown
+
+    states = {
+        "sensor.p1_net": SimpleNamespace(state="400", attributes={"unit_of_measurement": "W"}),
+        "sensor.batt_signed": SimpleNamespace(state="unavailable", attributes={"unit_of_measurement": "W"}),
+        "sensor.batt_ch": SimpleNamespace(state="0", attributes={"unit_of_measurement": "W"}),
+        "sensor.batt_dis": SimpleNamespace(state="200", attributes={"unit_of_measurement": "W"}),
+    }
+    hass = SimpleNamespace(states=SimpleNamespace(get=lambda eid: states.get(eid)))
+    cfg = {
+        CONF_P1_NET_POWER_ENTITY: "sensor.p1_net",
+        CONF_BATTERY_POWER_ENTITIES: ["sensor.batt_signed"],
+        CONF_BATTERY_CHARGE_POWER_ENTITIES: ["sensor.batt_ch"],
+        CONF_BATTERY_DISCHARGE_POWER_ENTITIES: ["sensor.batt_dis"],
+    }
+    bd = sample_load_breakdown(hass, cfg)
+    assert bd is not None
+    assert bd.battery_discharge_w == pytest.approx(200.0)
+    assert bd.reconstructed_load_w == pytest.approx(600.0)
+
+
+def test_find_chart_history_gaps_dst_spring_forward_safe() -> None:
+    """UTC-epoch stepping in find_chart_history_gaps never duplicates or hangs across DST."""
+    from zoneinfo import ZoneInfo
+
+    ams = ZoneInfo("Europe/Amsterdam")
+    # 2026-03-29: EU DST spring-forward (01:45+01:00 -> 03:00+02:00)
+    t_before = datetime(2026, 3, 29, 1, 30, tzinfo=ams)
+    t_now = datetime(2026, 3, 29, 3, 30, tzinfo=ams)
+    live_slot = build_chart_history_slot(
+        t_before.isoformat(),
+        reconstruct_gross_load(p1_net_w=300.0, pv_w=0.0, battery_signed_w=0.0),
+        soc_pct=50.0,
+        buy_price=0.20,
+        sell_price=0.05,
+    )
+    live_slot["source"] = "live"
+    history = {"2026-03-29": {t_before.isoformat(): live_slot}}
+
+    gap = find_chart_history_gaps(history, t_now)
+    assert gap is not None
+    _, _, keys = gap
+    # Real elapsed intervals between 01:45 CET and 03:30 CEST = 3 x 15-min slots:
+    # 01:45+01:00, 03:00+02:00, 03:15+02:00
+    assert len(keys) == 3
+    assert keys[0].endswith("+01:00")
+    assert keys[1].endswith("+02:00")
+    assert keys[2].endswith("+02:00")
+

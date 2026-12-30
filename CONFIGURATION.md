@@ -91,6 +91,12 @@ If you don't have Forecast.Solar / Solcast — **or if Forecast.Solar goes offli
 | **Roof / Panel Tilt (°)** | `35` | Panel tilt angle from horizontal (`0°` = flat roof, `35°` = typical pitched roof). |
 | **Panel Compass Azimuth (°)** | `180` | Direction panels face (`90°` = East, `180°` = South, `270°` = West). |
 
+### Collapsed: Smart Feed-In (Slim Terugleveren)
+
+| Field | Default | What it is & How to set it |
+| :--- | :---: | :--- |
+| **Enable Smart Feed-In (Slim Terugleveren)** | `OFF` | Turn **ON** if your dynamic provider automatically curtails your solar inverter during zero/negative bare market prices. Prevents depressed `0 W` live PV readings during curtailed slots from dragging down upcoming positive-price solar forecasts. |
+
 ---
 
 ## 4. Battery Capacity, Power & Economics
@@ -123,11 +129,11 @@ If you don't have Forecast.Solar / Solcast — **or if Forecast.Solar goes offli
 
 | Field | Default | What it is & How to set it |
 | :--- | :---: | :--- |
-| **Derating Start Temperature (°C)** | `10` | Cell temperature below which LFP cold derating begins. |
+| **Derating Start Temperature (°C)** | `15` | Cell temperature below which LFP cold derating begins. |
 | **Charge Speed Factor at 5°C** | `0.50` | Expected fraction of max charge speed at 5°C (`0.50` = 50%). |
 | **Charge Speed Factor at 0°C** | `0.25` | Expected fraction of max charge speed at 0°C (`0.25` = 25%). |
-| **Discharge Speed Factor at 0°C** | `0.75` | Expected fraction of max discharge speed at 0°C (`0.75` = 75%). |
-| **Usable Capacity Factor at 0°C** | `0.85` | Expected fraction of usable kWh capacity at 0°C (`0.85` = 85%). |
+| **Discharge Speed Factor at 0°C** | `0.80` | Expected fraction of max discharge speed at 0°C (`0.80` = 80%). |
+| **Usable Capacity Factor at 0°C** | `0.88` | Expected fraction of usable kWh capacity at 0°C (`0.88` = 88%). |
 
 ---
 
@@ -177,10 +183,10 @@ SolixFlow learns your household load per weekday (`Monday..Sunday × 96` quarter
 | :--- | :---: | :--- |
 | **Habit Learning Window (weeks)** | `4` | Rolling EWMA memory per weekday (`4` weeks = 28 days — balances weekly noise smoothing with Dutch seasonal shifts). |
 | **'No Cooking Tonight' Start / End Hour** | `17` – `19` | Local start and end hours of your typical evening cooking window (e.g. `17:00–19:00`). |
-| **'No Cooking Tonight' Load Reduction (W)** | `800` | Watts subtracted during the cooking window when toggled ON (never drops below your baseload floor). |
-| **'Away Today' Load Scale Factor** | `0.40` | Multiplier applied to normal load when away (`0.40` = 40% of normal, floored at your baseload). |
-| **'Home All Day' Daytime Scale Factor** | `1.30` | Daytime (`08:00–22:00`) multiplier for high-load days like laundry/baking (`1.30` = +30%). If turned ON at/after `18:00`, automatically covers **Tomorrow** too so overnight charging buffers extra energy. |
-| **'Vacation Mode' Flat Baseload (W)** | `220` | Expected flat standby load (W) while on vacation (fridge, router, cameras). Stays ON across days & reboots until manually cancelled. |
+| **'No Cooking Tonight' Load Reduction (W)** | `650` | Watts subtracted during the cooking window when toggled ON (never drops below your baseload floor). |
+| **'Away Today' Load Scale Factor** | `0.45` | Multiplier applied to normal load when away (`0.45` = 45% of normal, floored at your baseload). |
+| **'Home All Day' Daytime Scale Factor** | `2.0` | Daytime (`08:00–22:00`) multiplier for high-load days like laundry/baking (`2.0` = 200%). If turned ON at/after `18:00`, automatically covers **Tomorrow** too so overnight charging buffers extra energy. |
+| **'Vacation Mode' Flat Baseload (W)** | `250` | Expected flat standby load (W) while on vacation (fridge, router, cameras). Stays ON across days & reboots until manually cancelled. |
 | **'Vacation Mode' Min Useful Discharge (W)** | `300` | In Vacation Mode, skips inefficient low-wattage trickle discharge below this threshold and focuses on profitable peak export arbitrage. |
 
 ---

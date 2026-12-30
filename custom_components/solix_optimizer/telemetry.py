@@ -146,21 +146,36 @@ def sample_load_breakdown(
     batt_signed: float | None = None
     batt_ch = 0.0
     batt_dis = 0.0
-    if batt_power_ents:
-        batt_signed = sum_watts(hass, batt_power_ents, require_all=True)
-        if batt_signed is None:
-            return None
-    else:
+    has_split_batt = bool(batt_ch_ents or batt_dis_ents)
+    if has_split_batt:
+        ch_ok = True
+        dis_ok = True
         if batt_ch_ents:
             batt_ch_val = sum_watts(hass, batt_ch_ents, require_all=True)
             if batt_ch_val is None:
-                return None
-            batt_ch = batt_ch_val
+                ch_ok = False
+            else:
+                batt_ch = batt_ch_val
         if batt_dis_ents:
             batt_dis_val = sum_watts(hass, batt_dis_ents, require_all=True)
             if batt_dis_val is None:
+                dis_ok = False
+            else:
+                batt_dis = batt_dis_val
+        if not (ch_ok and dis_ok):
+            # Fall back to single signed sensor only if user also configured one
+            if batt_power_ents:
+                batt_signed = sum_watts(hass, batt_power_ents, require_all=True)
+                if batt_signed is None:
+                    return None
+                batt_ch = 0.0
+                batt_dis = 0.0
+            else:
                 return None
-            batt_dis = batt_dis_val
+    elif batt_power_ents:
+        batt_signed = sum_watts(hass, batt_power_ents, require_all=True)
+        if batt_signed is None:
+            return None
 
     pv_w = read_watts(hass, cfg.get(CONF_PV_POWER_ENTITY)) or 0.0
 

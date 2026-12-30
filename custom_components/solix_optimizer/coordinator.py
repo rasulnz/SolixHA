@@ -15,6 +15,7 @@ AGENT ARCHITECTURE & SD-CARD INVARIANTS (READ BEFORE MODIFYING):
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -84,6 +85,7 @@ from .const import (
     TELEMETRY_SAMPLE_INTERVAL_SECONDS,
 )
 from .controller import SolixController
+from .dashboard import DASHBOARD_URL_PATH
 from .forecaster import HabitForecaster, compute_home_all_day_until
 from .models import ControlCommand, LoadBreakdown, LoadModifier, OptimizationResult
 from .optimization_pipeline import async_fetch_market_inputs, solve_battery_schedule
@@ -179,6 +181,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self._startup_backfill_scheduled: bool = False
         self._gap_backfill_checked_keys: set[str] = set()
         self._gap_backfill_running: bool = False
+        self._last_has_tomorrow_prices: bool | None = None
         self._cached_price_slots: list[Any] = []
         self._cached_solar_forecast_w: list[float] = []
         self._cached_raw_solar_forecast_w: list[float] = []
@@ -321,6 +324,11 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         pruned_hist = ch.prune_chart_history_dicts(
             self._chart_history, self._chart_day_flags, today
         )
+        cutoff_str = (today - timedelta(days=CHART_HISTORY_RETENTION_DAYS)).isoformat()
+        if self._gap_backfill_checked_keys:
+            self._gap_backfill_checked_keys = {
+                k for k in self._gap_backfill_checked_keys if k[:10] >= cutoff_str
+            }
         return bool(pruned_hist or self.forecaster.prune_recent_days(today))
 
     def _export_chart_history_dict(self) -> dict[str, Any]:
@@ -906,15 +914,30 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             slots, target_date, as_local_fn=dt_util.as_local
         )
 
-    def has_tomorrow_prices(self) -> bool:
-        """Return True if valid buy/sell price series exist for tomorrow."""
-        today = dt_util.as_local(dt_util.now()).date()
-        tomorrow_date = today + timedelta(days=1)
-        schedule = self.get_combined_chart_schedule()
-        avg_buy, avg_sell = ch.compute_chart_day_average_prices(
-            schedule, tomorrow_date, as_local_fn=dt_util.as_local
-        )
-        return avg_buy is not None and avg_sell is not None
+    def has_tomorrow_prices(self, result: OptimizationResult | None = None) -> bool:
+        """Return True if valid buy/sell price slots exist for tomorrow (independent of chart day)."""
+        res = result if result is not None else self.data
+        if res is None or not res.slots:
+            return False
+        tomorrow_date = dt_util.as_local(dt_util.now()).date() + timedelta(days=1)
+        for slot in res.slots:
+            if dt_util.as_local(slot.start).date() != tomorrow_date:
+                continue
+            if math.isfinite(slot.buy_price) and math.isfinite(slot.sell_price):
+                return True
+        return False
+
+    def _notify_dashboard_if_tomorrow_availability_changed(
+        self, result: OptimizationResult | None = None
+    ) -> None:
+        """Fire `lovelace_updated` on the rare False<->True tomorrow-price transition (<=2x/day)."""
+        now_has_tmr = self.has_tomorrow_prices(result)
+        prev = self._last_has_tomorrow_prices
+        self._last_has_tomorrow_prices = now_has_tmr
+        if prev is not None and prev != now_has_tmr and hasattr(self.hass, "bus"):
+            self.hass.bus.async_fire(
+                "lovelace_updated", {"url_path": DASHBOARD_URL_PATH}
+            )
 
     def build_status_note(self) -> str:
         """Generate a plain-English summary of the current battery, solar, and grid state."""
@@ -979,9 +1002,11 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             self._last_slot_spot_price = fetched.price_slots[0].spot_price
         if fetched.raw_solar_forecast_w:
             self._last_slot_expected_solar_w = fetched.raw_solar_forecast_w[0]
-        return await self._async_solve_and_dispatch(
+        result = await self._async_solve_and_dispatch(
             fetched.price_slots, fetched.solar_forecast_w, now
         )
+        self._notify_dashboard_if_tomorrow_availability_changed(result)
+        return result
 
     async def _async_solve_and_dispatch(
         self,

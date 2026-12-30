@@ -607,12 +607,13 @@ async def test_controller_override_grace_period_and_service_error_recovery() -> 
     assert c4.applied is False
     assert c4.reason == "service_error"
 
+    # Immediate retry 30s after service_error must NOT be blocked by mode-switch cooldown
     should_fail["flag"] = False
     calls.clear()
     c5 = await ctrl.apply_slot(
         _make_slot(ACTION_CHARGE, charge_w=2000.0),
         bat,
-        t0 + timedelta(minutes=15),
+        t0 + timedelta(minutes=10, seconds=30),
         call_service=_svc,
     )
     assert c5.applied is True

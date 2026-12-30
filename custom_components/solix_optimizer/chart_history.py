@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from .const import CHART_HISTORY_BACKFILL_VERSION, CHART_HISTORY_RETENTION_DAYS
@@ -172,15 +172,20 @@ def find_chart_history_gaps(
         scan_start = max(yest_real) if yest_real else None
 
     if scan_start is not None:
-        cursor = scan_start.replace(
-            minute=(scan_start.minute // 15) * 15, second=0, microsecond=0
-        )
-        while cursor < current_bucket_start:
-            epoch = (int(cursor.timestamp()) // 900) * 900
-            norm_key = cursor.isoformat()
-            if epoch not in present_epochs and norm_key not in ignored:
-                gap_dts.setdefault(norm_key, cursor)
-            cursor += timedelta(minutes=15)
+        tz = current_bucket_start.tzinfo
+        cursor_epoch = (int(scan_start.timestamp()) // 900) * 900
+        end_epoch = (int(current_bucket_start.timestamp()) // 900) * 900
+        while cursor_epoch < end_epoch:
+            if cursor_epoch not in present_epochs:
+                cursor_dt = (
+                    datetime.fromtimestamp(cursor_epoch, tz=UTC).astimezone(tz)
+                    if tz is not None
+                    else datetime.fromtimestamp(cursor_epoch, tz=UTC).replace(tzinfo=None)
+                )
+                norm_key = cursor_dt.isoformat()
+                if norm_key not in ignored:
+                    gap_dts.setdefault(norm_key, cursor_dt)
+            cursor_epoch += 900
 
     if not gap_dts:
         return None

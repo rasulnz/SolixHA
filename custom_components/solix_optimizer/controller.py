@@ -442,11 +442,12 @@ class SolixController:
                     )
                 self._last_applied_reserve_soc = reserve_pct
         except Exception:  # noqa: BLE001
-            # Reset applied state so the next cycle retries cleanly instead of thinking
-            # a partial sequence succeeded, while keeping the coordinator/sensors online.
+            # Reset applied state (and switch cooldown timestamp) so the next cycle
+            # or manual Re-optimize retries cleanly without getting blocked by cooldown.
             self._last_applied_mode = None
             self._last_applied_flow = None
             self._last_applied_w = None
+            self._last_mode_switch_at = None
             cmd = ControlCommand(
                 timestamp=now,
                 action=action,
