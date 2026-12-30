@@ -2,7 +2,7 @@ name: Gemini Agent (Issue to PR)
 
 on:
   issues:
-    types: [opened, labeled]
+    types: [labeled]
   issue_comment:
     types: [created]
   pull_request_review_comment:
@@ -25,10 +25,7 @@ jobs:
       github.repository == 'rasulnz/SolixHA' &&
       github.actor == 'rasulnz' &&
       (
-        (github.event_name == 'issues' && github.event.issue.user.login == 'rasulnz' && (
-          (github.event.action == 'opened' && contains(github.event.issue.labels.*.name, 'gemini')) ||
-          (github.event.action == 'labeled' && github.event.label.name == 'gemini')
-        )) ||
+        (github.event_name == 'issues' && github.event.issue.user.login == 'rasulnz' && github.event.action == 'labeled' && github.event.label.name == 'gemini') ||
         (github.event_name == 'issue_comment' && !github.event.issue.pull_request && github.event.issue.user.login == 'rasulnz' && github.event.comment.user.login == 'rasulnz' && (contains(github.event.comment.body, '@gemini') || contains(github.event.comment.body, '@Gemini'))) ||
         (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'rasulnz' && (contains(github.event.comment.body, '@gemini') || contains(github.event.comment.body, '@Gemini'))) ||
         (github.event_name == 'pull_request_review_comment' && github.event.comment.user.login == 'rasulnz' && (contains(github.event.comment.body, '@gemini') || contains(github.event.comment.body, '@Gemini')))
@@ -63,7 +60,7 @@ jobs:
           cat <<'EOF' > ~/.gemini/settings.json
           {
             "model": {
-              "maxSessionTurns": 20
+              "maxSessionTurns": 35
             },
             "security": {
               "environmentVariableRedaction": {
