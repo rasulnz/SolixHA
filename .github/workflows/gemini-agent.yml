@@ -20,15 +20,15 @@ permissions:
 jobs:
   gemini-work:
     # Defense-in-depth: strictly allow only rasulnz to trigger runs, and gate on
-    # the `gemini` label (issues) or `/ai` command (comments) to avoid accidental runs.
+    # the `gemini` label on both issues and PRs (no /ai command needed in comments).
     if: |
       github.repository == 'rasulnz/SolixHA' &&
       github.actor == 'rasulnz' &&
       (
         (github.event_name == 'issues' && github.event.issue.user.login == 'rasulnz' && github.event.action == 'labeled' && github.event.label.name == 'gemini') ||
-        (github.event_name == 'issue_comment' && !github.event.issue.pull_request && github.event.issue.user.login == 'rasulnz' && github.event.comment.user.login == 'rasulnz' && (contains(github.event.comment.body, '/ai') || contains(github.event.comment.body, '/AI'))) ||
-        (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'rasulnz' && (contains(github.event.comment.body, '/ai') || contains(github.event.comment.body, '/AI'))) ||
-        (github.event_name == 'pull_request_review_comment' && github.event.comment.user.login == 'rasulnz' && (contains(github.event.comment.body, '/ai') || contains(github.event.comment.body, '/AI')))
+        (github.event_name == 'issue_comment' && !github.event.issue.pull_request && github.event.issue.user.login == 'rasulnz' && github.event.comment.user.login == 'rasulnz' && contains(github.event.issue.labels.*.name, 'gemini')) ||
+        (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.login == 'rasulnz' && contains(github.event.issue.labels.*.name, 'gemini')) ||
+        (github.event_name == 'pull_request_review_comment' && github.event.comment.user.login == 'rasulnz' && contains(github.event.pull_request.labels.*.name, 'gemini'))
       )
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -205,10 +205,10 @@ jobs:
                   "Mode: Issue.\n"
                   "1. If key requirements/UX details are missing or ambiguous (and unresolved in comments): do NOT edit files/branches; "
                   f"post concise numbered questions via `gh issue comment {target} --body \"...\"` ending with "
-                  "\"Reply with '/ai <your answers>' (or '/ai go ahead') and I will implement this and open a PR.\"\n"
+                  "\"Reply here with your answers (or say 'go ahead') and I will implement this and open a PR.\"\n"
                   f"2. If clear or answered: `git checkout -b gemini/issue-{target} origin/main`, implement minimal clean fix per `GEMINI.md`, "
                   f"run checks, commit referencing #{target}, `git push -u origin gemini/issue-{target}`, "
-                  f"open PR via `gh pr create --title \"...\" --body \"Fixes #{target}\\n\\n<summary & tests>\"`, "
+                  f"open PR via `gh pr create --label gemini --title \"...\" --body \"Fixes #{target}\\n\\n<summary & tests>\"`, "
                   f"and comment the PR link on issue #{target}.\n"
               )
 
