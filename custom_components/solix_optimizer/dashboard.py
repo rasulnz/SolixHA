@@ -561,7 +561,24 @@ def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
         _build_chart_day_nav_card(ctx),
         _build_daily_totals_card(action_ent),
     ]
+    flag_bar = _build_retroactive_flag_bar(ctx)
     for label, offset in _DAY_SPECS:
+        day_cards: list[dict[str, Any]] = []
+        if offset < 0:
+            if flag_bar is not None:
+                day_cards.append(flag_bar)
+        else:
+            day_cards.append(
+                {
+                    "type": "markdown",
+                    "content": (
+                        "Select a past day (**Yesterday** .. **7 days ago**) using **Previous** "
+                        "or **Chart Day** above to retroactively exclude outlier days from your "
+                        "7-day habit baseline."
+                    ),
+                }
+            )
+        day_cards.extend(_build_apex_chart_pair(action_ent, axis_limit, label, offset))
         cards.append(
             {
                 "type": "conditional",
@@ -570,7 +587,7 @@ def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
                 ],
                 "card": {
                     "type": "vertical-stack",
-                    "cards": _build_apex_chart_pair(action_ent, axis_limit, label, offset),
+                    "cards": day_cards,
                 },
             }
         )
@@ -720,66 +737,6 @@ def _build_battery_plan_sections(ctx: DashboardContext) -> list[dict[str, Any]]:
     ]
 
 
-def _build_past_days_habits_sections(ctx: DashboardContext) -> list[dict[str, Any]]:
-    """Build the Past Days & Habits tab: single Battery History chart + retroactive toggles."""
-    action_ent = ctx.entity("action", DEFAULT_ACTION_ENTITY)
-    axis_limit = ctx.axis_limit
-    chart_day_ent = ctx.entity("chart_day", DEFAULT_CHART_DAY_ENTITY)
-    flag_bar = _build_retroactive_flag_bar(ctx)
-
-    cards: list[dict[str, Any]] = [
-        _build_chart_day_nav_card(ctx),
-        _build_daily_totals_card(action_ent),
-    ]
-
-    for label, offset in _DAY_SPECS:
-        day_cards: list[dict[str, Any]] = []
-        if offset < 0:
-            if flag_bar is not None:
-                day_cards.append(flag_bar)
-        else:
-            day_cards.append(
-                {
-                    "type": "markdown",
-                    "content": (
-                        "Select a past day (**Yesterday** .. **7 days ago**) using **Previous** "
-                        "or **Chart Day** above to retroactively exclude outlier days from your "
-                        "7-day habit baseline."
-                    ),
-                }
-            )
-        if ctx.use_apexcharts:
-            # Battery History chart only (no price chart on the Past Days & Habits tab)
-            battery_only_card = _build_apex_chart_pair(action_ent, axis_limit, label, offset)[0]
-            day_cards.append(battery_only_card)
-        cards.append(
-            {
-                "type": "conditional",
-                "conditions": [
-                    {"condition": "state", "entity": chart_day_ent, "state": label}
-                ],
-                "card": {
-                    "type": "vertical-stack",
-                    "cards": day_cards,
-                },
-            }
-        )
-
-    return [
-        {
-            "type": "grid",
-            "column_span": 3,
-            "cards": [
-                {
-                    "type": "vertical-stack",
-                    "grid_options": {"columns": "full"},
-                    "cards": cards,
-                }
-            ],
-        }
-    ]
-
-
 def _build_euro_savings_sections(ctx: DashboardContext) -> list[dict[str, Any]]:
     """Build the dedicated Euro Savings tab."""
     savings_card = _build_euro_savings_card(ctx, columns="full")
@@ -807,12 +764,6 @@ DASHBOARD_TABS: tuple[DashboardTab, ...] = (
         title="Battery Plan",
         icon=DASHBOARD_ICON,
         builder=_build_battery_plan_sections,
-    ),
-    DashboardTab(
-        path="habits",
-        title="Past Days & Habits",
-        icon="mdi:calendar-edit",
-        builder=_build_past_days_habits_sections,
     ),
     DashboardTab(
         path="savings",

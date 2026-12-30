@@ -75,9 +75,8 @@ docker compose -f dev/docker-compose.yml up
 
 ## Built-In Sidebar Dashboard
 
-SolixFlow **automatically registers a dedicated 3-tab `SolixFlow` dashboard in your Home Assistant sidebar** (`/solix-optimizer`) built on a modular native Lovelace tabs architecture (`DASHBOARD_TABS`) — no manual YAML setup required:
-- **Battery Plan** (`/solix-optimizer/plan`): Auto-resolves your exact entity IDs (even if assigned to an Area), auto-scales the power axis (`±4,500 W` for 1 group, `±8,000 W` for 2 groups, with `+1,000 W` headroom), shows the **Daily Totals (kWh)** bar, **Battery Plan / History**, and **15-Minute Dynamic Electricity Prices** charts with explicit units (`W`, `%`, `€/kWh`) and a **7-Day Chart Day Browser**, plus a compact single-row **Quick Toggles** bar.
-- **Past Days & Habits** (`/solix-optimizer/habits`): Browse past days (`Yesterday` .. `7 days ago`) with a focused **Battery History** chart and mutually exclusive retroactive exclusion toggles (**Exclude: Away**, **Exclude: No Cooking**, **Exclude: Home All Day**) to keep outlier days out of your 7-day habit baseline.
+SolixFlow **automatically registers a dedicated 2-tab `SolixFlow` dashboard in your Home Assistant sidebar** (`/solix-optimizer`) built on a modular native Lovelace tabs architecture (`DASHBOARD_TABS`) — no manual YAML setup required:
+- **Battery Plan** (`/solix-optimizer/plan`): Auto-resolves your exact entity IDs, auto-scales the power axis, shows the **Daily Totals (kWh)** bar, **Battery Plan / History**, and **15-Minute Dynamic Electricity Prices** charts with a **7-Day Chart Day Browser** (including retroactive outlier exclusion toggles for past days), plus a compact single-row **Quick Toggles** bar.
 - **Euro Savings** (`/solix-optimizer/savings`): Dedicated interactive **Euro Savings Browser** (`Day / Week / Month / Year` with `Previous / Current / Next` navigation and permanent monthly rollups).
 - Install **[ApexCharts Card](https://github.com/RomRider/apexcharts-card)** via Home Assistant Marketplace / Frontend for the interactive charts (falls back cleanly to a built-in Markdown schedule table until installed).
 
