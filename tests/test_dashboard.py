@@ -69,7 +69,7 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     tmr_cond = stack_cards[5]
     assert tmr_cond["type"] == "conditional"
     assert tmr_cond["conditions"][0]["state"] == "Tomorrow"
-    tmr_charts = tmr_cond["card"]["cards"]
+    tmr_charts = tmr_cond["card"]["cards"][1:]  # [markdown, battery_card, price_card]
     assert tmr_charts[0]["graph_span"] == "24h"
     assert tmr_charts[0]["span"]["offset"] == "+1d"
     assert tmr_charts[1]["span"]["offset"] == "+1d"
@@ -77,7 +77,7 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     today_cond = stack_cards[6]
     assert today_cond["type"] == "conditional"
     assert today_cond["conditions"][0]["state"] == "Today"
-    today_charts = today_cond["card"]["cards"]
+    today_charts = today_cond["card"]["cards"][1:]
     assert today_charts[0]["graph_span"] == "24h"
     assert today_charts[0]["yaxis"][0]["max"] == 8000
     assert today_charts[0]["series"][0]["entity"] == ent_map["action"]
@@ -116,10 +116,9 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     assert "entity" not in reopt_btn
     assert reopt_btn["tap_action"]["action"] == "call-service"
     assert reopt_btn["tap_action"]["service"] == "solix_optimizer.reoptimize"
-    # Euro Savings moved out of Battery Plan tab into its own dedicated tab (views[2])
     assert len(view["sections"][0]["cards"]) == 2
 
-    savings_view = cfg["views"][2]
+    savings_view = cfg["views"][1]
     assert savings_view["path"] == "savings"
     assert savings_view["title"] == "Euro Savings"
     savings_stack = savings_view["sections"][0]["cards"][0]
@@ -176,22 +175,22 @@ def test_dashboard_config_with_7day_chart_browser() -> None:
     assert len(day_conds) == 9
     assert day_conds[0]["conditions"][0]["state"] == "Tomorrow"
     # Tomorrow & Past days must use boolean True (not "raw") for data_generator series so headers never show N/A
-    tmr_bat_series = day_conds[0]["card"]["cards"][0]["series"]
+    tmr_bat_series = day_conds[0]["card"]["cards"][1]["series"]
     assert all(s["show"]["in_header"] is True for s in tmr_bat_series)
-    today_bat_series = day_conds[1]["card"]["cards"][0]["series"]
+    today_bat_series = day_conds[1]["card"]["cards"][1]["series"]
     assert all(s["show"]["in_header"] == "before_now" for s in today_bat_series)
     assert day_conds[1]["conditions"][0]["state"] == "Today"
     assert day_conds[2]["conditions"][0]["state"] == "Yesterday"
     assert day_conds[2]["card"]["cards"][0]["span"]["offset"] == "-1d"
     assert all(s["show"]["in_header"] is True for s in day_conds[2]["card"]["cards"][0]["series"])
     # Price chart headers: Today shows live before_now + averages; Tomorrow & Past days show only averages
-    today_price_series = day_conds[1]["card"]["cards"][1]["series"]
+    today_price_series = day_conds[1]["card"]["cards"][2]["series"]
     assert today_price_series[0]["show"]["in_header"] == "before_now"
     assert today_price_series[1]["show"]["in_header"] == "before_now"
     assert today_price_series[2]["attribute"] == "average_buy_price"
     assert today_price_series[3]["attribute"] == "average_sell_price"
-    for non_today_idx in (0, 2):  # Tomorrow, Yesterday
-        p_series = day_conds[non_today_idx]["card"]["cards"][1]["series"]
+    for non_today_idx, price_idx in ((0, 2), (2, 1)):  # Tomorrow (price at 2), Yesterday (no flag bar, price at 1)
+        p_series = day_conds[non_today_idx]["card"]["cards"][price_idx]["series"]
         assert p_series[0]["show"]["in_header"] is False
         assert p_series[1]["show"]["in_header"] is False
         assert p_series[2]["attribute"] == "average_buy_price"
@@ -203,12 +202,11 @@ def test_dashboard_config_with_7day_chart_browser() -> None:
 
 
 def test_default_tab_registry_contains_primary_battery_plan_tab() -> None:
-    """Default DASHBOARD_TABS exposes Battery Plan, Past Days & Habits, and Euro Savings tabs."""
-    assert len(DASHBOARD_TABS) == 3
-    assert [tab.path for tab in DASHBOARD_TABS] == ["plan", "habits", "savings"]
+    """Default DASHBOARD_TABS exposes Battery Plan and Euro Savings tabs."""
+    assert len(DASHBOARD_TABS) == 2
+    assert [tab.path for tab in DASHBOARD_TABS] == ["plan", "savings"]
     assert [tab.title for tab in DASHBOARD_TABS] == [
         "Battery Plan",
-        "Past Days & Habits",
         "Euro Savings",
     ]
     first_tab = DASHBOARD_TABS[0]
@@ -279,30 +277,28 @@ def test_multi_tab_dashboard_renders_additional_views_with_shared_context() -> N
         tabs=custom_tabs,
     )
 
-    assert len(cfg["views"]) == 5
+    assert len(cfg["views"]) == 4
     assert [v["path"] for v in cfg["views"]] == [
         "plan",
-        "habits",
         "savings",
         "diagnostics",
         "raw",
     ]
     assert [v["title"] for v in cfg["views"]] == [
         "Battery Plan",
-        "Past Days & Habits",
         "Euro Savings",
         "Diagnostics",
         "Raw",
     ]
 
-    diag_view = cfg["views"][3]
+    diag_view = cfg["views"][2]
     assert diag_view["type"] == "sections"
     assert diag_view["max_columns"] == 2
     diag_cards = diag_view["sections"][0]["cards"]
     assert diag_cards[0]["conditions"][0]["entity"] == ent_map["shadow_mode"]
     assert diag_cards[2]["content"] == "8000 W"
 
-    panel_view = cfg["views"][4]
+    panel_view = cfg["views"][3]
     assert panel_view["type"] == "panel"
     assert "sections" not in panel_view
     assert "max_columns" not in panel_view
@@ -310,7 +306,7 @@ def test_multi_tab_dashboard_renders_additional_views_with_shared_context() -> N
 
 
 def test_dashboard_config_past_day_retroactive_flag_toggles() -> None:
-    """Past Days & Habits tab shows single Battery History chart (no prices) + compact 3-button toggles."""
+    """Battery Plan tab includes retroactive exclusion note on Tomorrow/Today and flag bar + charts on past days."""
     ent_map = {
         "action": "sensor.solix_action",
         "average_buy_price": "sensor.solix_avg_buy",
@@ -325,7 +321,6 @@ def test_dashboard_config_past_day_retroactive_flag_toggles() -> None:
     }
     cfg = build_dashboard_config(ent_map, hard_max_power_w=3500.0, use_apexcharts=True)
 
-    # Tab 1 (Battery Plan) should have ONLY the 2 ApexCharts cards per day (no retroactive toggles)
     plan_cards = cfg["views"][0]["sections"][0]["cards"][0]["cards"]
     plan_day_conds = [
         c
@@ -334,42 +329,25 @@ def test_dashboard_config_past_day_retroactive_flag_toggles() -> None:
         and c["conditions"][0].get("entity") == "select.solix_chart_day"
     ]
     assert len(plan_day_conds) == 9
-    for cond in plan_day_conds:
-        sub_cards = cond["card"]["cards"]
-        assert len(sub_cards) == 2
-        assert all(c["type"] == "custom:apexcharts-card" for c in sub_cards)
 
-    # Tab 2 (Past Days & Habits) has Chart Day nav + single Battery History chart (no price chart!)
-    habits_view = cfg["views"][1]
-    assert habits_view["path"] == "habits"
-    assert habits_view["title"] == "Past Days & Habits"
-    habits_cards = habits_view["sections"][0]["cards"][0]["cards"]
-    assert habits_cards[0]["type"] == "horizontal-stack"  # Chart Day nav bar
-    day_conds = [
-        c
-        for c in habits_cards
-        if c.get("type") == "conditional"
-        and c["conditions"][0].get("entity") == "select.solix_chart_day"
-    ]
-    assert len(day_conds) == 9
-
-    # Tomorrow and Today show a helper hint + single battery chart (no retroactive toggle buttons)
+    # Tomorrow and Today show helper hint markdown + 2 ApexCharts cards
     for idx, expected_state in ((0, "Tomorrow"), (1, "Today")):
-        assert day_conds[idx]["conditions"][0]["state"] == expected_state
-        sub_cards = day_conds[idx]["card"]["cards"]
-        assert len(sub_cards) == 2
+        assert plan_day_conds[idx]["conditions"][0]["state"] == expected_state
+        sub_cards = plan_day_conds[idx]["card"]["cards"]
+        assert len(sub_cards) == 3
         assert sub_cards[0]["type"] == "markdown"
         assert sub_cards[1]["type"] == "custom:apexcharts-card"
+        assert sub_cards[2]["type"] == "custom:apexcharts-card"
 
-    # Yesterday .. 7 days ago show compact 3-button toggle row + SINGLE Battery History chart (no price chart)
+    # Yesterday .. 7 days ago show compact 3-button toggle row + 2 ApexCharts cards
     for idx, expected_state in (
         (2, "Yesterday"),
         (3, "2 days ago"),
         (8, "7 days ago"),
     ):
-        assert day_conds[idx]["conditions"][0]["state"] == expected_state
-        sub_cards = day_conds[idx]["card"]["cards"]
-        assert len(sub_cards) == 2
+        assert plan_day_conds[idx]["conditions"][0]["state"] == expected_state
+        sub_cards = plan_day_conds[idx]["card"]["cards"]
+        assert len(sub_cards) == 3
         flag_row = sub_cards[0]
         assert flag_row["type"] == "horizontal-stack"
         btns = flag_row["cards"]
@@ -386,7 +364,7 @@ def test_dashboard_config_past_day_retroactive_flag_toggles() -> None:
             for b in btns
         )
         assert sub_cards[1]["type"] == "custom:apexcharts-card"
-        assert "Battery History" in sub_cards[1]["header"]["title"]
+        assert sub_cards[2]["type"] == "custom:apexcharts-card"
 
 
 def test_dashboard_mobile_chart_readability_defaults() -> None:
@@ -405,16 +383,17 @@ def test_dashboard_mobile_chart_readability_defaults() -> None:
     }
 
     # 1. Shortened chart header titles across Today, Tomorrow, Yesterday, and older past days
-    assert day_conds["Today"][0]["header"]["title"] == "Today's Battery Plan"
-    assert day_conds["Today"][1]["header"]["title"] == "Today's Electricity Prices"
-    assert day_conds["Tomorrow"][0]["header"]["title"] == "Tomorrow's Battery Plan"
-    assert day_conds["Tomorrow"][1]["header"]["title"] == "Tomorrow's Electricity Prices"
+    assert day_conds["Today"][1]["header"]["title"] == "Today's Battery Plan"
+    assert day_conds["Today"][2]["header"]["title"] == "Today's Electricity Prices"
+    assert day_conds["Tomorrow"][1]["header"]["title"] == "Tomorrow's Battery Plan"
+    assert day_conds["Tomorrow"][2]["header"]["title"] == "Tomorrow's Electricity Prices"
     assert day_conds["Yesterday"][0]["header"]["title"] == "Yesterday's Battery History"
     assert day_conds["Yesterday"][1]["header"]["title"] == "Yesterday's Electricity Prices"
     assert day_conds["2 days ago"][0]["header"]["title"] == "2 days ago — Battery History"
     assert day_conds["2 days ago"][1]["header"]["title"] == "2 days ago — Electricity Prices"
 
-    battery_card, price_card = day_conds["Today"]
+    battery_card = day_conds["Today"][1]
+    price_card = day_conds["Today"][2]
 
     # 2. Power Y-axis auto-scales negative bound with padding + nice scale and adds 0 W baseline
     power_axis = battery_card["yaxis"][0]
