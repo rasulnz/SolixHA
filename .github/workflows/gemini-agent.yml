@@ -241,3 +241,22 @@ jobs:
           gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
           gemini_model: ${{ steps.route.outputs.model }}
           prompt: ${{ steps.route.outputs.prompt }}
+
+      - name: Ensure PR is created & linked (0-token fallback)
+        if: ${{ success() && !(github.event.pull_request != null || github.event.issue.pull_request != null) }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          BRANCH="gemini/issue-${TARGET_NUMBER}"
+          git fetch origin "$BRANCH" 2>/dev/null || exit 0
+          EXISTING_PR=$(gh pr list --head "$BRANCH" --state open --json url --jq '.[0].url')
+          if [ -n "$EXISTING_PR" ]; then
+            echo "PR already exists: $EXISTING_PR"
+            exit 0
+          fi
+          TITLE=$(git log -1 --pretty=%s "origin/${BRANCH}")
+          PR_URL=$(gh pr create --head "$BRANCH" --base main --label gemini --title "$TITLE" --body "Fixes #${TARGET_NUMBER}")
+          gh issue comment "$TARGET_NUMBER" --body "Opened PR: ${PR_URL}"
+          echo "Created fallback PR: $PR_URL"
