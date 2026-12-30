@@ -1,5 +1,6 @@
 # Exclude large/binary/sandbox/mirror files from Gemini CLI context & indexing
 dev/
+docs/images/
 .venv-libs/
 custom_components/solix_optimizer/brand/
 custom_components/solix_optimizer/translations/en.json

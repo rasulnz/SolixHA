@@ -6,6 +6,18 @@
 
 A hardware-agnostic **Home Assistant Custom Integration** (installable via **Home Assistant Marketplace** or manually) for **any Home Assistant-connected home battery** (single or multi-unit setups) on dynamic electricity contracts (**Nord Pool**, ENTSO-E, EnergyZero/ANWB, Tibber, Zonneplan, or any dynamic Energy Provider) with PV solar integration.
 
+## Screenshots
+
+### Battery Plan & 15-Minute Dynamic Electricity Prices
+*Auto-registered sidebar dashboard showing live status, cold-weather derating, 7-day chart navigation, daily kWh totals, 4-state battery schedule + SoC curve, and 15-minute Buy vs. Sell prices.*
+
+![SolixFlow Battery Plan & Dynamic Electricity Prices](docs/images/dashboard-planner.jpg)
+
+### Quick Toggles
+*Single-row mutually exclusive overrides (**No Cooking**, **Away Today**, **Home All Day**, **Vacation Mode**) plus instant **Re-Optimize**.*
+
+![SolixFlow Quick Toggles](docs/images/dashboard-quick-toggles.png)
+
 ## Highlights
 
 - **Pure-Python Exact Deterministic LP Optimizer (Zero C Dependencies)**: Solves 15-minute and 60-minute horizons (24–48h) to exact LP optimality in milliseconds — installs cleanly on **Raspberry Pi / Home Assistant OS (Alpine/`musl`)** with no `scipy`/`highspy` wheel issues.

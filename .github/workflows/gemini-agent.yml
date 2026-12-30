@@ -59,9 +59,6 @@ jobs:
           mkdir -p ~/.gemini
           cat <<'EOF' > ~/.gemini/settings.json
           {
-            "model": {
-              "maxSessionTurns": 60
-            },
             "security": {
               "environmentVariableRedaction": {
                 "enabled": true,
