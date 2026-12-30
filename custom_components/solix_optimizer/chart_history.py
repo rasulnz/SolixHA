@@ -65,6 +65,132 @@ def build_chart_history_slot(
     return slot_dict
 
 
+def build_missing_chart_history_slot(
+    slot_start_iso: str,
+    buy_price: float = 0.0,
+    sell_price: float = 0.0,
+) -> dict[str, Any]:
+    """Build an explicit missing/offline chart slot distinct from verified 0 W idle."""
+    return {
+        "start": slot_start_iso,
+        "action": "missing",
+        "solar_charge_w": None,
+        "grid_charge_w": None,
+        "self_consumption_w": None,
+        "export_w": None,
+        "grid_import_w": None,
+        "target_w": 0,
+        "soc_start_pct": None,
+        "soc_pct": None,
+        "buy_price": round(float(buy_price), 5),
+        "sell_price": round(float(sell_price), 5),
+        "placeholder": True,
+        "source": "missing",
+    }
+
+
+def is_missing_chart_slot(slot: Mapping[str, Any] | None) -> bool:
+    """Return True if `slot` represents an offline/missing placeholder interval."""
+    if slot is None:
+        return True
+    return bool(
+        slot.get("placeholder")
+        or slot.get("source") == "missing"
+        or slot.get("action") == "missing"
+    )
+
+
+def is_backfilled_chart_slot(slot: Mapping[str, Any] | None) -> bool:
+    """Return True if `slot` was populated via Recorder backfill or short-outage interpolation."""
+    if not slot:
+        return False
+    return bool(
+        slot.get("backfilled")
+        or slot.get("source") in ("backfill", "interpolated")
+    )
+
+
+def find_chart_history_gaps(
+    chart_history: Mapping[str, Mapping[str, Mapping[str, Any]]],
+    now_local: datetime,
+    *,
+    lookback_days: int = CHART_HISTORY_RETENTION_DAYS,
+    ignore_keys: Iterable[str] | None = None,
+) -> tuple[datetime, datetime, list[str]] | None:
+    """Detect missing/offline 15-minute chart intervals eligible for Recorder gap backfill.
+
+    Scans both explicit missing/placeholder entries (within ``lookback_days``) and
+    absent 15-minute slots between the earliest recorded real slot in the recent
+    window and the current 15-minute boundary. Returns ``(gap_start, gap_end, keys)``
+    or ``None`` when no gaps need attention.
+    """
+    current_bucket_start = now_local.replace(
+        minute=(now_local.minute // 15) * 15, second=0, microsecond=0
+    )
+    today = current_bucket_start.date()
+    cutoff_date = today - timedelta(days=max(1, int(lookback_days)))
+    ignored = set(ignore_keys) if ignore_keys else set()
+
+    gap_dts: dict[str, datetime] = {}
+    recorded_real_dts: list[datetime] = []
+    present_epochs: set[int] = set()
+
+    for day_str, day_map in chart_history.items():
+        try:
+            day_date = date.fromisoformat(day_str)
+        except ValueError:
+            continue
+        if day_date < cutoff_date or day_date > today:
+            continue
+        for key, slot in day_map.items():
+            raw_start = slot.get("start") or key
+            try:
+                slot_dt = datetime.fromisoformat(str(raw_start))
+            except ValueError:
+                continue
+            if slot_dt.tzinfo is not None and current_bucket_start.tzinfo is not None:
+                slot_dt = slot_dt.astimezone(current_bucket_start.tzinfo)
+            if slot_dt >= current_bucket_start:
+                continue
+            norm_key = slot_dt.isoformat()
+            epoch = (int(slot_dt.timestamp()) // 900) * 900
+            if is_missing_chart_slot(slot):
+                if norm_key not in ignored and key not in ignored:
+                    gap_dts[norm_key] = slot_dt
+            else:
+                present_epochs.add(epoch)
+                recorded_real_dts.append(slot_dt)
+
+    # Also catch absent 15-min slots after the earliest real slot today (or from the
+    # latest real slot yesterday when HA was offline across midnight into Today).
+    today_real = [dt for dt in recorded_real_dts if dt.date() == today]
+    if today_real:
+        scan_start: datetime | None = min(today_real)
+    else:
+        yesterday = today - timedelta(days=1)
+        yest_real = [dt for dt in recorded_real_dts if dt.date() == yesterday]
+        scan_start = max(yest_real) if yest_real else None
+
+    if scan_start is not None:
+        cursor = scan_start.replace(
+            minute=(scan_start.minute // 15) * 15, second=0, microsecond=0
+        )
+        while cursor < current_bucket_start:
+            epoch = (int(cursor.timestamp()) // 900) * 900
+            norm_key = cursor.isoformat()
+            if epoch not in present_epochs and norm_key not in ignored:
+                gap_dts.setdefault(norm_key, cursor)
+            cursor += timedelta(minutes=15)
+
+    if not gap_dts:
+        return None
+
+    ordered_items = sorted(gap_dts.items(), key=lambda item: item[1].timestamp())
+    earliest = ordered_items[0][1]
+    latest = ordered_items[-1][1] + timedelta(minutes=15)
+    return earliest, latest, [k for k, _ in ordered_items]
+
+
 def is_solar_curtailed_slot(slot: Mapping[str, Any] | None) -> bool:
     """Return True if a chart history slot is flagged as solar-curtailed."""
     return bool(slot and slot.get("solar_curtailed", False))
@@ -369,7 +495,6 @@ def seed_today_past_price_history(
             day_map[lk] = v
     chart_history[today_str] = day_map
 
-    curr_soc = round(current_soc_pct, 1)
     for slot in all_slots:
         s_start = as_local_fn(slot.start)
         s_end = as_local_fn(slot.end)
@@ -377,21 +502,11 @@ def seed_today_past_price_history(
             continue
         key = s_start.isoformat()
         if key not in day_map:
-            day_map[key] = {
-                "start": key,
-                "action": "idle",
-                "solar_charge_w": 0,
-                "grid_charge_w": 0,
-                "self_consumption_w": 0,
-                "export_w": 0,
-                "grid_import_w": 0,
-                "target_w": 0,
-                "soc_start_pct": curr_soc,
-                "soc_pct": curr_soc,
-                "buy_price": round(slot.buy_price, 5),
-                "sell_price": round(slot.sell_price, 5),
-                "placeholder": True,
-            }
+            day_map[key] = build_missing_chart_history_slot(
+                key,
+                buy_price=slot.buy_price,
+                sell_price=slot.sell_price,
+            )
         else:
             # Keep actual recorded battery telemetry, refresh exact prices
             day_map[key]["buy_price"] = round(slot.buy_price, 5)
@@ -477,11 +592,11 @@ def compute_chart_day_totals(
             except ValueError:
                 pass
 
-        solar_ch_kwh += max(0.0, float(item.get("solar_charge_w", 0.0))) * dt_h / 1000.0
-        grid_ch_kwh += max(0.0, float(item.get("grid_charge_w", 0.0))) * dt_h / 1000.0
-        self_cons_kwh += abs(float(item.get("self_consumption_w", 0.0))) * dt_h / 1000.0
-        export_kwh += abs(float(item.get("export_w", 0.0))) * dt_h / 1000.0
-        grid_imp_kwh += max(0.0, float(item.get("grid_import_w", 0.0))) * dt_h / 1000.0
+        solar_ch_kwh += max(0.0, float(item.get("solar_charge_w") or 0.0)) * dt_h / 1000.0
+        grid_ch_kwh += max(0.0, float(item.get("grid_charge_w") or 0.0)) * dt_h / 1000.0
+        self_cons_kwh += abs(float(item.get("self_consumption_w") or 0.0)) * dt_h / 1000.0
+        export_kwh += abs(float(item.get("export_w") or 0.0)) * dt_h / 1000.0
+        grid_imp_kwh += max(0.0, float(item.get("grid_import_w") or 0.0)) * dt_h / 1000.0
 
     return {
         "solar_charge_kwh": round(solar_ch_kwh, 2),

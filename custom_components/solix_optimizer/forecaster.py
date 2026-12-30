@@ -484,13 +484,20 @@ class HabitForecaster:
         slot_start: datetime,
         gross_load_w: float,
         active_modifiers: list[LoadModifier] | None = None,
+        *,
+        is_backfilled: bool = False,
+        slot_source: str | None = None,
     ) -> bool:
         """Record a completed 15-min gross load observation.
 
-        Returns False and skips EWMA update if an active one-shot LoadModifier
-        with pause_habit_learning=True covers this slot (e.g. 'No Cooking Tonight'
+        Returns False and skips EWMA update if the slot is marked as backfilled,
+        interpolated, or missing, or if an active one-shot LoadModifier with
+        pause_habit_learning=True covers this slot (e.g. 'No Cooking Tonight'
         or 'Away Today'), protecting the long-term weekly habit baseline.
         """
+        if is_backfilled or slot_source in ("backfill", "interpolated", "missing"):
+            return False
+
         if active_modifiers:
             slot_date = slot_start.date()
             for mod in active_modifiers:
@@ -887,6 +894,7 @@ _BACKFILL_EXPORTS = frozenset(
         "bucket_state_history_to_15m",
         "bucket_statistics_to_15m",
         "entities_needing_state_history_fallback",
+        "interpolate_short_chart_history_gaps",
         "merge_chart_history_slots",
         "reconstruct_backfill_samples",
         "reconstruct_chart_history_slots",

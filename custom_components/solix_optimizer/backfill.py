@@ -13,8 +13,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING, Any
 
-from .chart_history import build_chart_history_slot
-from .const import PV_COUPLING_AC
+from .chart_history import build_chart_history_slot, is_missing_chart_slot
+from .const import MAX_GAP_INTERPOLATION_SLOTS, PV_COUPLING_AC
 from .forecaster import reconstruct_gross_load
 from .price_adapter import TariffConfig, compute_effective_prices
 
@@ -356,11 +356,98 @@ def _merge_bucketed_sources(
     return merged
 
 
+def _slots_with_recorder_activity(
+    *,
+    sensors: BackfillSensorConfig,
+    units: Mapping[str, str | None],
+    start_time: datetime,
+    end_time: datetime,
+    statistics: Mapping[str, Sequence[Mapping[str, Any]]] | None,
+    state_history: Mapping[str, Sequence[Any]] | None,
+    entity_kinds: Mapping[str, str] | None = None,
+) -> set[int]:
+    """Return 15-min UTC slot epochs with actual Recorder samples for P1 or battery sensors.
+
+    Prevents stale pre-outage state-history readings (e.g. from ``include_start_time_state``)
+    from being stretched across intervals where Home Assistant itself was offline.
+    """
+    activity_entities = {
+        e
+        for e in (
+            sensors.p1_net_entity,
+            sensors.p1_import_entity,
+            sensors.p1_export_entity,
+            *sensors.battery_power_entities,
+            *sensors.battery_charge_entities,
+            *sensors.battery_discharge_entities,
+        )
+        if e
+    }
+    if not activity_entities:
+        return set()
+
+    window_start = start_time.timestamp()
+    window_end = end_time.timestamp()
+    active_epochs: set[int] = set()
+
+    if statistics:
+        for ent_id in activity_entities:
+            rows = statistics.get(ent_id)
+            if not rows:
+                continue
+            unit = units.get(ent_id)
+            kind = entity_kinds.get(ent_id, "power") if entity_kinds else "power"
+            for row in rows:
+                val = _parse_sensor_value(row.get("mean"), unit, kind=kind)
+                start_ts = _parse_timestamp(row.get("start"))
+                if val is None or start_ts is None:
+                    continue
+                end_ts = _parse_timestamp(row.get("end"))
+                if end_ts is None or end_ts <= start_ts:
+                    end_ts = start_ts + 3600.0
+                clamped_start = max(start_ts, window_start)
+                clamped_end = min(end_ts, window_end)
+                if clamped_end <= clamped_start:
+                    continue
+                slot_epoch = (int(clamped_start) // _SLOT_SECONDS) * _SLOT_SECONDS
+                while slot_epoch < clamped_end:
+                    if float(slot_epoch + _SLOT_SECONDS) <= window_end:
+                        active_epochs.add(slot_epoch)
+                    slot_epoch += _SLOT_SECONDS
+
+    if state_history:
+        for ent_id in activity_entities:
+            states = state_history.get(ent_id)
+            if not states:
+                continue
+            unit = units.get(ent_id)
+            kind = entity_kinds.get(ent_id, "power") if entity_kinds else "power"
+            for item in states:
+                parsed = _extract_state_event(item, unit, kind=kind)
+                if parsed is None:
+                    continue
+                ev_ts, val = parsed
+                if val is None:
+                    continue
+                if window_start <= ev_ts < window_end:
+                    slot_epoch = (int(ev_ts) // _SLOT_SECONDS) * _SLOT_SECONDS
+                    if float(slot_epoch + _SLOT_SECONDS) <= window_end:
+                        active_epochs.add(slot_epoch)
+
+    return active_epochs
+
+
 def _reconstruct_row_breakdown(
     row_map: Mapping[str, float],
     sensors: BackfillSensorConfig,
+    *,
+    strict_sensors: bool = False,
 ):
-    """Extract P1/PV/battery values from a bucketed row and reconstruct gross household load."""
+    """Extract P1/PV/battery values from a bucketed row and reconstruct gross household load.
+
+    When ``strict_sensors`` is True, configured P1 split sensors and battery power
+    sensors must be present in ``row_map`` instead of defaulting missing sensors to 0 W.
+    """
     p1_net_ent = sensors.p1_net_entity
     p1_imp_ent = sensors.p1_import_entity
     p1_exp_ent = sensors.p1_export_entity
@@ -370,9 +457,28 @@ def _reconstruct_row_breakdown(
     elif (p1_imp_ent and p1_imp_ent in row_map) or (
         p1_exp_ent and p1_exp_ent in row_map
     ):
+        if strict_sensors and (
+            (p1_imp_ent and p1_imp_ent not in row_map)
+            or (p1_exp_ent and p1_exp_ent not in row_map)
+        ):
+            return None
         p1_net = row_map.get(p1_imp_ent or "", 0.0) - row_map.get(p1_exp_ent or "", 0.0)
     else:
         return None
+
+    if strict_sensors:
+        if sensors.battery_power_entities:
+            if any(e not in row_map for e in sensors.battery_power_entities):
+                return None
+        else:
+            if sensors.battery_charge_entities and any(
+                e not in row_map for e in sensors.battery_charge_entities
+            ):
+                return None
+            if sensors.battery_discharge_entities and any(
+                e not in row_map for e in sensors.battery_discharge_entities
+            ):
+                return None
 
     pv_w = row_map.get(sensors.pv_entity, 0.0) if sensors.pv_entity else 0.0
     batt_signed = (
@@ -503,6 +609,8 @@ def reconstruct_chart_history_slots(
     statistics: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
     state_history: Mapping[str, Sequence[Any]] | None = None,
     local_tz: tzinfo | None = None,
+    strict_sensors: bool = False,
+    require_in_slot_activity: bool = False,
 ) -> dict[str, dict[str, dict[str, Any]]]:
     """Reconstruct 15-minute chart history slots grouped by local calendar day."""
     merged = _merge_bucketed_sources(
@@ -517,6 +625,20 @@ def reconstruct_chart_history_slots(
     if not merged:
         return {}
 
+    active_epochs: set[int] | None = None
+    if require_in_slot_activity:
+        active_epochs = _slots_with_recorder_activity(
+            sensors=config.sensors,
+            units=config.entity_units,
+            start_time=start_time,
+            end_time=end_time,
+            statistics=statistics,
+            state_history=state_history,
+            entity_kinds=config.entity_kinds,
+        )
+        if not active_epochs:
+            return {}
+
     tz = local_tz or end_time.tzinfo or UTC
     soc_ents = config.battery_soc_entities
     price_buy_ent = config.price_buy_entity
@@ -524,8 +646,12 @@ def reconstruct_chart_history_slots(
 
     by_day: dict[str, dict[str, dict[str, Any]]] = {}
     for slot_epoch in sorted(merged.keys()):
+        if active_epochs is not None and slot_epoch not in active_epochs:
+            continue
         row_map = merged[slot_epoch]
-        bd = _reconstruct_row_breakdown(row_map, config.sensors)
+        bd = _reconstruct_row_breakdown(
+            row_map, config.sensors, strict_sensors=strict_sensors
+        )
         if bd is None:
             continue
 
@@ -550,6 +676,7 @@ def reconstruct_chart_history_slots(
             sell_price=sell_p,
         )
         slot_dict["source"] = "backfill"
+        slot_dict["backfilled"] = True
         by_day.setdefault(day_str, {})[key] = slot_dict
 
     return by_day
@@ -559,23 +686,23 @@ def _is_protected_live_chart_slot(slot: Mapping[str, Any] | None) -> bool:
     """Return True if an existing chart slot is live SolixFlow telemetry that must not be overwritten."""
     if slot is None:
         return False
-    if slot.get("placeholder"):
+    if is_missing_chart_slot(slot):
         return False
     source = slot.get("source")
     if source == "live":
         return True
-    if source == "backfill":
+    if source in ("backfill", "interpolated"):
         return False
     # Legacy persisted slots (prior to `source` tagging): preserve slots with real telemetry
     # while allowing backfill to replace all-zero idle price placeholders.
     return bool(
         slot.get("action") != "idle"
         or slot.get("solar_curtailed")
-        or slot.get("grid_import_w", 0) != 0
-        or slot.get("solar_charge_w", 0) != 0
-        or slot.get("grid_charge_w", 0) != 0
-        or slot.get("self_consumption_w", 0) != 0
-        or slot.get("export_w", 0) != 0
+        or (slot.get("grid_import_w") or 0) != 0
+        or (slot.get("solar_charge_w") or 0) != 0
+        or (slot.get("grid_charge_w") or 0) != 0
+        or (slot.get("self_consumption_w") or 0) != 0
+        or (slot.get("export_w") or 0) != 0
     )
 
 
@@ -585,6 +712,7 @@ def merge_chart_history_slots(
 ) -> int:
     """Idempotently merge Recorder-backfilled chart slots into `existing_history`.
 
+    Precedence: ``live`` > ``backfill`` > ``interpolated`` > ``missing``/``placeholder``.
     Never overwrites live SolixFlow telemetry. Replaces price-only placeholders while
     preserving their exact Nord Pool buy/sell prices, and skips identical existing
     backfill slots so repeated runs return 0 and avoid unnecessary storage writes.
@@ -598,12 +726,18 @@ def merge_chart_history_slots(
                 continue
             candidate = dict(new_slot)
             if existing is not None:
+                # Never downgrade a Recorder backfill slot to an interpolated estimate
                 if (
-                    existing.get("placeholder") or not candidate.get("buy_price")
+                    existing.get("source") == "backfill"
+                    and candidate.get("source") == "interpolated"
+                ):
+                    continue
+                if (
+                    is_missing_chart_slot(existing) or not candidate.get("buy_price")
                 ) and existing.get("buy_price"):
                     candidate["buy_price"] = existing["buy_price"]
                 if (
-                    existing.get("placeholder") or not candidate.get("sell_price")
+                    is_missing_chart_slot(existing) or not candidate.get("sell_price")
                 ) and existing.get("sell_price"):
                     candidate["sell_price"] = existing["sell_price"]
                 if existing == candidate:
@@ -611,3 +745,150 @@ def merge_chart_history_slots(
             day_map[key] = candidate
             changed += 1
     return changed
+
+
+def _lerp(a: Any, b: Any, alpha: float) -> float:
+    val_a = float(a or 0.0)
+    val_b = float(b or 0.0)
+    return val_a + (val_b - val_a) * alpha
+
+
+def interpolate_short_chart_history_gaps(
+    chart_history: dict[str, dict[str, dict[str, Any]]],
+    *,
+    max_gap_slots: int = MAX_GAP_INTERPOLATION_SLOTS,
+    local_tz: tzinfo | None = None,
+) -> int:
+    """Interpolate short outages (<= ``max_gap_slots``) bounded by real telemetry slots.
+
+    Used as a fallback when Recorder also lacks samples for a brief Home Assistant outage.
+    Every interpolated slot is tagged with ``source="interpolated"``, ``backfilled=True``,
+    and ``interpolated=True`` so habit baselines can exclude it and real Recorder backfill
+    can still upgrade it if history arrives later.
+    """
+    if max_gap_slots < 1:
+        return 0
+
+    anchors: dict[int, tuple[datetime, Mapping[str, Any]]] = {}
+    existing_by_epoch: dict[int, Mapping[str, Any]] = {}
+    inferred_tz: tzinfo | None = local_tz
+
+    for day_map in chart_history.values():
+        for key, slot in day_map.items():
+            raw_start = slot.get("start") or key
+            try:
+                slot_dt = datetime.fromisoformat(str(raw_start))
+            except ValueError:
+                continue
+            if inferred_tz is None and slot_dt.tzinfo is not None:
+                inferred_tz = slot_dt.tzinfo
+            epoch = (int(slot_dt.timestamp()) // _SLOT_SECONDS) * _SLOT_SECONDS
+            existing_by_epoch[epoch] = slot
+            if is_missing_chart_slot(slot) or slot.get("source") == "interpolated":
+                continue
+            anchors[epoch] = (slot_dt, slot)
+
+    if len(anchors) < 2:
+        return 0
+
+    tz = inferred_tz or UTC
+    ordered_epochs = sorted(anchors.keys())
+    interpolated = 0
+
+    for idx in range(len(ordered_epochs) - 1):
+        epoch_a = ordered_epochs[idx]
+        epoch_b = ordered_epochs[idx + 1]
+        gap_slots = (epoch_b - epoch_a) // _SLOT_SECONDS - 1
+        if gap_slots < 1 or gap_slots > max_gap_slots:
+            continue
+
+        _, slot_a = anchors[epoch_a]
+        _, slot_b = anchors[epoch_b]
+        soc_a = slot_a.get("soc_pct")
+        if soc_a is None:
+            soc_a = slot_a.get("soc_start_pct")
+        soc_b = slot_b.get("soc_start_pct")
+        if soc_b is None:
+            soc_b = slot_b.get("soc_pct")
+        prev_soc = float(soc_a) if soc_a is not None else 50.0
+        next_soc = float(soc_b) if soc_b is not None else prev_soc
+
+        for step in range(1, gap_slots + 1):
+            target_epoch = epoch_a + step * _SLOT_SECONDS
+            existing = existing_by_epoch.get(target_epoch)
+            if (
+                existing is not None
+                and not is_missing_chart_slot(existing)
+                and existing.get("source") != "interpolated"
+            ):
+                continue
+
+            alpha = step / float(gap_slots + 1)
+            soc_r = round(max(0.0, min(100.0, prev_soc + (next_soc - prev_soc) * alpha)), 1)
+
+            solar_ch = round(max(0.0, _lerp(slot_a.get("solar_charge_w"), slot_b.get("solar_charge_w"), alpha)))
+            grid_ch = round(max(0.0, _lerp(slot_a.get("grid_charge_w"), slot_b.get("grid_charge_w"), alpha)))
+            self_cons = round(min(0.0, _lerp(slot_a.get("self_consumption_w"), slot_b.get("self_consumption_w"), alpha)))
+            export_w = round(min(0.0, _lerp(slot_a.get("export_w"), slot_b.get("export_w"), alpha)))
+            grid_imp = round(max(0.0, _lerp(slot_a.get("grid_import_w"), slot_b.get("grid_import_w"), alpha)))
+
+            total_ch = solar_ch + grid_ch
+            total_dis = abs(self_cons) + abs(export_w)
+            if total_ch >= total_dis and total_ch >= 5:
+                action = "charge"
+                self_cons = 0
+                export_w = 0
+                target_w = total_ch
+            elif abs(export_w) >= 5:
+                action = "discharge_export"
+                solar_ch = 0
+                grid_ch = 0
+                target_w = -total_dis
+            elif total_dis >= 5:
+                action = "self_consumption"
+                solar_ch = 0
+                grid_ch = 0
+                target_w = -total_dis
+            else:
+                action = "idle"
+                solar_ch = 0
+                grid_ch = 0
+                self_cons = 0
+                export_w = 0
+                target_w = 0
+
+            if existing is not None and existing.get("buy_price") is not None:
+                buy_p = float(existing["buy_price"])
+            else:
+                buy_p = _lerp(slot_a.get("buy_price"), slot_b.get("buy_price"), alpha)
+            if existing is not None and existing.get("sell_price") is not None:
+                sell_p = float(existing["sell_price"])
+            else:
+                sell_p = _lerp(slot_a.get("sell_price"), slot_b.get("sell_price"), alpha)
+
+            slot_dt = datetime.fromtimestamp(target_epoch, tz=UTC).astimezone(tz)
+            day_str = slot_dt.date().isoformat()
+            key = slot_dt.isoformat()
+            candidate: dict[str, Any] = {
+                "start": key,
+                "action": action,
+                "solar_charge_w": solar_ch,
+                "grid_charge_w": grid_ch,
+                "self_consumption_w": self_cons,
+                "export_w": export_w,
+                "grid_import_w": grid_imp,
+                "target_w": target_w,
+                "soc_start_pct": soc_r,
+                "soc_pct": soc_r,
+                "buy_price": round(buy_p, 5),
+                "sell_price": round(sell_p, 5),
+                "source": "interpolated",
+                "backfilled": True,
+                "interpolated": True,
+            }
+            day_map = chart_history.setdefault(day_str, {})
+            if day_map.get(key) != candidate:
+                day_map[key] = candidate
+                interpolated += 1
+
+    return interpolated

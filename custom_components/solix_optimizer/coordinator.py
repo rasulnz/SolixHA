@@ -37,6 +37,7 @@ from . import chart_history as ch
 from . import telemetry as tel
 from .backfill import (
     backfill_forecaster_from_recorder_data,
+    interpolate_short_chart_history_gaps,
     merge_chart_history_slots,
     reconstruct_chart_history_slots,
 )
@@ -72,6 +73,7 @@ from .const import (
     DEFAULT_NO_COOKING_END_HOUR,
     DEFAULT_NO_COOKING_START_HOUR,
     DOMAIN,
+    MAX_GAP_INTERPOLATION_SLOTS,
     MIN_HABIT_BOOTSTRAP_OBSERVATIONS,
     PV_COUPLING_AC,
     STORAGE_KEY_CHART_HISTORY,
@@ -88,6 +90,7 @@ from .optimization_pipeline import async_fetch_market_inputs, solve_battery_sche
 from .price_adapter import TariffConfig, is_market_price_non_positive
 from .recorder_bridge import (
     async_fetch_recorder_backfill_data,
+    async_fetch_recorder_gap_data,
     build_backfill_sensor_config,
     build_chart_backfill_config,
     find_latest_legacy_store_data,
@@ -167,12 +170,15 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         # In-RAM 15-min telemetry accumulator & 7-day persisted chart history
         self._bucket_start: datetime | None = None
         self._bucket_samples: list[LoadBreakdown] = []
+        self._bucket_missed_samples: int = 0
         self._bucket_pv_available: bool = False
         self._chart_history: dict[str, dict[str, dict[str, Any]]] = {}
         self._chart_day_flags: dict[str, dict[str, bool]] = {}
         self._chart_history_dirty: bool = False
         self._chart_history_backfilled: bool = False
         self._startup_backfill_scheduled: bool = False
+        self._gap_backfill_checked_keys: set[str] = set()
+        self._gap_backfill_running: bool = False
         self._cached_price_slots: list[Any] = []
         self._cached_solar_forecast_w: list[float] = []
         self._cached_raw_solar_forecast_w: list[float] = []
@@ -457,6 +463,18 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
     # ------------------------------------------------------------------
     # Lifecycle, Reinstall Recovery & Single-Shot 3-Hour Deferred Storage
     # ------------------------------------------------------------------
+    def _find_pending_chart_gap(self) -> tuple[datetime, datetime, list[str]] | None:
+        return ch.find_chart_history_gaps(
+            self._chart_history,
+            dt_util.as_local(dt_util.now()),
+            ignore_keys=self._gap_backfill_checked_keys,
+        )
+
+    def _schedule_gap_backfill(self) -> None:
+        if self._gap_backfill_running or not hasattr(self.hass, "async_create_task"):
+            return
+        self.hass.async_create_task(self.async_backfill_chart_gaps())
+
     def _schedule_startup_backfill(self) -> None:
         if self._startup_backfill_scheduled:
             return
@@ -469,6 +487,8 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             self.hass.async_create_task(
                 self.async_backfill_chart_history(days=CHART_HISTORY_RETENTION_DAYS)
             )
+        elif self._find_pending_chart_gap() is not None:
+            self._schedule_gap_backfill()
 
     def _find_latest_legacy_store_data(self, key_prefix: str) -> dict[str, Any] | None:
         return find_latest_legacy_store_data(self.hass, key_prefix, self.entry.entry_id)
@@ -655,19 +675,20 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
     async def _handle_telemetry_sample(self, now: datetime) -> None:
         """60s in-RAM sampler; throttles HA sensor publishing to protect SD card."""
+        now_local = dt_util.as_local(now)
+        if self._bucket_start is None:
+            self._bucket_start = now_local.replace(
+                minute=(now_local.minute // 15) * 15, second=0, microsecond=0
+            )
         breakdown = self._sample_load_breakdown()
         if breakdown is None:
+            self._bucket_missed_samples += 1
             return
 
         self._latest_breakdown = breakdown
         pv_ent = self._cfg.get(CONF_PV_POWER_ENTITY)
         if pv_ent and tel.read_watts(self.hass, pv_ent) is not None:
             self._bucket_pv_available = True
-        now_local = dt_util.as_local(now)
-        if self._bucket_start is None:
-            self._bucket_start = now_local.replace(
-                minute=(now_local.minute // 15) * 15, second=0, microsecond=0
-            )
         self._bucket_samples.append(breakdown)
         if len(self._bucket_samples) > 60:
             del self._bucket_samples[:-60]
@@ -696,7 +717,12 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
     async def _handle_quarter_hour(self, now: datetime) -> None:
         """Finalize completed 15-min bucket (habits + realized savings) and re-optimize."""
-        if self._bucket_samples and self._bucket_start is not None:
+        has_valid_bucket = (
+            self._bucket_start is not None
+            and bool(self._bucket_samples)
+            and len(self._bucket_samples) >= self._bucket_missed_samples
+        )
+        if has_valid_bucket and self._bucket_start is not None:
             pv_mode = str(self._cfg.get(CONF_PV_COUPLING_MODE, PV_COUPLING_AC))
             avg_bd = tel.average_load_breakdowns(self._bucket_samples, pv_mode)
             bucket_local = dt_util.as_local(self._bucket_start)
@@ -705,6 +731,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 slot_start=bucket_local,
                 gross_load_w=avg_bd.reconstructed_load_w,
                 active_modifiers=self.active_modifiers(),
+                slot_source="live",
             )
             self.savings.record_interval(
                 slot_start=bucket_local,
@@ -765,18 +792,49 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             )
             live_slot["source"] = "live"
             self._chart_history.setdefault(bucket_day, {})[bucket_key] = live_slot
+            # Re-open immediately preceding missing slots now that a live right-hand anchor exists
+            for back_step in range(1, MAX_GAP_INTERPOLATION_SLOTS + 1):
+                prev_key = (bucket_local - timedelta(minutes=15 * back_step)).isoformat()
+                self._gap_backfill_checked_keys.discard(prev_key)
             self._prune_chart_history(bucket_local.date())
             self._chart_history_dirty = True
             self._schedule_deferred_save()
             if is_new_day:
                 self._notify_chart_day()
+        elif self._bucket_start is not None:
+            # Sensors were unavailable for the interval: mark explicitly missing (never verified 0 W
+            # and never fed into 7-day habit baselines) so Recorder backfill can repair it.
+            bucket_local = dt_util.as_local(self._bucket_start)
+            bucket_day = bucket_local.date().isoformat()
+            bucket_key = bucket_local.isoformat()
+            existing = self._chart_history.get(bucket_day, {}).get(bucket_key)
+            if existing is None or ch.is_missing_chart_slot(existing):
+                slot_buy = self._last_slot_buy_price
+                slot_sell = self._last_slot_sell_price
+                for cached_slot in self._cached_price_slots:
+                    if cached_slot.start <= bucket_local < cached_slot.end:
+                        slot_buy = cached_slot.buy_price
+                        slot_sell = cached_slot.sell_price
+                        break
+                self._chart_history.setdefault(bucket_day, {})[bucket_key] = (
+                    ch.build_missing_chart_history_slot(
+                        bucket_key, buy_price=slot_buy, sell_price=slot_sell
+                    )
+                )
+                self._gap_backfill_checked_keys.discard(bucket_key)
+                self._prune_chart_history(bucket_local.date())
+                self._chart_history_dirty = True
+                self._schedule_deferred_save()
 
         self._bucket_samples.clear()
+        self._bucket_missed_samples = 0
         self._bucket_pv_available = False
         self._bucket_start = dt_util.as_local(now).replace(
             minute=(now.minute // 15) * 15, second=0, microsecond=0
         )
         await self.async_request_refresh()
+        if self._find_pending_chart_gap() is not None:
+            self._schedule_gap_backfill()
 
     async def _handle_midnight_reset(self, now: datetime) -> None:
         """Auto-reset expired one-shot daily event toggles and prune >7-day chart history."""
@@ -911,6 +969,8 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self._seed_today_past_price_history(
             fetched.used_buy_attrs, fetched.used_sell_attrs, fetched.used_tariff, now
         )
+        if self._startup_backfill_scheduled and self._find_pending_chart_gap() is not None:
+            self._schedule_gap_backfill()
         self._cached_price_slots = fetched.price_slots
         self._cached_solar_forecast_w = fetched.solar_forecast_w
         self._cached_raw_solar_forecast_w = fetched.raw_solar_forecast_w
@@ -1083,22 +1143,127 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             local_tz=now_local.tzinfo,
         )
         backfilled = merge_chart_history_slots(self._chart_history, backfilled_slots)
+        interpolated = interpolate_short_chart_history_gaps(
+            self._chart_history,
+            max_gap_slots=MAX_GAP_INTERPOLATION_SLOTS,
+            local_tz=now_local.tzinfo,
+        )
+        total_changed = backfilled + interpolated
 
         marked_backfilled = False
         if history_ok and not self._chart_history_backfilled:
             self._chart_history_backfilled = True
             marked_backfilled = True
 
-        if backfilled > 0:
+        if total_changed > 0:
             self._prune_chart_history(today)
             self._chart_history_dirty = True
             self._schedule_deferred_save()
             self._notify_chart_day()
-            _LOGGER.info("Backfilled %d 15-min chart history slots from Recorder", backfilled)
+            _LOGGER.info(
+                "Backfilled %d 15-min chart history slots from Recorder (%d interpolated)",
+                backfilled,
+                interpolated,
+            )
         elif marked_backfilled:
             self._chart_history_dirty = True
             self._schedule_deferred_save()
-        return backfilled
+        return total_changed
+
+    async def async_backfill_chart_gaps(
+        self,
+        *,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+        allow_interpolation: bool = True,
+    ) -> int:
+        """Backfill missing/offline 15-min chart gaps from high-res Recorder history.
+
+        Queries Recorder state history and 5-minute statistics strictly bounded to
+        the detected gap window. If Recorder also lacks samples for a brief outage
+        (<= MAX_GAP_INTERPOLATION_SLOTS), interpolates SoC/power between adjacent
+        real slots and tags slots as backfilled without touching 7-day habit baselines.
+        """
+        if self._gap_backfill_running:
+            return 0
+        self._gap_backfill_running = True
+        try:
+            now_local = dt_util.as_local(dt_util.now())
+            today = now_local.date()
+            gap_keys: list[str] = []
+            if start_time is None or end_time is None:
+                found = self._find_pending_chart_gap()
+                if found is None:
+                    return 0
+                gap_start, gap_end, gap_keys = found
+            else:
+                gap_start, gap_end = start_time, end_time
+
+            chart_cfg = build_chart_backfill_config(
+                self.hass,
+                self._cfg,
+                tariff_cfg=build_tariff_config(self._cfg),
+                fallback_soc_pct=self._read_current_soc_pct(),
+                fallback_buy_price=self._last_slot_buy_price,
+                fallback_sell_price=self._last_slot_sell_price,
+            )
+
+            backfilled = 0
+            fetched = await async_fetch_recorder_gap_data(
+                self.hass,
+                entity_ids=chart_cfg.entity_ids,
+                start_time=gap_start,
+                end_time=gap_end,
+                context_label="chart gap backfill",
+            )
+            if fetched is not None:
+                stats, state_history, _ = fetched
+                reconstructed = reconstruct_chart_history_slots(
+                    config=chart_cfg,
+                    start_time=gap_start,
+                    end_time=gap_end,
+                    statistics=stats,
+                    state_history=state_history,
+                    local_tz=now_local.tzinfo,
+                    strict_sensors=True,
+                    require_in_slot_activity=True,
+                )
+                backfilled = merge_chart_history_slots(self._chart_history, reconstructed)
+
+            interpolated = (
+                interpolate_short_chart_history_gaps(
+                    self._chart_history,
+                    max_gap_slots=MAX_GAP_INTERPOLATION_SLOTS,
+                    local_tz=now_local.tzinfo,
+                )
+                if allow_interpolation
+                else 0
+            )
+
+            # Mark unresolved gap keys as checked so unrecoverable outages don't re-query every tick
+            for g_key in gap_keys:
+                g_day = g_key[:10]
+                slot = self._chart_history.get(g_day, {}).get(g_key)
+                if ch.is_missing_chart_slot(slot):
+                    self._gap_backfill_checked_keys.add(g_key)
+                else:
+                    self._gap_backfill_checked_keys.discard(g_key)
+
+            total_changed = backfilled + interpolated
+            if total_changed > 0:
+                self._prune_chart_history(today)
+                self._chart_history_dirty = True
+                self._schedule_deferred_save()
+                self._notify_chart_day()
+                _LOGGER.info(
+                    "Repaired %d chart gap slots (%d from Recorder, %d interpolated)",
+                    total_changed,
+                    backfilled,
+                    interpolated,
+                )
+            return total_changed
+        finally:
+            self._gap_backfill_running = False
 
     # ------------------------------------------------------------------
     # Backup & Restore
