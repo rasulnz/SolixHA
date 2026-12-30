@@ -89,7 +89,7 @@ jobs:
           import subprocess
           import urllib.request
 
-          FLASH_MODEL = "gemini-2.5-flash"
+          FLASH_MODEL = "gemini-3.5-flash-lite"
           COMPLEX_MODEL = "gemini-4-neon"
           gh_out = os.environ["GITHUB_OUTPUT"]
 
