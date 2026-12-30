@@ -167,19 +167,106 @@ def test_savings_browse_day_week_month_year_and_markdown() -> None:
     # Empty tracker cannot step back at all
     empty = SavingsTracker()
     assert empty.max_browse_offset(ref, "day") == 0
+    assert empty.max_browse_offset(ref, "month") == 0
+    assert empty.max_browse_offset(ref, "year") == 0
+    assert empty.max_browse_offset(ref, "years") == 0
     assert empty.browse_period(ref, "day", 5)["offset"] == 0
+    assert empty.browse_period(ref, "month", 5)["offset"] == 0
+    assert empty.browse_period(ref, "month", 0)["recent"] == []
+    assert empty.browse_period(ref, "year", 0)["recent"] == []
+    assert empty.browse_period(ref, "years", 0)["recent"] == []
+    assert "*No recorded savings history for this period.*" in empty.format_browse_markdown(ref, "month", 0)
 
     m0 = tracker.browse_period(ref, "month", 0)
     assert "December 2026" in m0["label"]
     assert m0["summary"].net_eur == pytest.approx(2.40)
+    # Month view shows selected month summary and table of all days in that month (Dec 23, 22, 21)
+    assert len(m0["recent"]) == 3
+    assert m0["recent"][0]["label"] == "2026-12-23"
+    assert m0["recent"][0]["summary"].net_eur == pytest.approx(1.20)
+    assert m0["recent"][1]["label"] == "2026-12-22"
+    assert m0["recent"][1]["summary"].net_eur == pytest.approx(0.80)
+    assert m0["recent"][2]["label"] == "2026-12-21"
+    assert m0["recent"][2]["summary"].net_eur == pytest.approx(0.40)
 
     y0 = tracker.browse_period(ref, "year", 0)
     assert "2026" in y0["label"]
     assert y0["summary"].net_eur == pytest.approx(2.40)
+    # Year view shows selected year summary and all months (YYYY-MM) in that year
+    assert len(y0["recent"]) == 1
+    assert y0["recent"][0]["label"] == "2026-12"
+    assert y0["recent"][0]["summary"].net_eur == pytest.approx(2.40)
+
+    ys0 = tracker.browse_period(ref, "years", 0)
+    assert ys0["label"] == "All Years"
+    assert ys0["summary"].net_eur == pytest.approx(2.40)
+    # Years view shows all recorded years aggregated from permanent monthly history
+    assert len(ys0["recent"]) == 1
+    assert ys0["recent"][0]["label"] == "2026"
+    assert ys0["recent"][0]["summary"].net_eur == pytest.approx(2.40)
+
+    # Markdown table headers reflect period natural sub-breakdown
+    md_m = tracker.format_browse_markdown(ref, "month", 0)
+    assert "| Day | Net € | Gross € | Cycled kWh |" in md_m
+    assert "2026-12-23" in md_m
+
+    md_y = tracker.format_browse_markdown(ref, "year", 0)
+    assert "| Month | Net € | Gross € | Cycled kWh |" in md_y
+    assert "2026-12" in md_y
+
+    md_ys = tracker.format_browse_markdown(ref, "years", 0)
+    assert "| Year | Net € | Gross € | Cycled kWh |" in md_ys
+    assert "2026" in md_ys
 
     md = tracker.format_browse_markdown(ref, "day", 1)
     assert "Yesterday" in md
     assert "€0.80" in md
+
+
+def test_savings_browse_multi_year_and_compacted_history() -> None:
+    """Verifies Year and Years views with multi-year and compacted permanent monthly history."""
+    tracker = SavingsTracker()
+    # Populate historical months in 2024 and 2025 via monthly/daily buckets
+    tracker.load_dict(
+        {
+            "monthly": {
+                "2024-01": {"net": 10.0, "gross": 12.0, "deg": 2.0, "shadow": 0.0, "ch_kwh": 50.0, "dis_kwh": 50.0, "n": 300},
+                "2024-02": {"net": 15.0, "gross": 18.0, "deg": 3.0, "shadow": 0.0, "ch_kwh": 70.0, "dis_kwh": 70.0, "n": 280},
+                "2025-06": {"net": 25.0, "gross": 30.0, "deg": 5.0, "shadow": 0.0, "ch_kwh": 100.0, "dis_kwh": 100.0, "n": 400},
+            },
+            "daily": {
+                "2026-03-10": {"net": 1.5, "gross": 2.0, "deg": 0.5, "shadow": 0.0, "ch_kwh": 10.0, "dis_kwh": 10.0, "n": 96},
+                "2026-03-11": {"net": 2.5, "gross": 3.0, "deg": 0.5, "shadow": 0.0, "ch_kwh": 12.0, "dis_kwh": 12.0, "n": 96},
+            },
+        }
+    )
+    ref = date(2026, 3, 11)
+
+    # Years view: all recorded years aggregated from permanent monthly + daily history (2026, 2025, 2024)
+    ys = tracker.browse_period(ref, "years", 0)
+    assert ys["label"] == "All Years"
+    assert ys["summary"].net_eur == pytest.approx(54.0)  # 25 (2024) + 25 (2025) + 4.0 (2026)
+    assert [r["label"] for r in ys["recent"]] == ["2026", "2025", "2024"]
+    assert ys["recent"][0]["summary"].net_eur == pytest.approx(4.0)
+    assert ys["recent"][1]["summary"].net_eur == pytest.approx(25.0)
+    assert ys["recent"][2]["summary"].net_eur == pytest.approx(25.0)
+
+    # Year view for 2024 (offset 2)
+    y_2024 = tracker.browse_period(ref, "year", offset=2)
+    assert "2024" in y_2024["label"]
+    assert y_2024["summary"].net_eur == pytest.approx(25.0)
+    assert len(y_2024["recent"]) == 12  # Full past year shows all 12 months (2024-12..2024-01)
+    assert y_2024["recent"][0]["label"] == "2024-12"
+    assert y_2024["recent"][-1]["label"] == "2024-01"
+    assert y_2024["recent"][-1]["summary"].net_eur == pytest.approx(10.0)
+
+    # Month view for 2026-03 shows the recorded days in that month
+    m_mar = tracker.browse_period(ref, "month", offset=0)
+    assert "March 2026" in m_mar["label"]
+    assert m_mar["summary"].net_eur == pytest.approx(4.0)
+    assert len(m_mar["recent"]) == 11  # min_d=1 to max_d=11
+    assert m_mar["recent"][0]["label"] == "2026-03-11"
+    assert m_mar["recent"][0]["summary"].net_eur == pytest.approx(2.5)
 
 
 def test_backup_and_restore_roundtrip_and_diagnostics_unwrap() -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -272,40 +273,80 @@ class SavingsTracker:
                 earliest = d
         return earliest
 
-    def max_browse_offset(self, ref_date: date, period: str = "day") -> int:
+    def max_browse_offset(self, ref_date: date, period: str = "month") -> int:
         """Maximum allowed backward offset so users cannot browse before recorded data."""
         earliest = self.earliest_date()
         if earliest is None or earliest >= ref_date:
             return 0
         p = period.lower()
-        if p == "day":
-            return min(self._RETENTION_DAYS, max(0, (ref_date - earliest).days))
-        if p == "week":
-            cur_mon = ref_date - timedelta(days=ref_date.weekday())
-            ear_mon = earliest - timedelta(days=earliest.weekday())
-            return min(57, max(0, (cur_mon - ear_mon).days // 7))
         if p == "month":
             cur_m = ref_date.year * 12 + (ref_date.month - 1)
             ear_m = earliest.year * 12 + (earliest.month - 1)
             return max(0, cur_m - ear_m)
         if p == "year":
             return max(0, ref_date.year - earliest.year)
+        if p == "years":
+            return 0
+        if p == "day":
+            return min(self._RETENTION_DAYS, max(0, (ref_date - earliest).days))
+        if p == "week":
+            cur_mon = ref_date - timedelta(days=ref_date.weekday())
+            ear_mon = earliest - timedelta(days=earliest.weekday())
+            return min(57, max(0, (cur_mon - ear_mon).days // 7))
         return 0
 
     def browse_period(
         self,
         ref_date: date,
-        period: str = "day",
+        period: str = "month",
         offset: int = 0,
     ) -> dict[str, Any]:
-        """Return browsable savings summary & recent breakdown for Day/Week/Month/Year + offset."""
-        p = period.lower() if period.lower() in ("day", "week", "month", "year") else "day"
+        """Return browsable savings summary & natural breakdown for Month/Year/Years + offset."""
+        p = period.lower() if period.lower() in ("month", "year", "years", "day", "week") else "month"
         max_off = self.max_browse_offset(ref_date, p)
         off = max(0, min(int(offset), max_off))
         earliest = self.earliest_date()
         recent: list[dict[str, Any]] = []
 
-        if p == "day":
+        if p == "month":
+            total_m = (ref_date.year * 12 + (ref_date.month - 1)) - off
+            y, m0 = divmod(total_m, 12)
+            m = m0 + 1
+            m_date = date(y, m, 1)
+            label = (
+                f"This Month ({m_date.strftime('%B %Y')})"
+                if off == 0
+                else (f"Last Month ({m_date.strftime('%B %Y')})" if off == 1 else m_date.strftime("%B %Y"))
+            )
+            summary = self._aggregate_month(y, m)
+            if earliest is not None:
+                has_daily = any(k.startswith(f"{y:04d}-{m:02d}-") for k in self._daily)
+                if has_daily:
+                    num_days = calendar.monthrange(y, m)[1]
+                    max_d = min(num_days, ref_date.day) if (y == ref_date.year and m == ref_date.month) else num_days
+                    min_d = earliest.day if (y == earliest.year and m == earliest.month) else 1
+                    for day_num in range(max_d, min_d - 1, -1):
+                        d = date(y, m, day_num)
+                        s = self._aggregate_range(d, d)
+                        recent.append({"label": d.isoformat(), "summary": s})
+        elif p == "year":
+            y = ref_date.year - off
+            label = f"This Year ({y})" if off == 0 else (f"Last Year ({y})" if off == 1 else str(y))
+            summary = self._aggregate_year(y)
+            if earliest is not None:
+                max_m = ref_date.month if y == ref_date.year else 12
+                min_m = earliest.month if y == earliest.year else 1
+                for m_num in range(max_m, min_m - 1, -1):
+                    s = self._aggregate_month(y, m_num)
+                    recent.append({"label": f"{y:04d}-{m_num:02d}", "summary": s})
+        elif p == "years":
+            label = "All Years"
+            summary = self.summary_total()
+            if earliest is not None:
+                for yr in range(ref_date.year, earliest.year - 1, -1):
+                    s = self._aggregate_year(yr)
+                    recent.append({"label": str(yr), "summary": s})
+        elif p == "day":
             target = ref_date - timedelta(days=off)
             if off == 0:
                 label = f"Today ({target.strftime('%a %d %b %Y')})"
@@ -325,7 +366,7 @@ class SavingsTracker:
                     else ("Yesterday" if d == ref_date - timedelta(days=1) else d.strftime("%a %d %b"))
                 )
                 recent.append({"label": r_lbl, "summary": s})
-        elif p == "week":
+        else:  # week
             cur_mon = ref_date - timedelta(days=ref_date.weekday())
             ear_mon = (earliest - timedelta(days=earliest.weekday())) if earliest else None
             mon = cur_mon - timedelta(weeks=off)
@@ -344,32 +385,6 @@ class SavingsTracker:
                 recent.append(
                     {"label": f"W{w_num:02d} ({w_mon.strftime('%d %b')}–{w_sun.strftime('%d %b')})", "summary": s}
                 )
-        elif p == "month":
-            total_m = (ref_date.year * 12 + (ref_date.month - 1)) - off
-            ear_m = (earliest.year * 12 + (earliest.month - 1)) if earliest else None
-            y, m0 = divmod(total_m, 12)
-            m = m0 + 1
-            m_name = date(y, m, 1).strftime("%B %Y")
-            label = f"This Month ({m_name})" if off == 0 else (f"Last Month ({m_name})" if off == 1 else m_name)
-            summary = self._aggregate_month(y, m)
-            for k in range(6):
-                tm = total_m - k
-                if k > 0 and (ear_m is None or tm < ear_m):
-                    break
-                ry, rm0 = divmod(tm, 12)
-                rm = rm0 + 1
-                s = self._aggregate_month(ry, rm)
-                recent.append({"label": date(ry, rm, 1).strftime("%b %Y"), "summary": s})
-        else:  # year
-            y = ref_date.year - off
-            label = f"This Year ({y})" if off == 0 else (f"Last Year ({y})" if off == 1 else str(y))
-            summary = self._aggregate_year(y)
-            for k in range(5):
-                ry = y - k
-                if k > 0 and (earliest is None or ry < earliest.year):
-                    break
-                s = self._aggregate_year(ry)
-                recent.append({"label": str(ry), "summary": s})
 
         return {
             "period": p,
@@ -383,11 +398,11 @@ class SavingsTracker:
     def format_browse_markdown(
         self,
         ref_date: date,
-        period: str = "day",
+        period: str = "month",
         offset: int = 0,
         shadow_mode: bool = False,
     ) -> str:
-        """Format a compact Lovelace Markdown summary + recent history table (stored in RAM only)."""
+        """Format a compact Lovelace Markdown summary + natural breakdown table (stored in RAM only)."""
         data = self.browse_period(ref_date, period=period, offset=offset)
         s: PeriodSummary = data["summary"]
         show_shadow = shadow_mode or s.shadow_simulated_eur > 0.005 or any(
@@ -408,8 +423,15 @@ class SavingsTracker:
             ),
             "",
         ]
+        p = data["period"]
+        col0 = "Day" if p == "month" else ("Month" if p == "year" else ("Year" if p == "years" else "Period"))
+
+        if not data["recent"]:
+            lines.append("*No recorded savings history for this period.*")
+            return "\n".join(lines)
+
         if show_shadow:
-            lines.append("| Period | Net € | Shadow € | Cycled kWh |")
+            lines.append(f"| {col0} | Net € | Shadow € | Cycled kWh |")
             lines.append("| :--- | ---: | ---: | ---: |")
             for row in data["recent"]:
                 rs: PeriodSummary = row["summary"]
@@ -418,7 +440,7 @@ class SavingsTracker:
                     f"| {row['label']} | €{rs.net_eur:.2f} | €{rs.shadow_simulated_eur:.2f} | {cycled:.1f} |"
                 )
         else:
-            lines.append("| Period | Net € | Gross € | Cycled kWh |")
+            lines.append(f"| {col0} | Net € | Gross € | Cycled kWh |")
             lines.append("| :--- | ---: | ---: | ---: |")
             for row in data["recent"]:
                 rs = row["summary"]

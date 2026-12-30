@@ -123,12 +123,24 @@ def _install_ha_stubs(monkeypatch: pytest.MonkeyPatch, fixed_now: datetime) -> N
             "DataUpdateCoordinator": _FakeDataUpdateCoordinator,
         },
     )
+    class _FakeSelectEntity:
+        _attr_options: list[str] = []
+
+        @property
+        def options(self) -> list[str]:
+            return self._attr_options
+
+        def async_write_ha_state(self) -> None:
+            pass
+
     _make_mod("homeassistant.components", {})
     _make_mod("homeassistant.components.switch", {"SwitchEntity": _FakeSwitchEntity})
+    _make_mod("homeassistant.components.select", {"SelectEntity": _FakeSelectEntity})
 
-    # Ensure coordinator and switch modules reload cleanly against these stubs
+    # Ensure coordinator, switch, and select modules reload cleanly against these stubs
     monkeypatch.delitem(sys.modules, "custom_components.solix_optimizer.coordinator", raising=False)
     monkeypatch.delitem(sys.modules, "custom_components.solix_optimizer.switch", raising=False)
+    monkeypatch.delitem(sys.modules, "custom_components.solix_optimizer.select", raising=False)
 
 
 class _DummyEntry:
@@ -346,3 +358,52 @@ def test_reinstall_auto_recovers_prior_storage_files(
     recovered = coord._find_latest_legacy_store_data("solix_optimizer_savings")
     assert recovered is not None
     assert recovered["daily"]["2026-12-26"]["net"] == 1.45
+
+
+async def test_savings_browse_period_select_and_coordinator_stepping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifies Month/Year/Years select entity and RAM-only stepping in coordinator."""
+    now = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
+    _install_ha_stubs(monkeypatch, now)
+    coord_mod = importlib.import_module("custom_components.solix_optimizer.coordinator")
+    select_mod = importlib.import_module("custom_components.solix_optimizer.select")
+
+    assert select_mod._PERIOD_OPTIONS == ["Month", "Year", "Years"]
+
+    class _FakeHass:
+        config = object()
+
+    coord = coord_mod.SolixOptimizerCoordinator(hass=_FakeHass(), entry=_DummyEntry())
+    assert coord.savings_browse_period == "month"
+    assert coord.savings_browse_offset == 0
+
+    sel = select_mod.SolixSavingsPeriodSelect(coord, _DummyEntry())
+    assert sel.options == ["Month", "Year", "Years"]
+    assert sel.current_option == "Month"
+
+    # Selecting option updates coordinator
+    await sel.async_select_option("Year")
+    assert coord.savings_browse_period == "year"
+    assert sel.current_option == "Year"
+
+    await sel.async_select_option("Years")
+    assert coord.savings_browse_period == "years"
+    assert sel.current_option == "Years"
+
+    # Invalid / legacy options fall back to current or Month
+    await sel.async_select_option("invalid_option")
+    assert coord.savings_browse_period == "years"
+    coord.savings_browse_period = "unknown"
+    assert sel.current_option == "Month"
+
+    # Step and reset in RAM
+    coord.savings_browse_period = "years"
+    coord.step_savings_browse_offset(1)
+    # Years has max_browse_offset 0 -> remains 0
+    assert coord.savings_browse_offset == 0
+
+    coord.set_savings_browse_period("month")
+    assert coord.savings_browse_period == "month"
+    coord.reset_savings_browse_offset()
+    assert coord.savings_browse_offset == 0
