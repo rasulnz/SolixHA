@@ -217,7 +217,7 @@ def _build_apex_chart_pair(
                 "show": {"in_header": price_header_mode},
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
-                    ".map(s => [new Date(s.start).getTime(), s.solar_charge_w || 0]);"
+                    ".map(s => [new Date(s.start).getTime(), s.solar_charge_w ?? null]);"
                 ),
             },
             {
@@ -233,7 +233,7 @@ def _build_apex_chart_pair(
                 "show": {"in_header": price_header_mode},
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
-                    ".map(s => [new Date(s.start).getTime(), s.grid_charge_w || 0]);"
+                    ".map(s => [new Date(s.start).getTime(), s.grid_charge_w ?? null]);"
                 ),
             },
             {
@@ -281,7 +281,7 @@ def _build_apex_chart_pair(
                 "show": {"in_header": price_header_mode},
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
-                    ".map(s => [new Date(s.start).getTime(), s.grid_import_w || 0]);"
+                    ".map(s => [new Date(s.start).getTime(), s.grid_import_w ?? null]);"
                 ),
             },
             {

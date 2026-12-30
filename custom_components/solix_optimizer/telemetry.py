@@ -51,17 +51,29 @@ def read_watts(hass: HomeAssistant, entity_id: str | None) -> float | None:
     return to_watts(state.state, state.attributes.get("unit_of_measurement"))
 
 
-def sum_watts(hass: HomeAssistant, entity_ids: Sequence[str]) -> float | None:
-    """Sum Watts across a list of HA power sensors, returning None if none are available."""
+def sum_watts(
+    hass: HomeAssistant,
+    entity_ids: Sequence[str],
+    *,
+    require_all: bool = False,
+) -> float | None:
+    """Sum Watts across a list of HA power sensors, returning None if unavailable.
+
+    When ``require_all`` is True, returns None if any configured entity is
+    unavailable/unknown so missing sensors are never silently treated as 0 W.
+    """
     if not entity_ids:
         return None
     total = 0.0
     found = False
     for ent_id in entity_ids:
         val = read_watts(hass, ent_id)
-        if val is not None:
-            total += val
-            found = True
+        if val is None:
+            if require_all:
+                return None
+            continue
+        total += val
+        found = True
     return total if found else None
 
 
@@ -108,19 +120,49 @@ def sample_load_breakdown(
     hass: HomeAssistant,
     cfg: Mapping[str, Any],
 ) -> LoadBreakdown | None:
-    """Sample live P1, PV, and battery sensors and reconstruct gross household load."""
-    p1_net = read_watts(hass, cfg.get(CONF_P1_NET_POWER_ENTITY))
+    """Sample live P1, PV, and battery sensors and reconstruct gross household load.
+
+    Returns None when any configured P1 or battery power sensor is unavailable/unknown
+    so missing telemetry intervals are clearly distinguished from true 0 W readings.
+    """
+    p1_net_ent = cfg.get(CONF_P1_NET_POWER_ENTITY)
+    p1_imp_ent = cfg.get(CONF_P1_IMPORT_POWER_ENTITY)
+    p1_exp_ent = cfg.get(CONF_P1_EXPORT_POWER_ENTITY)
+
+    p1_net = read_watts(hass, p1_net_ent)
     if p1_net is None:
-        p1_imp = read_watts(hass, cfg.get(CONF_P1_IMPORT_POWER_ENTITY))
-        p1_exp = read_watts(hass, cfg.get(CONF_P1_EXPORT_POWER_ENTITY))
-        if p1_imp is None and p1_exp is None:
+        if not p1_imp_ent and not p1_exp_ent:
+            return None
+        p1_imp = read_watts(hass, p1_imp_ent) if p1_imp_ent else 0.0
+        p1_exp = read_watts(hass, p1_exp_ent) if p1_exp_ent else 0.0
+        if (p1_imp_ent and p1_imp is None) or (p1_exp_ent and p1_exp is None):
             return None
         p1_net = (p1_imp or 0.0) - (p1_exp or 0.0)
 
+    batt_power_ents = list(cfg.get(CONF_BATTERY_POWER_ENTITIES, []))
+    batt_ch_ents = list(cfg.get(CONF_BATTERY_CHARGE_POWER_ENTITIES, []))
+    batt_dis_ents = list(cfg.get(CONF_BATTERY_DISCHARGE_POWER_ENTITIES, []))
+
+    batt_signed: float | None = None
+    batt_ch = 0.0
+    batt_dis = 0.0
+    if batt_power_ents:
+        batt_signed = sum_watts(hass, batt_power_ents, require_all=True)
+        if batt_signed is None:
+            return None
+    else:
+        if batt_ch_ents:
+            batt_ch_val = sum_watts(hass, batt_ch_ents, require_all=True)
+            if batt_ch_val is None:
+                return None
+            batt_ch = batt_ch_val
+        if batt_dis_ents:
+            batt_dis_val = sum_watts(hass, batt_dis_ents, require_all=True)
+            if batt_dis_val is None:
+                return None
+            batt_dis = batt_dis_val
+
     pv_w = read_watts(hass, cfg.get(CONF_PV_POWER_ENTITY)) or 0.0
-    batt_signed = sum_watts(hass, list(cfg.get(CONF_BATTERY_POWER_ENTITIES, [])))
-    batt_ch = sum_watts(hass, list(cfg.get(CONF_BATTERY_CHARGE_POWER_ENTITIES, []))) or 0.0
-    batt_dis = sum_watts(hass, list(cfg.get(CONF_BATTERY_DISCHARGE_POWER_ENTITIES, []))) or 0.0
 
     return reconstruct_gross_load(
         p1_net_w=p1_net,

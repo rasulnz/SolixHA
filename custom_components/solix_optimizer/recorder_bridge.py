@@ -339,3 +339,80 @@ async def async_fetch_recorder_backfill_data(
             )
 
     return stats, state_history, history_ok
+
+
+async def async_fetch_recorder_gap_data(
+    hass: HomeAssistant,
+    *,
+    entity_ids: Iterable[str],
+    start_time: datetime,
+    end_time: datetime,
+    context_label: str = "chart gap backfill",
+) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[Any]], bool] | None:
+    """Query high-resolution Recorder state history + 5-min statistics for a gap window.
+
+    Strictly read-only and bounded to ``[start_time, end_time]`` so recent 15-minute
+    outage gaps can be reconstructed accurately without waiting for hourly LTS rollups.
+    """
+    entity_list = sorted(set(entity_ids))
+    if not entity_list or end_time <= start_time:
+        return None
+
+    try:
+        from homeassistant.components.recorder import get_instance
+    except ImportError:
+        _LOGGER.debug("Recorder unavailable; skipping %s", context_label)
+        return None
+
+    try:
+        recorder = get_instance(hass)
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug(
+            "Recorder instance unavailable; skipping %s: %s", context_label, err
+        )
+        return None
+
+    state_history: dict[str, list[Any]] = {}
+    history_ok = False
+    try:
+        from homeassistant.components.recorder.history import get_significant_states
+
+        state_history = await recorder.async_add_executor_job(
+            partial(
+                get_significant_states,
+                hass,
+                start_time,
+                end_time,
+                entity_list,
+                include_start_time_state=True,
+                significant_changes_only=True,
+                minimal_response=True,
+                no_attributes=True,
+            )
+        )
+        history_ok = True
+    except ImportError:
+        _LOGGER.debug("Recorder state history unavailable; skipping %s", context_label)
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("Recorder state history %s query failed: %s", context_label, err)
+
+    stats: dict[str, list[dict[str, Any]]] = {}
+    try:
+        from homeassistant.components.recorder.statistics import statistics_during_period
+
+        stats = await recorder.async_add_executor_job(
+            statistics_during_period,
+            hass,
+            start_time,
+            end_time,
+            set(entity_list),
+            "5minute",
+            None,
+            {"mean"},
+        )
+    except ImportError:
+        _LOGGER.debug("Recorder 5-min statistics unavailable; skipping %s", context_label)
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("Recorder 5-min statistics %s query failed: %s", context_label, err)
+
+    return stats, state_history, history_ok
