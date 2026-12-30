@@ -116,16 +116,21 @@ jobs:
               )
               context_text = f"PR_DATA:\n{pr_raw[:4500]}\nREVIEW_COMMENTS:\n{rev_raw[:1500]}"
           else:
-              context_text = subprocess.check_output(
+              issue_json = subprocess.check_output(
                   [
                       "gh", "issue", "view", target,
-                      "--json", "title,body,comments",
+                      "--json", "title,body,labels,comments",
                       "--jq",
-                      '{title, body, comments: [.comments[] | select(.author.login == "rasulnz" or .author.login == "github-actions") | {author: .author.login, body: .body}]}',
+                      '{title, body, labels: [.labels[].name], comments: [.comments[] | select(.author.login == "rasulnz" or .author.login == "github-actions") | {author: .author.login, body: .body}]}',
                   ],
                   text=True,
                   timeout=15,
-              )[:6000]
+              )
+              issue_labels = json.loads(issue_json).get("labels", [])
+              if "gemini" not in issue_labels:
+                  issue_labels.append("gemini")
+              pr_labels_csv = ",".join(issue_labels)
+              context_text = issue_json[:6000]
 
           # 2. Select model (manual `complex` label override -> Flash auto-router)
           model = FLASH_MODEL
@@ -219,7 +224,7 @@ jobs:
                   "  3. Run `ruff check custom_components tests && pytest -q`.\n"
                   f"  4. `git add -A && git commit -m \"... (#{target})\"`.\n"
                   f"  5. `git push -u origin gemini/issue-{target}`.\n"
-                  f"  6. `gh pr create --label gemini --title \"...\" --body \"Fixes #{target}\\n\\n<summary & tests>\"`.\n"
+                  f"  6. `gh pr create --label \"{pr_labels_csv}\" --title \"...\" --body \"Fixes #{target}\\n\\n<summary & tests>\"`.\n"
                   f"  7. Comment the PR URL on issue #{target} via `gh issue comment {target} --body \"Opened PR: <url>\"`.\n"
                   "Do NOT finish until steps 4–7 (commit, push, PR create, issue comment) have actually executed.\n"
               )
@@ -242,7 +247,7 @@ jobs:
           gemini_model: ${{ steps.route.outputs.model }}
           prompt: ${{ steps.route.outputs.prompt }}
 
-      - name: Ensure PR is created & linked (0-token fallback)
+      - name: Ensure PR is created, labeled & linked (0-token fallback)
         if: ${{ success() && !(github.event.pull_request != null || github.event.issue.pull_request != null) }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -251,12 +256,14 @@ jobs:
         run: |
           BRANCH="gemini/issue-${TARGET_NUMBER}"
           git fetch origin "$BRANCH" 2>/dev/null || exit 0
+          LABELS=$(gh issue view "$TARGET_NUMBER" --json labels --jq '([.labels[].name] + ["gemini"]) | unique | join(",")')
           EXISTING_PR=$(gh pr list --head "$BRANCH" --state open --json url --jq '.[0].url')
           if [ -n "$EXISTING_PR" ]; then
-            echo "PR already exists: $EXISTING_PR"
+            gh pr edit "$EXISTING_PR" --add-label "$LABELS" >/dev/null 2>&1 || true
+            echo "PR already exists (labels synced: $LABELS): $EXISTING_PR"
             exit 0
           fi
           TITLE=$(git log -1 --pretty=%s "origin/${BRANCH}")
-          PR_URL=$(gh pr create --head "$BRANCH" --base main --label gemini --title "$TITLE" --body "Fixes #${TARGET_NUMBER}")
+          PR_URL=$(gh pr create --head "$BRANCH" --base main --label "$LABELS" --title "$TITLE" --body "Fixes #${TARGET_NUMBER}")
           gh issue comment "$TARGET_NUMBER" --body "Opened PR: ${PR_URL}"
-          echo "Created fallback PR: $PR_URL"
+          echo "Created fallback PR (labels: $LABELS): $PR_URL"
