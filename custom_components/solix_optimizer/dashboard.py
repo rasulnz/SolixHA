@@ -47,6 +47,7 @@ class DashboardContext:
     entity_map: dict[str, str]
     hard_max_power_w: float = 3500.0
     use_apexcharts: bool = True
+    has_tomorrow_prices: bool = True
 
     @property
     def axis_limit(self) -> int:
@@ -578,7 +579,16 @@ def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
                     ),
                 }
             )
-        day_cards.extend(_build_apex_chart_pair(action_ent, axis_limit, label, offset))
+        if offset == 1 and not ctx.has_tomorrow_prices:
+            day_cards.append(_build_apex_chart_pair(action_ent, axis_limit, label, offset)[0])
+            day_cards.append(
+                {
+                    "type": "markdown",
+                    "content": "Tomorrow's prices not available yet (usually published after day-ahead auction)",
+                }
+            )
+        else:
+            day_cards.extend(_build_apex_chart_pair(action_ent, axis_limit, label, offset))
         cards.append(
             {
                 "type": "conditional",
@@ -778,6 +788,7 @@ def build_dashboard_config(
     entity_map: dict[str, str],
     hard_max_power_w: float = 3500.0,
     use_apexcharts: bool = True,
+    has_tomorrow_prices: bool = True,
     tabs: Sequence[DashboardTab] | None = None,
 ) -> dict[str, Any]:
     """Build a complete multi-tab Lovelace dashboard config dict for SolixFlow."""
@@ -785,6 +796,7 @@ def build_dashboard_config(
         entity_map=entity_map,
         hard_max_power_w=hard_max_power_w,
         use_apexcharts=use_apexcharts,
+        has_tomorrow_prices=has_tomorrow_prices,
     )
     active_tabs = DASHBOARD_TABS if tabs is None else tabs
     return {
@@ -835,10 +847,12 @@ async def async_register_dashboard(hass: HomeAssistant, entry: ConfigEntry) -> N
             coord = self.hass.data.get(DOMAIN, {}).get(entry.entry_id)
             hard_max = coord.battery.hard_max_power_w if coord is not None else 3500.0
             has_apex = _has_apexcharts_resource(self.hass)
+            has_tmr = coord.has_tomorrow_prices() if coord is not None else True
             return build_dashboard_config(
                 ent_map,
                 hard_max_power_w=hard_max,
                 use_apexcharts=has_apex,
+                has_tomorrow_prices=has_tmr,
             )
 
         async def async_json(self, force: bool) -> Any:
