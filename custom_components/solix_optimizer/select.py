@@ -10,7 +10,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import DOMAIN
 from .coordinator import SolixOptimizerCoordinator, build_device_info
 
-_PERIOD_OPTIONS = ["Day", "Week", "Month", "Year"]
+_PERIOD_OPTIONS = ["Month", "Year", "Years"]
 
 
 async def async_setup_entry(
@@ -29,7 +29,7 @@ async def async_setup_entry(
 
 
 class SolixSavingsPeriodSelect(SelectEntity):
-    """RAM-only selector for browsing Euro Savings by Day, Week, Month, or Year."""
+    """RAM-only selector for browsing Euro Savings by Month, Year, or Years."""
 
     _attr_has_entity_name = True
     _attr_icon = "mdi:calendar-range"
@@ -44,7 +44,7 @@ class SolixSavingsPeriodSelect(SelectEntity):
     @property
     def current_option(self) -> str:
         cur = self.coordinator.savings_browse_period.capitalize()
-        return cur if cur in _PERIOD_OPTIONS else "Day"
+        return cur if cur in _PERIOD_OPTIONS else "Month"
 
     async def async_select_option(self, option: str) -> None:
         self.coordinator.set_savings_browse_period(option.lower())

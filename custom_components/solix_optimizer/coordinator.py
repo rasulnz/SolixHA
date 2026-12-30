@@ -166,7 +166,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self.vacation_mode: bool = False
         self.show_tomorrow: bool = False
         self.chart_day_offset: int = 0
-        self.savings_browse_period: str = "day"  # day | week | month | year
+        self.savings_browse_period: str = "month"  # month | year | years
         self.savings_browse_offset: int = 0  # 0 = current, 1 = previous, ...
 
         # In-RAM 15-min telemetry accumulator & 7-day persisted chart history
@@ -254,9 +254,10 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             cb()
 
     def set_savings_browse_period(self, period: str) -> None:
-        """Switch Euro Savings browser granularity (day/week/month/year) and reset to current."""
-        if period in ("day", "week", "month", "year"):
-            self.savings_browse_period = period
+        """Switch Euro Savings browser granularity (month/year/years) and reset to current."""
+        clean_period = str(period).strip().lower()
+        if clean_period in ("month", "year", "years"):
+            self.savings_browse_period = clean_period
             self.savings_browse_offset = 0
             self._notify_savings_browser()
 
