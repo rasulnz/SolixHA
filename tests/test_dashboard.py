@@ -437,3 +437,18 @@ def test_dashboard_mobile_chart_readability_defaults() -> None:
     assert series_by_name["Grid Charge"]["color"] == "#2ecc71"
     assert series_by_name["Grid Export (Sell)"]["color"] == "#e67e22"
     assert series_by_name["Planned SoC (%)"]["color"] == "#e0e0e0"
+
+
+def test_dashboard_config_missing_tomorrow_prices() -> None:
+    """Displays clean placeholder message and omits price chart when tomorrow's prices are missing."""
+    ent_map = {"action": "sensor.solix_action", "chart_day": "select.solix_chart_day"}
+    cfg = build_dashboard_config(ent_map, has_tomorrow_prices=False)
+    stack_cards = cfg["views"][0]["sections"][0]["cards"][0]["cards"]
+    tmr_cond = next(c for c in stack_cards if c.get("type") == "conditional" and c["conditions"][0]["state"] == "Tomorrow")
+    tmr_items = tmr_cond["card"]["cards"]
+    # Should contain: helper markdown, battery plan chart, and placeholder price markdown (no price chart)
+    assert len(tmr_items) == 3
+    assert tmr_items[1]["header"]["title"] == "Tomorrow's Battery Plan"
+    assert tmr_items[2]["type"] == "markdown"
+    assert "Tomorrow's prices not available yet" in tmr_items[2]["content"]
+

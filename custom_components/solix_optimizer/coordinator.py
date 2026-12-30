@@ -848,6 +848,16 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             slots, target_date, as_local_fn=dt_util.as_local
         )
 
+    def has_tomorrow_prices(self) -> bool:
+        """Return True if valid buy/sell price series exist for tomorrow."""
+        today = dt_util.as_local(dt_util.now()).date()
+        tomorrow_date = today + timedelta(days=1)
+        schedule = self.get_combined_chart_schedule()
+        avg_buy, avg_sell = ch.compute_chart_day_average_prices(
+            schedule, tomorrow_date, as_local_fn=dt_util.as_local
+        )
+        return avg_buy is not None and avg_sell is not None
+
     def build_status_note(self) -> str:
         """Generate a plain-English summary of the current battery, solar, and grid state."""
         return format_status_note(
