@@ -345,3 +345,41 @@ def test_backup_atomic_file_io_and_corrupt_rollback(tmp_path: Path) -> None:
         validate_and_restore_backup(corrupt, fc, sv)
     assert fc.habit_window_weeks == 4
     assert fc.total_observations == 1
+
+
+def test_savings_format_browse_markdown_no_html_and_pipe_tables() -> None:
+    """Verifies format_browse_markdown uses native markdown and pipe tables without raw HTML."""
+    tracker = SavingsTracker()
+    tracker.record_interval(
+        slot_start=datetime(2026, 12, 23, 18, 0, tzinfo=UTC),
+        duration_hours=1.0,
+        p1_net_w=0.0,
+        reconstructed_load_w=2000.0,
+        pv_ac_w=0.0,
+        battery_charge_w=0.0,
+        battery_discharge_w=2000.0,
+        buy_price=0.40,
+        sell_price=0.30,
+        degradation_cost_eur_kwh=0.04,
+        shadow_mode=True,
+        shadow_planned_savings_eur=0.50,
+    )
+    ref = date(2026, 12, 23)
+    for period in ("day", "week", "month", "year", "years"):
+        md = tracker.format_browse_markdown(ref, period=period, offset=0, shadow_mode=True)
+        for tag in ("<div", "</div", "<table", "</table", "<tr", "</tr", "<td", "</td", "<th", "</th", "style="):
+            assert tag not in md, f"Found forbidden HTML tag '{tag}' in markdown for period {period}: {md}"
+        assert "**Net:**" in md
+        assert "**Gross:**" in md
+        assert "**Degradation:**" in md
+        assert "**Cycled:**" in md
+        assert "**Shadow:**" in md
+        assert "|" in md
+        assert "---" in md
+
+    empty = SavingsTracker()
+    empty_md = empty.format_browse_markdown(ref, "month", 0)
+    for tag in ("<div", "</div", "<table", "</table", "<tr", "</tr", "<td", "</td", "<th", "</th", "style="):
+        assert tag not in empty_md
+    assert "No recorded savings history for this period." in empty_md
+

@@ -402,7 +402,7 @@ class SavingsTracker:
         offset: int = 0,
         shadow_mode: bool = False,
     ) -> str:
-        """Format a polished Lovelace Markdown summary + natural breakdown table with CSS flex KPI strip and tabular-nums."""
+        """Format a polished Lovelace Markdown summary + natural breakdown table with native markdown and pipe tables."""
         data = self.browse_period(ref_date, period=period, offset=offset)
         s: PeriodSummary = data["summary"]
         show_shadow = shadow_mode or s.shadow_simulated_eur > 0.005 or any(
@@ -410,67 +410,36 @@ class SavingsTracker:
         )
         cycled = s.charge_kwh + s.discharge_kwh
 
-        kpi_items = [
-            ("Net Savings", f"€{s.net_eur:.2f}", "var(--success-color, #43a047)" if s.net_eur >= 0 else "var(--error-color, #e53935)"),
-            ("Gross Savings", f"€{s.gross_eur:.2f}", "var(--primary-text-color)"),
-            ("Degradation", f"€{s.degradation_eur:.2f}", "var(--secondary-text-color)"),
-            ("Battery Cycled", f"{cycled:.1f} kWh", "var(--primary-text-color)"),
+        kpi_parts = [
+            f"**Net:** €{s.net_eur:.2f}",
+            f"**Gross:** €{s.gross_eur:.2f}",
+            f"**Degradation:** €{s.degradation_eur:.2f}",
+            f"**Cycled:** {cycled:.1f} kWh",
         ]
         if show_shadow:
-            kpi_items.append(("Shadow Sim", f"€{s.shadow_simulated_eur:.2f}", "var(--info-color, #0288d1)"))
+            kpi_parts.append(f"**Shadow:** €{s.shadow_simulated_eur:.2f}")
 
-        kpi_html = "".join(
-            f"""
-            <div style="background: var(--card-background-color, var(--primary-background-color)); border: 1px solid var(--divider-color, rgba(127,127,127,0.2)); border-radius: 8px; padding: 10px 12px; text-align: center; flex: 1; min-width: 110px;">
-              <div style="font-size: 0.8em; color: var(--secondary-text-color); margin-bottom: 2px; text-transform: uppercase; letter-spacing: 0.5px;">{label}</div>
-              <div style="font-size: 1.25em; font-weight: 700; color: {color}; font-variant-numeric: tabular-nums;">{val}</div>
-            </div>
-            """
-            for label, val, color in kpi_items
-        )
+        kpi_line = " · ".join(kpi_parts)
 
         p = data["period"]
         col0 = "Day" if p == "month" else ("Month" if p == "year" else ("Year" if p == "years" else "Period"))
 
         if not data["recent"]:
-            table_html = '<div style="text-align: center; padding: 16px; color: var(--secondary-text-color); font-style: italic;">No recorded savings history for this period.</div>'
+            table_md = "_No recorded savings history for this period._"
         else:
             headers = [col0, "Net €", ("Shadow €" if show_shadow else "Gross €"), "Cycled kWh"]
-            th_html = "".join(
-                f'<th style="padding: 10px 12px; text-align: {"left" if i == 0 else "right"}; font-weight: 600; color: var(--primary-text-color); border-bottom: 2px solid var(--divider-color, rgba(127,127,127,0.3));">{h}</th>'
-                for i, h in enumerate(headers)
-            )
-            table_rows = []
+            header_line = f"| {' | '.join(headers)} |"
+            align_line = "| :--- | ---: | ---: | ---: |"
+            rows = []
             for row in data["recent"]:
                 rs: PeriodSummary = row["summary"]
                 r_cycled = rs.charge_kwh + rs.discharge_kwh
                 val2 = f"€{rs.shadow_simulated_eur:.2f}" if show_shadow else f"€{rs.gross_eur:.2f}"
-                tr_cells = [row["label"], f"€{rs.net_eur:.2f}", val2, f"{r_cycled:.1f}"]
-                cells_html = "".join(
-                    f'<td style="padding: 9px 12px; text-align: {"left" if i == 0 else "right"}; color: var(--primary-text-color); font-variant-numeric: tabular-nums; border-bottom: 1px solid var(--divider-color, rgba(127,127,127,0.15));">{c}</td>'
-                    for i, c in enumerate(tr_cells)
-                )
-                table_rows.append(f"<tr>{cells_html}</tr>")
+                rows.append(f"| {row['label']} | €{rs.net_eur:.2f} | {val2} | {r_cycled:.1f} |")
+            table_md = f"\n{header_line}\n{align_line}\n" + "\n".join(rows)
 
-            table_html = f"""
-            <div style="overflow-x: auto; margin-top: 12px;">
-              <table style="width: 100%; border-collapse: collapse; font-size: 0.95em;">
-                <thead><tr>{th_html}</tr></thead>
-                <tbody>{''.join(table_rows)}</tbody>
-              </table>
-            </div>
-            """
-
-        html = f"""
-        ### {data['label']}
-        <div style="display: flex; flex-direction: column; gap: 12px; padding: 4px 0;">
-          <div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between;">
-            {kpi_html}
-          </div>
-          {table_html}
-        </div>
-        """
-        return html.strip()
+        content = f"### {data['label']}\n\n{kpi_line}\n\n{table_md}"
+        return content.strip()
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
