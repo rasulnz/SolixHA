@@ -43,8 +43,10 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - name: Install pytest & ruff
-        run: pip install --quiet pytest pytest-asyncio ruff
+      - name: Install pytest, ruff & ripgrep
+        run: |
+          pip install --quiet pytest pytest-asyncio ruff
+          sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep
 
       - name: Configure Git identity
         run: |
