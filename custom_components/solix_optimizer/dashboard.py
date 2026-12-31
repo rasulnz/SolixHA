@@ -399,6 +399,16 @@ def _build_euro_savings_card(
     if not (savings_browser_ent and savings_period_ent):
         return None
 
+    period_select_card: dict[str, Any] = {
+        "type": "entities",
+        "title": "Euro Savings",
+        "entities": [
+            {
+                "entity": savings_period_ent,
+                "name": "Browse By",
+            }
+        ],
+    }
     nav_buttons: list[dict[str, Any]] = [
         {
             "type": "button",
@@ -418,21 +428,15 @@ def _build_euro_savings_card(
             ("next", "Next", "mdi:chevron-right"),
         )
     ]
+    nav_row = {
+        "type": "horizontal-stack",
+        "cards": [
+            period_select_card,
+            {"type": "horizontal-stack", "cards": nav_buttons},
+        ],
+    }
     savings_stack: list[dict[str, Any]] = [
-        {
-            "type": "entities",
-            "title": "Euro Savings",
-            "entities": [
-                {
-                    "entity": savings_period_ent,
-                    "name": "Browse By",
-                }
-            ],
-        },
-        {
-            "type": "horizontal-stack",
-            "cards": nav_buttons,
-        },
+        nav_row,
         {
             "type": "markdown",
             "content": (

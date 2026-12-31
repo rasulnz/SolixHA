@@ -124,11 +124,13 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     savings_stack = savings_view["sections"][0]["cards"][0]
     assert savings_stack["type"] == "vertical-stack"
     assert savings_stack["grid_options"]["columns"] == "full"
-    # Contains Period selector, compact service-backed Prev/Current/Next buttons, and Markdown browser
-    assert len(savings_stack["cards"]) == 3
-    assert savings_stack["cards"][0]["title"] == "Euro Savings"
-    assert savings_stack["cards"][1]["type"] == "horizontal-stack"
-    savings_nav_btns = savings_stack["cards"][1]["cards"]
+    # Contains single-row horizontal stack (Period selector + Prev/Current/Next buttons) and Markdown browser
+    assert len(savings_stack["cards"]) == 2
+    nav_row = savings_stack["cards"][0]
+    assert nav_row["type"] == "horizontal-stack"
+    assert nav_row["cards"][0]["title"] == "Euro Savings"
+    assert nav_row["cards"][0]["entities"][0]["entity"] == ent_map["savings_browse_period"]
+    savings_nav_btns = nav_row["cards"][1]["cards"]
     assert len(savings_nav_btns) == 3
     assert all(b["icon_height"] == "14px" for b in savings_nav_btns)
     assert [b["tap_action"]["service"] for b in savings_nav_btns] == [
@@ -136,8 +138,8 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
         "solix_optimizer.navigate_savings",
         "solix_optimizer.navigate_savings",
     ]
-    assert savings_stack["cards"][2]["type"] == "markdown"
-    assert ent_map["savings_browser"] in savings_stack["cards"][2]["content"]
+    assert savings_stack["cards"][1]["type"] == "markdown"
+    assert ent_map["savings_browser"] in savings_stack["cards"][1]["content"]
 
 
 def test_dashboard_config_fallback_without_apexcharts() -> None:
