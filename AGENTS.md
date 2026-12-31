@@ -80,11 +80,14 @@ It runs primarily on **Home Assistant OS on a Raspberry Pi 4 with an SD card**. 
 | `savings.py` | Realized vs counterfactual euro savings (`today`, `week`, `month`, `year`, `total`), 400-day daily + permanent `"YYYY-MM"` monthly compaction, & Day/Week/Month/Year browser | Pure Python |
 | `backup.py` | Versioned JSON export & atomic restore (also unwraps HA Diagnostics downloads) | Pure Python |
 | `dashboard.py` | Auto-registered modular 2-tab `/solix-optimizer` sidebar Lovelace dashboard (`plan` with integrated retroactive past-day toggles & dynamic Tomorrow unavailable placeholder + `savings`; `DASHBOARD_TABS`, `DashboardContext`, `build_dashboard_config` pure Python) | Hybrid |
+| `dashboard_charts.py` | Pure-Python ApexCharts 24h Battery Plan & Dynamic Electricity Prices card builders | Pure Python |
+| `backfill_runner.py` | Async Recorder backfill orchestration for 28-day habit bootstrap, 7-day chart history, and bounded post-outage gap repair | HA Core |
 | `telemetry.py` | Live HA sensor Watt/SoC/temp readers, gross-load sampling, 15-min bucket averaging, SD-card load throttle & solar-surplus trigger checks | Hybrid |
 | `optimization_pipeline.py` | Market price/solar ingestion (`async_fetch_market_inputs`) & LP solve + cold-safe live dispatch preparation (`solve_battery_schedule`) | Hybrid |
 | `recorder_bridge.py` | Read-only 2-tier HA Recorder fetcher (`async_fetch_recorder_backfill_data`), weather/Nord Pool service bridges, & reinstall `.storage/` recovery | HA Core |
 | `coordinator.py` | `DataUpdateCoordinator`, `build_device_info`, timers, single-shot 3-hour deferred `.storage/` flushes, fast `<15ms` toggle re-solve cache, & runtime controls | HA Core |
-| `config_flow.py` | Guided 3-step Config Flow + direct 7-item Options Flow menu with collapsed `section()` blocks & `FileSelector` `restore_backup` (`strings.json` == `translations/en.json`) | HA Core |
+| `config_flow.py` | Guided 3-step Config Flow + direct 7-item Options Flow menu (`strings.json` == `translations/en.json`) | HA Core |
+| `config_schemas.py` | Voluptuous form schemas, collapsible `section()` definitions, input flattener & battery guardrail validator | HA Core |
 | `sensor.py`, `switch.py`, `number.py`, `select.py`, `diagnostics.py`, `__init__.py` | HA entity platforms (14 active + 11 optional config/diagnostic entities disabled by default), services (`navigate_chart`, `navigate_savings`, `reoptimize`, `export_backup`, `restore_backup`, `bootstrap_habits`), & Diagnostics download | HA Core |
 
 ---

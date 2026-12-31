@@ -36,11 +36,10 @@ from homeassistant.util import dt as dt_util
 
 from . import chart_history as ch
 from . import telemetry as tel
-from .backfill import (
-    backfill_forecaster_from_recorder_data,
-    interpolate_short_chart_history_gaps,
-    merge_chart_history_slots,
-    reconstruct_chart_history_slots,
+from .backfill_runner import (
+    async_run_chart_gap_backfill,
+    async_run_chart_history_backfill,
+    async_run_habit_bootstrap,
 )
 from .backup import (
     create_backup_payload,
@@ -69,7 +68,6 @@ from .const import (
     DEFAULT_BACKUP_FILENAME,
     DEFAULT_BOOTSTRAP_DAYS,
     DEFAULT_HABIT_WINDOW_WEEKS,
-    DEFAULT_HISTORY_FALLBACK_DAYS,
     DEFAULT_HOME_ALL_DAY_SCALE_FACTOR,
     DEFAULT_NO_COOKING_END_HOUR,
     DEFAULT_NO_COOKING_START_HOUR,
@@ -93,8 +91,6 @@ from .price_adapter import TariffConfig, is_market_price_non_positive
 from .recorder_bridge import (
     async_fetch_recorder_backfill_data,
     async_fetch_recorder_gap_data,
-    build_backfill_sensor_config,
-    build_chart_backfill_config,
     find_latest_legacy_store_data,
 )
 from .savings import SavingsTracker
@@ -1090,111 +1086,21 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
     async def async_bootstrap_habits(self, days: int = DEFAULT_BOOTSTRAP_DAYS) -> int:
         """Bootstrap 7-day habit curves from HA Recorder statistics/history (battery & PV aware)."""
-        sensor_cfg = build_backfill_sensor_config(self.hass, self._cfg)
-        end_time = dt_util.now()
-        lookback_days = max(1, min(90, int(days)))
-        start_time = end_time - timedelta(days=lookback_days)
-        hist_start = end_time - timedelta(days=min(lookback_days, DEFAULT_HISTORY_FALLBACK_DAYS))
-
-        fetched = await async_fetch_recorder_backfill_data(
-            self.hass,
-            stat_ids=sensor_cfg.entity_ids,
-            stats_start=start_time,
-            hist_start=hist_start,
-            end_time=end_time,
-            context_label="habit bootstrap",
+        return await async_run_habit_bootstrap(
+            self,
+            days=days,
+            fetch_backfill_fn=async_fetch_recorder_backfill_data,
         )
-        if fetched is None:
-            return 0
-        stats, state_history, _ = fetched
-
-        inserted = backfill_forecaster_from_recorder_data(
-            forecaster=self.forecaster,
-            sensor_config=sensor_cfg,
-            start_time=start_time,
-            end_time=end_time,
-            statistics=stats,
-            state_history=state_history,
-            local_tz=end_time.tzinfo,
-        )
-        if inserted > 0:
-            self._schedule_deferred_save()
-            _LOGGER.info("Bootstrapped %d 15-min habit slots from Recorder", inserted)
-        else:
-            _LOGGER.debug(
-                "Recorder habit backfill found no new slots to seed (existing=%d)",
-                self.forecaster.total_observations,
-            )
-
-        await self.async_backfill_chart_history(days=CHART_HISTORY_RETENTION_DAYS)
-        return inserted
 
     async def async_backfill_chart_history(
         self, days: int = CHART_HISTORY_RETENTION_DAYS
     ) -> int:
         """Backfill missing past 7-day + Today chart history from HA Recorder (read-only)."""
-        chart_cfg = build_chart_backfill_config(
-            self.hass,
-            self._cfg,
-            tariff_cfg=build_tariff_config(self._cfg),
-            fallback_soc_pct=self._read_current_soc_pct(),
-            fallback_buy_price=self._last_slot_buy_price,
-            fallback_sell_price=self._last_slot_sell_price,
+        return await async_run_chart_history_backfill(
+            self,
+            days=days,
+            fetch_backfill_fn=async_fetch_recorder_backfill_data,
         )
-        now_local = dt_util.as_local(dt_util.now())
-        today = now_local.date()
-        lookback = max(1, min(CHART_HISTORY_RETENTION_DAYS, int(days)))
-        start_time = now_local.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(
-            days=lookback
-        )
-
-        fetched = await async_fetch_recorder_backfill_data(
-            self.hass,
-            stat_ids=chart_cfg.entity_ids,
-            stats_start=start_time,
-            hist_start=start_time,
-            end_time=now_local,
-            context_label="chart history backfill",
-        )
-        if fetched is None:
-            return 0
-        stats, state_history, history_ok = fetched
-
-        backfilled_slots = reconstruct_chart_history_slots(
-            config=chart_cfg,
-            start_time=start_time,
-            end_time=now_local,
-            statistics=stats,
-            state_history=state_history,
-            local_tz=now_local.tzinfo,
-        )
-        backfilled = merge_chart_history_slots(self._chart_history, backfilled_slots)
-        interpolated = interpolate_short_chart_history_gaps(
-            self._chart_history,
-            max_gap_slots=MAX_GAP_INTERPOLATION_SLOTS,
-            local_tz=now_local.tzinfo,
-        )
-        total_changed = backfilled + interpolated
-
-        marked_backfilled = False
-        if history_ok and not self._chart_history_backfilled:
-            self._chart_history_backfilled = True
-            marked_backfilled = True
-
-        if total_changed > 0:
-            self._prune_chart_history(today)
-            self._chart_history_dirty = True
-            self._schedule_deferred_save()
-            self._notify_chart_day()
-            _LOGGER.info(
-                "Backfilled %d 15-min chart history slots from Recorder (%d interpolated)",
-                backfilled,
-                interpolated,
-            )
-        elif marked_backfilled:
-            self._chart_history_dirty = True
-            self._schedule_deferred_save()
-        return total_changed
 
     async def async_backfill_chart_gaps(
         self,
@@ -1203,93 +1109,14 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         end_time: datetime | None = None,
         allow_interpolation: bool = True,
     ) -> int:
-        """Backfill missing/offline 15-min chart gaps from high-res Recorder history.
-
-        Queries Recorder state history and 5-minute statistics strictly bounded to
-        the detected gap window. If Recorder also lacks samples for a brief outage
-        (<= MAX_GAP_INTERPOLATION_SLOTS), interpolates SoC/power between adjacent
-        real slots and tags slots as backfilled without touching 7-day habit baselines.
-        """
-        if self._gap_backfill_running:
-            return 0
-        self._gap_backfill_running = True
-        try:
-            now_local = dt_util.as_local(dt_util.now())
-            today = now_local.date()
-            gap_keys: list[str] = []
-            if start_time is None or end_time is None:
-                found = self._find_pending_chart_gap()
-                if found is None:
-                    return 0
-                gap_start, gap_end, gap_keys = found
-            else:
-                gap_start, gap_end = start_time, end_time
-
-            chart_cfg = build_chart_backfill_config(
-                self.hass,
-                self._cfg,
-                tariff_cfg=build_tariff_config(self._cfg),
-                fallback_soc_pct=self._read_current_soc_pct(),
-                fallback_buy_price=self._last_slot_buy_price,
-                fallback_sell_price=self._last_slot_sell_price,
-            )
-
-            backfilled = 0
-            fetched = await async_fetch_recorder_gap_data(
-                self.hass,
-                entity_ids=chart_cfg.entity_ids,
-                start_time=gap_start,
-                end_time=gap_end,
-                context_label="chart gap backfill",
-            )
-            if fetched is not None:
-                stats, state_history, _ = fetched
-                reconstructed = reconstruct_chart_history_slots(
-                    config=chart_cfg,
-                    start_time=gap_start,
-                    end_time=gap_end,
-                    statistics=stats,
-                    state_history=state_history,
-                    local_tz=now_local.tzinfo,
-                    strict_sensors=True,
-                    require_in_slot_activity=True,
-                )
-                backfilled = merge_chart_history_slots(self._chart_history, reconstructed)
-
-            interpolated = (
-                interpolate_short_chart_history_gaps(
-                    self._chart_history,
-                    max_gap_slots=MAX_GAP_INTERPOLATION_SLOTS,
-                    local_tz=now_local.tzinfo,
-                )
-                if allow_interpolation
-                else 0
-            )
-
-            # Mark unresolved gap keys as checked so unrecoverable outages don't re-query every tick
-            for g_key in gap_keys:
-                g_day = g_key[:10]
-                slot = self._chart_history.get(g_day, {}).get(g_key)
-                if ch.is_missing_chart_slot(slot):
-                    self._gap_backfill_checked_keys.add(g_key)
-                else:
-                    self._gap_backfill_checked_keys.discard(g_key)
-
-            total_changed = backfilled + interpolated
-            if total_changed > 0:
-                self._prune_chart_history(today)
-                self._chart_history_dirty = True
-                self._schedule_deferred_save()
-                self._notify_chart_day()
-                _LOGGER.info(
-                    "Repaired %d chart gap slots (%d from Recorder, %d interpolated)",
-                    total_changed,
-                    backfilled,
-                    interpolated,
-                )
-            return total_changed
-        finally:
-            self._gap_backfill_running = False
+        """Backfill missing/offline 15-min chart gaps from high-res Recorder history."""
+        return await async_run_chart_gap_backfill(
+            self,
+            start_time=start_time,
+            end_time=end_time,
+            allow_interpolation=allow_interpolation,
+            fetch_gap_fn=async_fetch_recorder_gap_data,
+        )
 
     # ------------------------------------------------------------------
     # Backup & Restore

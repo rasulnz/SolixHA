@@ -1,9 +1,24 @@
 # SolixHA Project Context
 
-- Home Assistant custom integration (`custom_components/solix_optimizer`).
-- Follow existing code structure, typing, and Home Assistant patterns.
-- Keep every runtime source file under `custom_components/solix_optimizer/` strictly under 1,500 lines by separating cohesive logic into focused services, factories, bridges, presenters, or helpers (`tests/` files are exempt; see `AGENTS.md`).
+- Home Assistant custom integration (`custom_components/solix_optimizer`, 100% pure Python stdlib, `requirements: []`).
+- Follow existing code structure, typing, and Home Assistant patterns (zero vendor names in `.py` files; sync `strings.json` → `translations/en.json`).
+- Keep every runtime source file under `custom_components/solix_optimizer/` strictly under 1,500 lines (`tests/` exempt; see `AGENTS.md`).
+- Protect Raspberry Pi 4 SD card: keep large/transient attributes in `_unrecorded_attributes`, flush `.storage/` only via 3h `async_delay_save` + shutdown flush.
 - Make minimal, targeted changes—avoid unrequested refactors.
 - Never commit secrets, tokens, API keys, or personal network/tariff details.
 - Never modify `.github/workflows/` unless explicitly requested by `rasulnz`.
-- Before opening a PR, run any configured tests/linters (e.g., `pytest` if present).
+- Before opening a PR, run `ruff check custom_components tests && pytest -q`.
+
+## Module Map (`custom_components/solix_optimizer/`)
+- `optimizer.py`: Exact Convex Piecewise-Linear DP LP solver + anti-chatter smoothing.
+- `controller.py`: 4-mode supervisory battery controller, Grid Flow, clamping, cooldowns, 60s override grace.
+- `forecaster.py`: 7-day × 96-slot EWMA habit load forecaster, gross load reconstruction, retroactive day flags.
+- `price_adapter.py` / `solar_adapter.py`: Nord Pool/tariff EB+BTW+saldering math; Forecast.Solar/weather fallback + Smart Feed-In curtailment.
+- `savings.py`: Realized vs counterfactual Euro Savings tracker & Month/Year/Years browser + permanent monthly rollups.
+- `chart_history.py` / `backfill.py`: Pure-Python 7-day chart history, daily totals/avg prices, gap detection, Recorder bucketing & interpolation.
+- `backfill_runner.py` / `recorder_bridge.py`: Async Recorder backfill orchestration & read-only HA Recorder/Nord Pool/weather queries.
+- `optimization_pipeline.py` / `telemetry.py`: Market input fetching, LP solve prep, 60s sensor sampling & SD-card publish throttling.
+- `coordinator.py`: `DataUpdateCoordinator` lifecycle, timers, deferred `.storage/` saves, runtime toggles, backup/restore.
+- `dashboard.py` / `dashboard_charts.py`: Auto-registered 2-tab `/solix-optimizer` Lovelace dashboard & ApexCharts 24h card builders.
+- `config_flow.py` / `config_schemas.py` / `config_factory.py`: 3-step setup wizard, 7-item Configure menu, Voluptuous schemas & dataclass factories.
+- `sensor.py`, `switch.py`, `number.py`, `select.py`, `__init__.py`, `backup.py`, `status_presenter.py`, `models.py`, `const.py`, `diagnostics.py`: HA entities, services, backup, status notes, dataclasses & constants.
