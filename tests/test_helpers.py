@@ -345,3 +345,45 @@ def test_compute_chart_day_average_prices_separates_today_and_tomorrow() -> None
     assert tomorrow_sell == pytest.approx(0.16)
     assert today_buy != tomorrow_buy
     assert today_sell != tomorrow_sell
+
+
+def test_coordinator_samples_live_telemetry_on_update() -> None:
+    """Coordinator samples live telemetry and populates latest_breakdown correctly."""
+    import importlib
+    coord_mod = importlib.import_module("custom_components.solix_optimizer.coordinator")
+    from custom_components.solix_optimizer.const import (
+        CONF_BATTERY_POWER_ENTITIES,
+        CONF_P1_NET_POWER_ENTITY,
+    )
+
+    entry = type(
+        "DummyEntry",
+        (),
+        {
+            "entry_id": "test_id",
+            "data": {
+                CONF_P1_NET_POWER_ENTITY: "sensor.p1_net",
+                CONF_BATTERY_POWER_ENTITIES: ["sensor.batt_power"],
+            },
+            "options": {},
+        },
+    )()
+
+    states = {
+        "sensor.p1_net": type("State", (), {"state": "2200", "attributes": {"unit_of_measurement": "W"}})(),
+        "sensor.batt_power": type("State", (), {"state": "0", "attributes": {"unit_of_measurement": "W"}})(),
+    }
+    hass = type(
+        "DummyHass",
+        (),
+        {"states": type("States", (), {"get": lambda self, k: states.get(k)})()},
+    )()
+
+    coord = coord_mod.SolixOptimizerCoordinator(hass=hass, entry=entry)
+    assert coord.latest_breakdown is None
+
+    bd = coord._sample_load_breakdown()
+    assert bd is not None
+    assert bd.reconstructed_load_w == pytest.approx(2200.0)
+    assert bd.p1_net_w == pytest.approx(2200.0)
+
