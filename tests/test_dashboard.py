@@ -453,4 +453,5 @@ def test_dashboard_config_missing_tomorrow_prices() -> None:
     assert tmr_items[0]["type"] == "markdown"
     assert tmr_items[1]["type"] == "markdown"
     assert "Tomorrow's prices not available yet" in tmr_items[1]["content"]
+    assert "Battery plan unavailable until tomorrow's prices are published" in tmr_items[1]["content"]
 
