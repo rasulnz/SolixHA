@@ -308,16 +308,22 @@ def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
                     ),
                 }
             )
+        day_cards.extend(
+            _build_apex_chart_pair(
+                action_ent,
+                axis_limit,
+                label,
+                offset,
+                has_tomorrow_prices=ctx.has_tomorrow_prices,
+            )
+        )
         if offset == 1 and not ctx.has_tomorrow_prices:
-            day_cards.append(_build_apex_chart_pair(action_ent, axis_limit, label, offset)[0])
             day_cards.append(
                 {
                     "type": "markdown",
                     "content": "Tomorrow's prices not available yet (usually published after day-ahead auction)",
                 }
             )
-        else:
-            day_cards.extend(_build_apex_chart_pair(action_ent, axis_limit, label, offset))
         cards.append(
             {
                 "type": "conditional",

@@ -22,8 +22,11 @@ def build_apex_chart_pair(
     axis_limit: int,
     day_label: str,
     day_offset: int = 0,
+    has_tomorrow_prices: bool = True,
 ) -> list[dict[str, Any]]:
     """Build a fixed 24h Battery Plan + Dynamic Prices ApexCharts pair for any day offset."""
+    if day_offset == 1 and not has_tomorrow_prices:
+        return []
     is_today = day_offset == 0
     is_past = day_offset < 0
     if day_offset > 0:
