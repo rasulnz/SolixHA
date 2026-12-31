@@ -321,7 +321,10 @@ def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
             day_cards.append(
                 {
                     "type": "markdown",
-                    "content": "Tomorrow's prices not available yet (usually published after day-ahead auction)",
+                    "content": (
+                        "Tomorrow's prices not available yet (usually published after day-ahead auction). "
+                        "Battery plan unavailable until tomorrow's prices are published."
+                    ),
                 }
             )
         cards.append(
