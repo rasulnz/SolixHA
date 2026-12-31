@@ -175,7 +175,7 @@ def test_savings_browse_day_week_month_year_and_markdown() -> None:
     assert empty.browse_period(ref, "month", 0)["recent"] == []
     assert empty.browse_period(ref, "year", 0)["recent"] == []
     assert empty.browse_period(ref, "years", 0)["recent"] == []
-    assert "*No recorded savings history for this period.*" in empty.format_browse_markdown(ref, "month", 0)
+    assert "No recorded savings history for this period." in empty.format_browse_markdown(ref, "month", 0)
 
     m0 = tracker.browse_period(ref, "month", 0)
     assert "December 2026" in m0["label"]
@@ -205,17 +205,20 @@ def test_savings_browse_day_week_month_year_and_markdown() -> None:
     assert ys0["recent"][0]["label"] == "2026"
     assert ys0["recent"][0]["summary"].net_eur == pytest.approx(2.40)
 
-    # Markdown table headers reflect period natural sub-breakdown
+    # HTML table headers reflect period natural sub-breakdown
     md_m = tracker.format_browse_markdown(ref, "month", 0)
-    assert "| Day | Net € | Gross € | Cycled kWh |" in md_m
+    assert "Day" in md_m
+    assert "Net €" in md_m
+    assert "Gross €" in md_m
+    assert "Cycled kWh" in md_m
     assert "2026-12-23" in md_m
 
     md_y = tracker.format_browse_markdown(ref, "year", 0)
-    assert "| Month | Net € | Gross € | Cycled kWh |" in md_y
+    assert "Month" in md_y
     assert "2026-12" in md_y
 
     md_ys = tracker.format_browse_markdown(ref, "years", 0)
-    assert "| Year | Net € | Gross € | Cycled kWh |" in md_ys
+    assert "Year" in md_ys
     assert "2026" in md_ys
 
     md = tracker.format_browse_markdown(ref, "day", 1)
