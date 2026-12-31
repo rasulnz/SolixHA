@@ -628,6 +628,25 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             avg_bd = tel.average_load_breakdowns(self._bucket_samples, pv_mode)
             bucket_local = dt_util.as_local(self._bucket_start)
 
+            bucket_day = bucket_local.date().isoformat()
+            bucket_key = bucket_local.isoformat()
+            is_new_day = bucket_day not in self._chart_history
+
+            # Resolve exact completed-slot buy/sell/spot prices before recording savings & chart
+            # so a price refresh at :15:00 never attributes the next slot's price to this bucket.
+            slot_buy = self._last_slot_buy_price
+            slot_sell = self._last_slot_sell_price
+            slot_spot = self._last_slot_spot_price
+            expected_solar_w = self._last_slot_expected_solar_w
+            for idx, cached_slot in enumerate(self._cached_price_slots):
+                if cached_slot.start <= bucket_local < cached_slot.end:
+                    slot_buy = cached_slot.buy_price
+                    slot_sell = cached_slot.sell_price
+                    slot_spot = cached_slot.spot_price
+                    if idx < len(self._cached_raw_solar_forecast_w):
+                        expected_solar_w = self._cached_raw_solar_forecast_w[idx]
+                    break
+
             self.forecaster.observe(
                 slot_start=bucket_local,
                 gross_load_w=avg_bd.reconstructed_load_w,
@@ -642,29 +661,12 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 pv_ac_w=avg_bd.pv_w if pv_mode == PV_COUPLING_AC else 0.0,
                 battery_charge_w=avg_bd.battery_charge_w,
                 battery_discharge_w=avg_bd.battery_discharge_w,
-                buy_price=self._last_slot_buy_price,
-                sell_price=self._last_slot_sell_price,
+                buy_price=slot_buy,
+                sell_price=slot_sell,
                 degradation_cost_eur_kwh=self.battery.degradation_cost_eur_kwh,
                 shadow_mode=self.controller.config.shadow_mode,
                 shadow_planned_savings_eur=self._last_slot_planned_savings,
             )
-
-            bucket_day = bucket_local.date().isoformat()
-            bucket_key = bucket_local.isoformat()
-            is_new_day = bucket_day not in self._chart_history
-
-            slot_buy = self._last_slot_buy_price
-            slot_sell = self._last_slot_sell_price
-            slot_spot = self._last_slot_spot_price
-            expected_solar_w = self._last_slot_expected_solar_w
-            for idx, cached_slot in enumerate(self._cached_price_slots):
-                if cached_slot.start <= bucket_local < cached_slot.end:
-                    slot_buy = cached_slot.buy_price
-                    slot_sell = cached_slot.sell_price
-                    slot_spot = cached_slot.spot_price
-                    if idx < len(self._cached_raw_solar_forecast_w):
-                        expected_solar_w = self._cached_raw_solar_forecast_w[idx]
-                    break
 
             slot_mid = bucket_local + timedelta(minutes=7, seconds=30)
             solar_curtailed = detect_solar_curtailment(
@@ -687,8 +689,8 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
                 slot_start_iso=bucket_key,
                 breakdown=avg_bd,
                 soc_pct=self._read_current_soc_pct(),
-                buy_price=self._last_slot_buy_price,
-                sell_price=self._last_slot_sell_price,
+                buy_price=slot_buy,
+                sell_price=slot_sell,
                 solar_curtailed=solar_curtailed,
             )
             live_slot["source"] = "live"
@@ -754,6 +756,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             self._schedule_deferred_save()
         self._notify_chart_day()
         self._notify_savings_browser()
+        self._notify_dashboard_if_tomorrow_availability_changed()
         if changed:
             _LOGGER.info("Auto-reset daily event toggles at midnight")
             await self.async_request_refresh()

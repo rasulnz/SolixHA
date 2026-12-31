@@ -383,3 +383,54 @@ def test_savings_format_browse_markdown_no_html_and_pipe_tables() -> None:
         assert tag not in empty_md
     assert "No recorded savings history for this period." in empty_md
 
+
+def test_savings_format_browse_markdown_negative_shadow_and_archived_month() -> None:
+    """Shows negative shadow values even when shadow_mode=False, and notes archived (>400d) months."""
+    tracker = SavingsTracker()
+    tracker.record_interval(
+        slot_start=datetime(2026, 12, 28, 3, 0, tzinfo=UTC),
+        duration_hours=1.0,
+        p1_net_w=2000.0,
+        reconstructed_load_w=0.0,
+        pv_ac_w=0.0,
+        battery_charge_w=2000.0,
+        battery_discharge_w=0.0,
+        buy_price=0.20,
+        sell_price=0.05,
+        degradation_cost_eur_kwh=0.025,
+        shadow_mode=True,
+        shadow_planned_savings_eur=-0.76,
+    )
+    # Even after switching to live mode (shadow_mode=False), negative shadow history stays visible
+    md_neg = tracker.format_browse_markdown(
+        date(2026, 12, 28), period="month", offset=0, shadow_mode=False
+    )
+    assert "**Shadow:** €-0.76" in md_neg
+    assert "Shadow €" in md_neg
+
+    # Archived >400d monthly rollup must NOT falsely say "No recorded savings history"
+    archived = SavingsTracker()
+    archived.load_dict(
+        {
+            "daily": {},
+            "monthly": {
+                "2025-01": {
+                    "net": 42.5,
+                    "gross": 48.0,
+                    "deg": 5.5,
+                    "shadow": 0.0,
+                    "ch_kwh": 95.0,
+                    "dis_kwh": 90.0,
+                    "n": 2976,
+                }
+            },
+        }
+    )
+    # Browse back from 2026-12 to 2025-01 (offset = 23 months)
+    md_arch = archived.format_browse_markdown(
+        date(2026, 12, 31), period="month", offset=23, shadow_mode=False
+    )
+    assert "**Net:** €42.50" in md_arch
+    assert "Daily breakdown archived (> 400 days)" in md_arch
+    assert "No recorded savings history" not in md_arch
+

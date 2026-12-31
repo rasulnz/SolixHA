@@ -405,8 +405,10 @@ class SavingsTracker:
         """Format a polished Lovelace Markdown summary + natural breakdown table with native markdown and pipe tables."""
         data = self.browse_period(ref_date, period=period, offset=offset)
         s: PeriodSummary = data["summary"]
-        show_shadow = shadow_mode or s.shadow_simulated_eur > 0.005 or any(
-            r["summary"].shadow_simulated_eur > 0.005 for r in data["recent"]
+        show_shadow = (
+            shadow_mode
+            or abs(s.shadow_simulated_eur) > 0.005
+            or any(abs(r["summary"].shadow_simulated_eur) > 0.005 for r in data["recent"])
         )
         cycled = s.charge_kwh + s.discharge_kwh
 
@@ -425,7 +427,17 @@ class SavingsTracker:
         col0 = "Day" if p == "month" else ("Month" if p == "year" else ("Year" if p == "years" else "Period"))
 
         if not data["recent"]:
-            table_md = "_No recorded savings history for this period._"
+            has_rollup = (
+                cycled > 0.0
+                or abs(s.net_eur) > 0.0001
+                or abs(s.gross_eur) > 0.0001
+                or abs(s.shadow_simulated_eur) > 0.0001
+            )
+            table_md = (
+                "_Daily breakdown archived (> 400 days); monthly totals shown above._"
+                if has_rollup
+                else "_No recorded savings history for this period._"
+            )
         else:
             headers = [col0, "Net €", ("Shadow €" if show_shadow else "Gross €"), "Cycled kWh"]
             header_line = f"| {' | '.join(headers)} |"
