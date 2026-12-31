@@ -18,7 +18,6 @@ import logging
 import math
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -35,17 +34,12 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from . import chart_history as ch
+from . import storage_manager as sm
 from . import telemetry as tel
 from .backfill_runner import (
     async_run_chart_gap_backfill,
     async_run_chart_history_backfill,
     async_run_habit_bootstrap,
-)
-from .backup import (
-    create_backup_payload,
-    read_backup_file,
-    validate_and_restore_backup,
-    write_backup_file,
 )
 from .config_factory import (
     build_active_modifiers,
@@ -65,7 +59,6 @@ from .const import (
     CONF_PRICE_SELL_ENTITY,
     CONF_PV_COUPLING_MODE,
     CONF_PV_POWER_ENTITY,
-    DEFAULT_BACKUP_FILENAME,
     DEFAULT_BOOTSTRAP_DAYS,
     DEFAULT_HABIT_WINDOW_WEEKS,
     DEFAULT_HOME_ALL_DAY_SCALE_FACTOR,
@@ -78,7 +71,6 @@ from .const import (
     STORAGE_KEY_CHART_HISTORY,
     STORAGE_KEY_HABITS,
     STORAGE_KEY_SAVINGS,
-    STORAGE_SAVE_DELAY_SECONDS,
     STORAGE_VERSION,
     TELEMETRY_SAMPLE_INTERVAL_SECONDS,
 )
@@ -91,7 +83,6 @@ from .price_adapter import TariffConfig, is_market_price_non_positive
 from .recorder_bridge import (
     async_fetch_recorder_backfill_data,
     async_fetch_recorder_gap_data,
-    find_latest_legacy_store_data,
 )
 from .savings import SavingsTracker
 from .solar_adapter import detect_solar_curtailment
@@ -496,68 +487,12 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             self._schedule_gap_backfill()
 
     def _find_latest_legacy_store_data(self, key_prefix: str) -> dict[str, Any] | None:
-        return find_latest_legacy_store_data(self.hass, key_prefix, self.entry.entry_id)
-
-    async def _async_load_store_or_recover(
-        self, store: Store[dict[str, Any]], key_prefix: str
-    ) -> tuple[dict[str, Any] | None, bool]:
-        """Load current store, or auto-recover newest prior install's store if empty."""
-        data = await store.async_load()
-        if isinstance(data, dict):
-            return data, False
-        if hasattr(self.hass, "async_add_executor_job"):
-            recovered = await self.hass.async_add_executor_job(
-                self._find_latest_legacy_store_data, key_prefix
-            )
-            if isinstance(recovered, dict):
-                return recovered, True
-        return None, False
+        """Scan `/config/.storage/` for the newest prior install's store file."""
+        return sm.find_latest_legacy_store_data(self.hass, key_prefix, self.entry.entry_id)
 
     async def async_initialize(self) -> None:
         """Load persisted .storage/ data (auto-recovering on reinstall), bootstrap, and start timers."""
-        recovered_any = False
-
-        habits_data, habits_recovered = await self._async_load_store_or_recover(
-            self._habit_store, STORAGE_KEY_HABITS
-        )
-        if isinstance(habits_data, dict):
-            try:
-                self.forecaster.load_dict(habits_data)
-                if habits_recovered:
-                    self.forecaster._dirty = True
-                    recovered_any = True
-            except ValueError as err:
-                _LOGGER.warning("Ignoring corrupt habit store: %s", err)
-
-        savings_data, savings_recovered = await self._async_load_store_or_recover(
-            self._savings_store, STORAGE_KEY_SAVINGS
-        )
-        if isinstance(savings_data, dict):
-            try:
-                self.savings.load_dict(savings_data)
-                if savings_recovered:
-                    self.savings._dirty = True
-                    recovered_any = True
-            except ValueError as err:
-                _LOGGER.warning("Ignoring corrupt savings store: %s", err)
-
-        today = dt_util.as_local(dt_util.now()).date()
-        history_data, history_recovered = await self._async_load_store_or_recover(
-            self._history_store, STORAGE_KEY_CHART_HISTORY
-        )
-        if isinstance(history_data, dict):
-            self._load_chart_history_dict(history_data, today)
-            if history_recovered:
-                self._chart_history_dirty = True
-                recovered_any = True
-        self._sync_day_flags_from_stores(today)
-        if recovered_any:
-            if habits_recovered:
-                self.forecaster._dirty = True
-            if history_recovered:
-                self._chart_history_dirty = True
-            self._schedule_deferred_save()
-
+        await sm.async_load_all_stores(self)
         self._register_timers_and_listeners()
         await self._handle_telemetry_sample(dt_util.now())
         await self.async_config_entry_first_refresh()
@@ -619,52 +554,13 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         await self.async_request_refresh()
         self._schedule_startup_backfill()
 
-    def _dump_habits_on_save(self) -> dict[str, Any]:
-        self._habit_save_pending = False
-        self.forecaster.mark_saved()
-        return self.forecaster.to_dict()
-
-    def _dump_savings_on_save(self) -> dict[str, Any]:
-        self._savings_save_pending = False
-        self.savings.mark_saved()
-        return self.savings.to_dict()
-
-    def _dump_history_on_save(self) -> dict[str, Any]:
-        self._history_save_pending = False
-        self._chart_history_dirty = False
-        return self._export_chart_history_dict()
-
     def _schedule_deferred_save(self) -> None:
         """Schedule a single 3-hour deferred .storage/ write per dirty store (SD-card friendly)."""
-        if self.forecaster.is_dirty and not self._habit_save_pending:
-            self._habit_save_pending = True
-            self._habit_store.async_delay_save(
-                self._dump_habits_on_save, STORAGE_SAVE_DELAY_SECONDS
-            )
-        if self.savings.is_dirty and not self._savings_save_pending:
-            self._savings_save_pending = True
-            self._savings_store.async_delay_save(
-                self._dump_savings_on_save, STORAGE_SAVE_DELAY_SECONDS
-            )
-        if self._chart_history_dirty and not self._history_save_pending:
-            self._history_save_pending = True
-            self._history_store.async_delay_save(
-                self._dump_history_on_save, STORAGE_SAVE_DELAY_SECONDS
-            )
+        sm.schedule_deferred_save(self)
 
     async def _async_flush_stores_now(self, force: bool = False) -> None:
-        if force or self.forecaster.is_dirty:
-            self._habit_save_pending = False
-            await self._habit_store.async_save(self.forecaster.to_dict())
-            self.forecaster.mark_saved()
-        if force or self.savings.is_dirty:
-            self._savings_save_pending = False
-            await self._savings_store.async_save(self.savings.to_dict())
-            self.savings.mark_saved()
-        if force or self._chart_history_dirty:
-            self._history_save_pending = False
-            await self._history_store.async_save(self._export_chart_history_dict())
-            self._chart_history_dirty = False
+        """Flush dirty stores immediately on shutdown or explicit backup restore."""
+        await sm.async_flush_stores_now(self, force=force)
 
     # ------------------------------------------------------------------
     # Telemetry Sampling, Quarter-Hour Accounting & Midnight Reset
@@ -1119,56 +1015,20 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         )
 
     # ------------------------------------------------------------------
-    # Backup & Restore
+    # Backup & Restore (delegated to storage_manager.py)
     # ------------------------------------------------------------------
     def build_backup_dict(self) -> dict[str, Any]:
-        return create_backup_payload(
-            self.forecaster,
-            self.savings,
-            metadata={
-                "entry_id": self.entry.entry_id,
-                "capacity_kwh": self.battery.capacity_kwh,
-                "connection_groups": self.battery.connection_groups,
-            },
-        )
-
-    def _resolve_config_backup_path(self, raw_path: str | None, action: str) -> Path:
-        cfg_root = Path(self.hass.config.config_dir).resolve()
-        resolved = Path(
-            raw_path if raw_path else self.hass.config.path(DEFAULT_BACKUP_FILENAME)
-        ).resolve()
-        if not resolved.is_relative_to(cfg_root):
-            raise ValueError(
-                f"{action} backup path must stay inside the Home Assistant /config/ directory"
-            )
-        return resolved
+        return sm.build_backup_dict(self)
 
     async def async_export_backup(self, filename: str | None = None) -> tuple[str, dict[str, Any]]:
-        payload = self.build_backup_dict()
-        target_path = self._resolve_config_backup_path(
-            self.hass.config.path(filename or DEFAULT_BACKUP_FILENAME), "Export"
-        )
-        await self.hass.async_add_executor_job(write_backup_file, target_path, payload)
-        return str(target_path), payload
+        return await sm.async_export_backup(self, filename=filename)
 
     async def async_restore_backup(
         self,
         file_path: str | None = None,
         payload: dict[str, Any] | None = None,
     ) -> dict[str, int]:
-        if payload is None:
-            path_obj = self._resolve_config_backup_path(file_path, "Restore")
-            payload = await self.hass.async_add_executor_job(read_backup_file, path_obj)
-
-        stats = validate_and_restore_backup(payload, self.forecaster, self.savings)
-        today = dt_util.as_local(dt_util.now()).date()
-        self._chart_day_flags = self.forecaster.get_all_day_flags()
-        self._prune_chart_history(today)
-        self._chart_history_dirty = True
-        self._notify_chart_day()
-        await self._async_flush_stores_now(force=True)
-        await self.async_request_refresh()
-        return stats
+        return await sm.async_restore_backup(self, file_path=file_path, payload=payload)
 
     # ------------------------------------------------------------------
     # Runtime Mutable Controls (Switches / Numbers)
