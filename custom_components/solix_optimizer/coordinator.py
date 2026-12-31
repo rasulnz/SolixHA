@@ -879,6 +879,9 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         """Fetch prices & solar forecast, solve LP, and dispatch battery control."""
         now = dt_util.now()
         self._last_full_refresh_at = now
+        current_bd = self._sample_load_breakdown()
+        if current_bd is not None:
+            self._latest_breakdown = current_bd
         fetched = await async_fetch_market_inputs(
             self.hass, self._cfg, latest_breakdown=self._latest_breakdown, now=now
         )
