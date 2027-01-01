@@ -219,7 +219,15 @@ def build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
             has_tomorrow_prices=ctx.has_tomorrow_prices,
         )
         if pair:
-            day_cards.extend([pair[0], build_battery_mode_timeline(action_ent, offset), pair[1]])
+            day_cards.extend(
+                [
+                    pair[0],
+                    build_battery_mode_timeline(
+                        action_ent, offset, has_tomorrow_prices=ctx.has_tomorrow_prices
+                    ),
+                    pair[1],
+                ]
+            )
         if offset == 1 and not ctx.has_tomorrow_prices:
             day_cards.append(
                 {
