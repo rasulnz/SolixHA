@@ -71,7 +71,7 @@ def build_battery_mode_timeline(
             "legend": {"show": True, "position": "top", "horizontalAlign": "left"},
             "grid": {
                 "show": False,
-                "padding": {"top": 4, "bottom": 0, "left": 73, "right": 56},
+                "padding": {"top": 4, "bottom": 0, "left": 73, "right": 54},
             },
             "xaxis": build_compact_time_xaxis(),
             "tooltip": {
@@ -358,7 +358,7 @@ def build_apex_chart_pair(
             "legend": {"position": "top"},
             "grid": {
                 "borderColor": "rgba(255,255,255,0.08)",
-                "padding": {"left": 31, "right": 78},
+                "padding": {"left": 28, "right": 68},
             },
             "xaxis": build_compact_time_xaxis(),
             "tooltip": {"shared": True, "intersect": False, "x": {"format": "ddd HH:mm"}},
