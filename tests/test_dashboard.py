@@ -187,11 +187,11 @@ def test_dashboard_config_with_7day_chart_browser() -> None:
     assert day_conds[2]["card"]["cards"][0]["span"]["offset"] == "-1d"
     past_bat_card = day_conds[2]["card"]["cards"][0]
     assert past_bat_card["header"]["show_states"] is True
-    assert all(s["show"]["in_header"] is False for s in past_bat_card["series"])
-    # Also verify oldest past day (-7d) omits W and % readouts from header while keeping show_states True
+    assert all(s["show"]["in_header"] is True for s in past_bat_card["series"])
+    # Also verify oldest past day (-7d) keeps series labels visible and clickable in header while keeping show_states True
     oldest_bat_card = day_conds[8]["card"]["cards"][0]
     assert oldest_bat_card["header"]["show_states"] is True
-    assert all(s["show"]["in_header"] is False for s in oldest_bat_card["series"])
+    assert all(s["show"]["in_header"] is True for s in oldest_bat_card["series"])
     # Price chart headers: Today shows live before_now + averages; Tomorrow & Past days show only averages
     today_price_series = day_conds[1]["card"]["cards"][2]["series"]
     assert today_price_series[0]["show"]["in_header"] == "before_now"
