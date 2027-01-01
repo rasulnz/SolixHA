@@ -475,3 +475,126 @@ def test_battery_mode_timeline_bar_details() -> None:
     assert "24:00" in content
 
 
+def _collect_markdown_cards(node: object) -> list[dict[str, object]]:
+    """Recursively collect all Lovelace markdown card dicts from a dashboard config."""
+    found: list[dict[str, object]] = []
+    if isinstance(node, dict):
+        if node.get("type") == "markdown" and isinstance(node.get("content"), str):
+            found.append(node)
+        for value in node.values():
+            found.extend(_collect_markdown_cards(value))
+    elif isinstance(node, list):
+        for item in node:
+            found.extend(_collect_markdown_cards(item))
+    return found
+
+
+def test_dashboard_markdown_jinja_templates_render_cleanly() -> None:
+    """Every Lovelace markdown Jinja template compiles and renders cleanly for both populated and unavailable states."""
+    import re
+    from datetime import UTC, datetime
+
+    import pytest
+
+    jinja2 = pytest.importorskip("jinja2")
+
+    ent_map = {
+        "action": "sensor.solix_action",
+        "chart_day": "select.solix_chart_day",
+        "shadow_mode": "switch.solix_shadow_mode",
+        "savings_browser": "sensor.solix_savings_browser",
+        "savings_browse_period": "select.solix_savings_browse_period",
+        "no_cooking_tonight": "switch.solix_no_cooking",
+        "away_today": "switch.solix_away",
+        "home_all_day": "switch.solix_home",
+        "vacation_mode": "switch.solix_vacation",
+        "chart_day_away": "switch.solix_past_away",
+        "chart_day_no_cooking": "switch.solix_past_no_cooking",
+        "chart_day_home_all_day": "switch.solix_past_home",
+    }
+
+    populated_states = {
+        "sensor.solix_action": "self_consumption",
+        "select.solix_chart_day": "Today",
+        "switch.solix_shadow_mode": "off",
+        "sensor.solix_savings_browser": "€1.23",
+    }
+    populated_attrs = {
+        "sensor.solix_action": {
+            "status_note": "Self-Consumption active — 380 W.",
+            "daily_totals": {
+                "solar_charge_kwh": 1.25,
+                "grid_charge_kwh": 2.10,
+                "self_consumption_kwh": 3.45,
+                "export_kwh": 0.50,
+                "grid_import_kwh": 4.20,
+                "actual_so_far": {
+                    "solar_charge_kwh": 0.10,
+                    "grid_charge_kwh": 1.00,
+                    "self_consumption_kwh": 0.80,
+                    "export_kwh": 0.00,
+                    "grid_import_kwh": 1.50,
+                },
+            },
+            "schedule": [
+                {
+                    "start": "2027-01-01T00:00:00+01:00",
+                    "action": "charge",
+                    "battery_power_w": 2000,
+                    "soc_pct": 55.0,
+                    "buy_price": 0.18,
+                    "sell_price": 0.08,
+                },
+                {
+                    "start": "2027-01-01T12:00:00+01:00",
+                    "action": "self_consumption",
+                    "battery_power_w": -400,
+                    "soc_pct": 70.0,
+                    "buy_price": 0.30,
+                    "sell_price": 0.12,
+                },
+            ],
+        },
+        "sensor.solix_savings_browser": {
+            "period_label": "This Month (January 2027)",
+            "markdown_table": "Net: €1.23\n\n| Day | Net € |\n|---|---|\n| 2027-01-01 | €1.23 |",
+        },
+    }
+
+    scenarios = [
+        ("populated", populated_states, populated_attrs),
+        ("unavailable", {}, {}),
+    ]
+
+    configs = [
+        build_dashboard_config(ent_map, use_apexcharts=True, has_tomorrow_prices=True),
+        build_dashboard_config(ent_map, use_apexcharts=True, has_tomorrow_prices=False),
+        build_dashboard_config(ent_map, use_apexcharts=False, has_tomorrow_prices=True),
+    ]
+
+    env = jinja2.Environment()
+    indented_html_re = re.compile(r"^[ ]{4,}<(?:div|table|tr|td|th|span|p)\b", re.MULTILINE)
+
+    for cfg in configs:
+        md_cards = _collect_markdown_cards(cfg)
+        assert md_cards, "Expected at least one markdown card in dashboard config"
+        for scenario_name, state_map, attr_map in scenarios:
+            ctx = {
+                "states": lambda eid, _m=state_map: _m.get(eid, "unavailable"),
+                "state_attr": lambda eid, attr, _a=attr_map: _a.get(eid, {}).get(attr),
+                "is_state": lambda eid, val, _m=state_map: _m.get(eid, "unavailable") == val,
+                "now": lambda: datetime(2027, 1, 1, 9, 15, tzinfo=UTC),
+            }
+            for card in md_cards:
+                template = env.from_string(str(card["content"]))
+                rendered = template.render(**ctx)
+                # Must not leave raw unrendered Jinja tags
+                assert "{{" not in rendered, f"Unrendered Jinja in {card.get('title')} ({scenario_name})"
+                assert "{%" not in rendered, f"Unrendered Jinja block in {card.get('title')} ({scenario_name})"
+                # Guard against 4+ space indented HTML blocks that HA Markdown renders as raw code blocks
+                assert not indented_html_re.search(rendered), (
+                    f"4-space indented HTML detected in {card.get('title')} ({scenario_name}):\n{rendered[:300]}"
+                )
+
+
+

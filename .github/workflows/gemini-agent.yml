@@ -43,9 +43,9 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - name: Install pytest, ruff & ripgrep
+      - name: Install pytest, ruff, jinja2 & ripgrep
         run: |
-          pip install --quiet pytest pytest-asyncio ruff
+          pip install --quiet pytest pytest-asyncio ruff jinja2
           sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep
 
       - name: Configure Git identity
@@ -89,13 +89,11 @@ jobs:
           import os
           import secrets
           import subprocess
-          import urllib.request
 
-          # 3-tier routing:
+          # 3-tier hybrid routing (fast & cheap Lite first; escalate to Flash on PR follow-ups):
           #   - Manual `complex` or `neon` label -> gemini-4-neon (never auto-billed)
-          #   - Otherwise self-route via Flash-lite classifier:
-          #       * LITE  (very simple: docs/copy/labels/trivial 1-file tweak) -> gemini-3.5-flash-lite
-          #       * FLASH (bugfixes, logic, templates, multi-file, fallback)   -> gemini-3.5-flash
+          #   - PR comment / review follow-up    -> gemini-3.5-flash (fixes regressions cleanly)
+          #   - New issue / issue comment        -> gemini-3.5-flash-lite (~€0.15-0.20/issue)
           FLASH_LITE_MODEL = (os.environ.get("FLASH_LITE_OVERRIDE") or "").strip() or "gemini-3.5-flash-lite"
           FLASH_MODEL = (os.environ.get("FLASH_MODEL_OVERRIDE") or "").strip() or "gemini-3.5-flash"
           NEON_MODEL = (os.environ.get("NEON_MODEL_OVERRIDE") or "").strip() or "gemini-4-neon"
@@ -143,54 +141,16 @@ jobs:
               pr_labels_csv = ",".join(issue_labels)
               context_text = issue_json[:6000]
 
-          # 2. 3-tier model routing: manual `complex`/`neon` -> Neon; otherwise self-route Lite vs Flash
+          # 2. 3-tier hybrid routing: manual `complex`/`neon` -> Neon; PR follow-up -> Flash; new issue -> Flash-lite
           if os.environ.get("HAS_COMPLEX_LABEL") == "true":
               model = NEON_MODEL
               reason = "manual 'complex'/'neon' label"
-          else:
+          elif is_pr:
               model = FLASH_MODEL
-              reason = "default fallback to Flash"
-              api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
-              if api_key:
-                  try:
-                      router_prompt = (
-                          "Classify this GitHub task for a Python Home Assistant integration as LITE or FLASH.\n"
-                          "Reply with EXACTLY ONE WORD: LITE or FLASH.\n"
-                          "- LITE: ONLY very simple tasks — docs/README/comment edits, UI text/copy/label wording, "
-                          "simple Q&A with no code change, or a trivial 1-file constant/string tweak.\n"
-                          "- FLASH: ANY bug fix, logic/state/template/ApexCharts/Jinja change, PR follow-up fixing "
-                          "an error or regression, multi-file edit, or anything non-trivial.\n\n"
-                          f"{context_text[:2500]}"
-                      )
-                      payload = json.dumps({
-                          "contents": [{"parts": [{"text": router_prompt}]}],
-                          "generationConfig": {"temperature": 0.0, "maxOutputTokens": 10},
-                      }).encode("utf-8")
-                      req = urllib.request.Request(
-                          f"https://generativelanguage.googleapis.com/v1beta/models/{FLASH_LITE_MODEL}:generateContent?key={api_key}",
-                          data=payload,
-                          headers={"Content-Type": "application/json"},
-                          method="POST",
-                      )
-                      with urllib.request.urlopen(req, timeout=10) as resp:
-                          data = json.loads(resp.read().decode("utf-8"))
-                      verdict = (
-                          data.get("candidates", [{}])[0]
-                          .get("content", {})
-                          .get("parts", [{}])[0]
-                          .get("text", "")
-                          .strip()
-                          .upper()
-                      )
-                      if verdict.startswith("LITE"):
-                          model = FLASH_LITE_MODEL
-                          reason = "auto-routed LITE (very simple task)"
-                      else:
-                          model = FLASH_MODEL
-                          reason = f"auto-routed FLASH (verdict={verdict or 'EMPTY'})"
-                  except Exception as exc:
-                      model = FLASH_MODEL
-                      reason = f"router error ({type(exc).__name__}), fallback to Flash"
+              reason = "PR follow-up escalation to Flash"
+          else:
+              model = FLASH_LITE_MODEL
+              reason = "new issue default Flash-lite"
 
           print(f"Selected model: {model} ({reason})")
 
@@ -218,7 +178,7 @@ jobs:
                   f"   - Do NOT edit files; post a clear, helpful answer or pushback with alternatives via `gh pr comment {target} --body \"...\"` and stop.\n"
                   "3. Otherwise (clear change request or confirmed follow-up):\n"
                   "   a) `git rebase origin/main` (resolve conflicts cleanly, never create merge commits).\n"
-                  "   b) Apply minimal clean changes following `GEMINI.md`.\n"
+                  "   b) Apply minimal clean changes following `GEMINI.md`, and add/update a focused unit test covering the exact behavior/bugfix (including edge cases).\n"
                   "   c) Run `ruff check custom_components tests && pytest -q`.\n"
                   f"   d) `git add -A && git commit -m \"... (#{target})\"`.\n"
                   "   e) `git push --force-with-lease origin <headRefName>`.\n"
@@ -234,7 +194,7 @@ jobs:
                   "ending with \"Reply here with your answers or confirmation (or say 'go ahead') and I will implement this and open a PR.\"\n"
                   "Otherwise (issue is clear & sound, OR `rasulnz` already replied/confirmed):\n"
                   f"  1. `git checkout -b gemini/issue-{target} origin/main`.\n"
-                  "  2. Implement the minimal clean change following `GEMINI.md`.\n"
+                  "  2. Implement the minimal clean change following `GEMINI.md`, and add/update a focused unit test covering the exact behavior/bugfix (including edge cases).\n"
                   "  3. Run `ruff check custom_components tests && pytest -q`.\n"
                   f"  4. `git add -A && git commit -m \"... (#{target})\"`.\n"
                   f"  5. `git push -u origin gemini/issue-{target}`.\n"

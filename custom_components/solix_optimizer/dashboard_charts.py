@@ -10,25 +10,18 @@ def build_battery_mode_timeline(action_ent: str) -> dict[str, Any]:
     return {
         "type": "markdown",
         "content": (
-            f"{{% set sched = state_attr('{action_ent}', 'schedule') or [] %}}"
+            f"{{%- set sched = state_attr('{action_ent}', 'schedule') or [] -%}}"
             "### Battery Mode Timeline\n"
-            '<table width="100%" height="16" border="0" cellspacing="0" cellpadding="0" style="border-radius: 4px; overflow: hidden; background: #64748B; margin-bottom: 4px;">\n'
-            "  <tr>\n"
-            "{% for s in sched %}\n"
-            "  {% set act = s.action | default('idle') %}\n"
-            "  {% set bg = '#2ecc71' if act == 'charge' else ('#3498db' if act == 'self_consumption' else ('#e67e22' if act == 'discharge_export' else '#64748B')) %}\n"
-            '    <td title="{{ s.start[11:16] }} — {{ act }} ({{ s.target_w | default(0) }}W)" bgcolor="{{ bg }}"></td>\n'
-            "{% endfor %}\n"
-            "  </tr>\n"
-            "</table>\n"
-            '<table width="100%" border="0" cellspacing="0" cellpadding="0" style="font-size: 10px; color: var(--secondary-text-color);">\n'
-            "  <tr>\n"
-            '    <td align="left">00:00</td>\n'
-            '    <td align="center">06:00</td>\n'
-            '    <td align="center">12:00</td>\n'
-            '    <td align="center">18:00</td>\n'
-            '    <td align="right">24:00</td>\n'
-            "  </tr>\n"
+            '<table width="100%" height="16" border="0" cellspacing="0" cellpadding="0" style="border-radius: 4px; overflow: hidden; background: #64748B; margin-bottom: 4px;">'
+            "<tr>"
+            "{%- for s in sched -%}"
+            "{%- set act = s.action | default('idle') -%}"
+            "{%- set bg = '#2ecc71' if act == 'charge' else ('#3498db' if act == 'self_consumption' else ('#e67e22' if act == 'discharge_export' else '#64748B')) -%}"
+            '<td title="{{ s.start[11:16] }} — {{ act }} ({{ s.target_w | default(0) }}W)" bgcolor="{{ bg }}"></td>'
+            "{%- endfor -%}"
+            "</tr></table>\n"
+            '<table width="100%" border="0" cellspacing="0" cellpadding="0" style="font-size: 10px; color: var(--secondary-text-color);">'
+            '<tr><td align="left">00:00</td><td align="center">06:00</td><td align="center">12:00</td><td align="center">18:00</td><td align="right">24:00</td></tr>'
             "</table>"
         ),
     }

@@ -22,3 +22,10 @@
 - `dashboard.py` / `dashboard_charts.py`: Auto-registered 2-tab `/solix-optimizer` Lovelace dashboard & ApexCharts 24h card builders.
 - `config_flow.py` / `config_schemas.py` / `config_factory.py`: 3-step setup wizard, 7-item Configure menu, Voluptuous schemas & dataclass factories.
 - `sensor.py`, `switch.py`, `number.py`, `select.py`, `__init__.py`, `backup.py`, `status_presenter.py`, `models.py`, `const.py`, `diagnostics.py`: HA entities, services, backup, status notes, dataclasses & constants.
+
+## Common HA Gotchas
+- **Markdown cards**: Never indent HTML tags by 4+ spaces (HA Markdown renders them as raw `<pre><code>` blocks); prefer native Markdown/pipe tables or unindented single-line HTML.
+- **Lovelace Jinja**: Always guard `state_attr(...)` with `or {}` / `or []`, cast numbers with `| float(0)` / `| int(0)`, and handle `'unavailable'`/`'unknown'` states cleanly.
+- **Translations**: Edit `strings.json` only, then sync via `cp custom_components/solix_optimizer/strings.json custom_components/solix_optimizer/translations/en.json`.
+- **SD-card safety**: Put all large or per-tick sensor attributes in `_unrecorded_attributes = frozenset(...)`; never call `Store.async_save()` on periodic ticks.
+- **Tests**: Always add or update a focused unit test covering the exact bug/feature and edge cases before running `pytest`.
