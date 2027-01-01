@@ -143,7 +143,7 @@ def build_apex_chart_pair(
         "header": {
             "show": True,
             "title": f"{title_prefix} Battery {plan_noun}",
-            "show_states": True,
+            "show_states": is_today,
         },
         "graph_span": "24h",
         "span": span_cfg,
