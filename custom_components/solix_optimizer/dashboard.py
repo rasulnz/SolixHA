@@ -24,9 +24,8 @@ from .const import (
     SERVICE_NAVIGATE_SAVINGS,
     SERVICE_REOPTIMIZE,
 )
-from .dashboard_charts import (
-    build_apex_chart_pair as _build_apex_chart_pair,
-)
+from .dashboard_charts import build_apex_chart_pair as _build_apex_chart_pair
+from .dashboard_charts import build_battery_mode_timeline as _build_battery_mode_timeline
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -308,15 +307,15 @@ def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
                     ),
                 }
             )
-        day_cards.extend(
-            _build_apex_chart_pair(
-                action_ent,
-                axis_limit,
-                label,
-                offset,
-                has_tomorrow_prices=ctx.has_tomorrow_prices,
-            )
+        pair = _build_apex_chart_pair(
+            action_ent,
+            axis_limit,
+            label,
+            offset,
+            has_tomorrow_prices=ctx.has_tomorrow_prices,
         )
+        if pair:
+            day_cards.extend([pair[0], _build_battery_mode_timeline(action_ent), pair[1]])
         if offset == 1 and not ctx.has_tomorrow_prices:
             day_cards.append(
                 {
