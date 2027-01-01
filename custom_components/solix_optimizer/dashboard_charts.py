@@ -5,27 +5,56 @@ from __future__ import annotations
 from typing import Any
 
 
-def build_battery_mode_timeline(action_ent: str, day_offset: int = 0) -> dict[str, Any]:
-    """Build a compact single-row Battery Mode Timeline markdown card using HTML tables for robust Lovelace sanitization compatibility."""
-    is_today = day_offset == 0
-    now_badge = ' <span style="font-size: 10px; color: var(--accent-color); font-weight: 500;">📍 Now</span>' if is_today else ''
+def build_battery_mode_timeline(
+    action_ent: str, day_offset: int = 0, has_tomorrow_prices: bool = True
+) -> dict[str, Any]:
+    """Build a compact single-row Battery Mode Timeline markdown card using SVG for robust Lovelace sanitization compatibility and hover tooltips."""
+    if day_offset == 1 and not has_tomorrow_prices:
+        return {
+            "type": "markdown",
+            "content": (
+                "### Battery Mode Timeline\n"
+                "*Tomorrow's prices not available yet — battery plan unavailable.*"
+            ),
+        }
+
     return {
         "type": "markdown",
         "content": (
+            f"{{%- set day_offset = {day_offset} -%}}"
+            f"{{%- set is_today = (day_offset == 0) -%}}"
             f"{{%- set sched = state_attr('{action_ent}', 'schedule') or [] -%}}"
-            f"### Battery Mode Timeline{now_badge}\n"
-            '<table width="100%" height="16" border="0" cellspacing="0" cellpadding="0" style="height: 16px; border-radius: 4px; overflow: hidden; background: #64748B; margin-bottom: 4px;">'
-            "<tr>"
-            "{%- for s in sched -%}"
-            "{%- set act = s.action | default('idle') -%}"
-            "{%- set title_act = act | replace('_', ' ') | title -%}"
-            "{%- set bg = '#2ecc71' if act == 'charge' else ('#3498db' if act == 'self_consumption' else ('#e67e22' if act == 'discharge_export' else '#64748B')) -%}"
-            '<td height="16" style="height: 16px; background: {{ bg }};" title="{{ s.start[11:16] }} — {{ title_act }} ({{ s.target_w | default(0) }}W)" bgcolor="{{ bg }}"></td>'
-            "{%- endfor -%}"
-            "</tr></table>\n"
-            '<table width="100%" border="0" cellspacing="0" cellpadding="0" style="font-size: 10px; color: var(--secondary-text-color);">'
-            '<tr><td align="left">00:00</td><td align="center">06:00</td><td align="center">12:00</td><td align="center">18:00</td><td align="right">24:00</td></tr>'
-            "</table>"
+            f"### Battery Mode Timeline\n"
+            f"{{%- if not sched -%}}"
+            f'<svg width="100%" height="24" viewBox="0 0 1440 24" preserveAspectRatio="none" style="display: block; border-radius: 4px; overflow: hidden; background: #64748B;">'
+            f'<rect width="1440" height="24" fill="#64748B"><title>No schedule available (Idle 0W)</title></rect>'
+            f"</svg>"
+            f"{{%- else -%}}"
+            f'<svg width="100%" height="24" viewBox="0 0 1440 24" preserveAspectRatio="none" style="display: block; border-radius: 4px; overflow: hidden; background: #64748B;">'
+            f"{{%- set total_slots = sched | length -%}}"
+            f"{{%- for s in sched -%}}"
+            f"{{%- set act = s.action | default('idle') -%}}"
+            f"{{%- set title_act = act | replace('_', ' ') | title -%}}"
+            f"{{%- set bg = '#2ecc71' if act == 'charge' else ('#3498db' if act == 'self_consumption' else ('#e67e22' if act == 'discharge_export' else '#64748B')) -%}}"
+            f"{{%- set x_start = (loop.index0 / total_slots) * 1440 -%}}"
+            f"{{%- set x_end = (loop.index / total_slots) * 1440 -%}}"
+            f"{{%- set w = x_end - x_start -%}}"
+            f'<rect x="{{ x_start }}" y="0" width="{{ w }}" height="24" fill="{{ bg }}">'
+            f"<title>{{ s.start[11:16] }} — {{ title_act }} ({{ s.target_w | default(0) }}W)</title>"
+            f"</rect>"
+            f"{{%- endfor -%}}"
+            f"{{%- if is_today -%}}"
+            f"{{%- set now_min = (now().hour * 60) + now().minute -%}}"
+            f"{{%- if now_min >= 0 and now_min <= 1440 -%}}"
+            f'<line x1="{{ now_min }}" y1="0" x2="{{ now_min }}" y2="24" stroke="var(--accent-color, #f1c40f)" stroke-width="3" />'
+            f'<circle cx="{{ now_min }}" cy="12" r="4" fill="var(--accent-color, #f1c40f)"><title>Now ({{ now().strftime("%H:%M") }})</title></circle>'
+            f"{{%- endif -%}}"
+            f"{{%- endif -%}}"
+            f"</svg>"
+            f"{{%- endif -%}}"
+            f'<table width="100%" border="0" cellspacing="0" cellpadding="0" style="font-size: 10px; color: var(--secondary-text-color); margin-top: 2px;">'
+            f'<tr><td align="left">00:00</td><td align="center">06:00</td><td align="center">12:00</td><td align="center">18:00</td><td align="right">24:00</td></tr>'
+            f"</table>"
         ),
     }
 

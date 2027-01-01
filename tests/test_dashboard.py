@@ -460,26 +460,29 @@ def test_dashboard_config_missing_tomorrow_prices() -> None:
 
 
 def test_battery_mode_timeline_bar_details() -> None:
-    """Battery Mode Timeline card uses planning chart colors, Now badge on Today, full-height cells, and title-cased tooltips."""
+    """Battery Mode Timeline card uses planning chart colors, SVG renderer, in-bar Now marker on Today, and title-cased tooltips."""
     from custom_components.solix_optimizer.dashboard_charts import build_battery_mode_timeline
 
     card = build_battery_mode_timeline("sensor.solix_action", day_offset=0)
     assert card["type"] == "markdown"
     content = card["content"]
     assert "Battery Mode Timeline" in content
-    assert "📍 Now" in content
+    assert "<svg" in content
+    assert "<rect" in content
+    assert "<title>" in content
+    assert "is_today" in content
     assert "#2ecc71" in content  # charge (green)
     assert "#3498db" in content  # self_consumption (blue)
     assert "#e67e22" in content  # discharge_export (orange)
     assert "#64748B" in content  # idle (slate/grey)
-    assert 'height="16"' in content
-    assert 'style="height: 16px;' in content
-    assert "title_act" in content or "title" in content
     assert "00:00" in content
     assert "24:00" in content
 
     card_tomorrow = build_battery_mode_timeline("sensor.solix_action", day_offset=1)
-    assert "📍 Now" not in card_tomorrow["content"]
+    assert card_tomorrow["type"] == "markdown"
+
+    card_tomorrow_no_prices = build_battery_mode_timeline("sensor.solix_action", day_offset=1, has_tomorrow_prices=False)
+    assert "Tomorrow's prices not available yet" in card_tomorrow_no_prices["content"]
 
 
 def _collect_markdown_cards(node: object) -> list[dict[str, object]]:
