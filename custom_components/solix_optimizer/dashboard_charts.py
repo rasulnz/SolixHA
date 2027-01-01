@@ -128,14 +128,9 @@ def build_apex_chart_pair(
     else:
         span_cfg = {"start": "day"}
     now_cfg: dict[str, Any] = {"show": True, "label": "Now"} if is_today else {"show": False}
-    # On Today, show live current ("before_now") values in the card header.
-    # On Tomorrow and Past days, hide both header states and legend values so only clean,
-    # clickable series labels appear (last-slot 23:45 values are not meaningful for other days).
-    battery_series_show: dict[str, Any] = (
-        {"in_header": "before_now"}
-        if is_today
-        else {"in_header": False, "legend_value": False}
-    )
+    # Use clean, clickable top-left legend labels (no numeric header/legend values) across
+    # all days so Today, Tomorrow, and Past days stay visually aligned with Battery Mode Timeline.
+    battery_series_show: dict[str, Any] = {"in_header": False, "legend_value": False}
     plan_noun = "History" if is_past else "Plan"
     title_prefix = f"{day_label}'s" if day_label in ("Today", "Tomorrow", "Yesterday") else f"{day_label} —"
 
@@ -144,7 +139,7 @@ def build_apex_chart_pair(
         "header": {
             "show": True,
             "title": f"{title_prefix} Battery {plan_noun}",
-            "show_states": is_today,
+            "show_states": False,
         },
         "graph_span": "24h",
         "span": span_cfg,
@@ -152,7 +147,7 @@ def build_apex_chart_pair(
         "apex_config": {
             "chart": {"height": 300, "stacked": False},
             "legend": {
-                "show": not is_today,
+                "show": True,
                 "position": "top",
                 "horizontalAlign": "left",
             },
