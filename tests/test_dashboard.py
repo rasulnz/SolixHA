@@ -176,15 +176,22 @@ def test_dashboard_config_with_7day_chart_browser() -> None:
     day_conds = stack_cards[5:]
     assert len(day_conds) == 9
     assert day_conds[0]["conditions"][0]["state"] == "Tomorrow"
-    # Tomorrow & Past days must use boolean True (not "raw") for data_generator series so headers never show N/A
-    tmr_bat_series = day_conds[0]["card"]["cards"][0]["series"]
+    tmr_bat_card = day_conds[0]["card"]["cards"][0]
+    assert tmr_bat_card["header"]["show_states"] is True
+    tmr_bat_series = tmr_bat_card["series"]
     assert all(s["show"]["in_header"] is True for s in tmr_bat_series)
     today_bat_series = day_conds[1]["card"]["cards"][0]["series"]
     assert all(s["show"]["in_header"] == "before_now" for s in today_bat_series)
     assert day_conds[1]["conditions"][0]["state"] == "Today"
     assert day_conds[2]["conditions"][0]["state"] == "Yesterday"
     assert day_conds[2]["card"]["cards"][0]["span"]["offset"] == "-1d"
-    assert all(s["show"]["in_header"] is True for s in day_conds[2]["card"]["cards"][0]["series"])
+    past_bat_card = day_conds[2]["card"]["cards"][0]
+    assert past_bat_card["header"]["show_states"] is True
+    assert all(s["show"]["in_header"] is False for s in past_bat_card["series"])
+    # Also verify oldest past day (-7d) omits W and % readouts from header while keeping show_states True
+    oldest_bat_card = day_conds[8]["card"]["cards"][0]
+    assert oldest_bat_card["header"]["show_states"] is True
+    assert all(s["show"]["in_header"] is False for s in oldest_bat_card["series"])
     # Price chart headers: Today shows live before_now + averages; Tomorrow & Past days show only averages
     today_price_series = day_conds[1]["card"]["cards"][2]["series"]
     assert today_price_series[0]["show"]["in_header"] == "before_now"
