@@ -68,7 +68,14 @@ def build_battery_mode_timeline(
         "apex_config": {
             "chart": {"height": 165, "stacked": True, "toolbar": {"show": False}},
             "plotOptions": {"bar": {"columnWidth": "100%", "borderRadius": 0}},
-            "legend": {"show": True, "position": "top", "horizontalAlign": "left"},
+            "legend": {
+                "show": True,
+                "position": "top",
+                "horizontalAlign": "center",
+                "fontSize": "16px",
+                "itemMargin": {"horizontal": 22, "vertical": 6},
+                "markers": {"width": 14, "height": 14},
+            },
             "grid": {
                 "show": False,
                 "padding": {"top": 4, "bottom": 0, "left": 73, "right": 54},
@@ -128,9 +135,14 @@ def build_apex_chart_pair(
     else:
         span_cfg = {"start": "day"}
     now_cfg: dict[str, Any] = {"show": True, "label": "Now"} if is_today else {"show": False}
-    # Use clean, clickable top-left legend labels (no numeric header/legend values) across
-    # all days so Today, Tomorrow, and Past days stay visually aligned with Battery Mode Timeline.
-    battery_series_show: dict[str, Any] = {"in_header": False, "legend_value": False}
+    # Keep the exact same top-left clickable legend layout across all days.
+    # On Today, show live current ("before_now") W / % values inline in the legend;
+    # on Tomorrow and Past days, hide legend values so only clean series names appear.
+    battery_series_show: dict[str, Any] = (
+        {"in_header": "before_now", "legend_value": True}
+        if is_today
+        else {"in_header": False, "legend_value": False}
+    )
     plan_noun = "History" if is_past else "Plan"
     title_prefix = f"{day_label}'s" if day_label in ("Today", "Tomorrow", "Yesterday") else f"{day_label} —"
 
@@ -149,7 +161,10 @@ def build_apex_chart_pair(
             "legend": {
                 "show": True,
                 "position": "top",
-                "horizontalAlign": "left",
+                "horizontalAlign": "center",
+                "fontSize": "16px",
+                "itemMargin": {"horizontal": 22, "vertical": 6},
+                "markers": {"width": 14, "height": 14},
             },
             "grid": {"borderColor": "rgba(255,255,255,0.08)"},
             "xaxis": build_compact_time_xaxis(),
