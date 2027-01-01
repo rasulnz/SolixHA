@@ -128,15 +128,13 @@ def build_apex_chart_pair(
     else:
         span_cfg = {"start": "day"}
     now_cfg: dict[str, Any] = {"show": True, "label": "Now"} if is_today else {"show": False}
-    # Use "before_now" on Today, boolean True on Tomorrow/Future days, and False on Past days
-    # so past-day Battery History views omit all W and % readouts from series headers while
-    # keeping titles clickable to toggle series visibility.
+    # Use "before_now" on Today, and boolean True on Tomorrow, Future, and Past days
+    # so past-day Battery History views keep series labels visible and clickable in headers
+    # to toggle series visibility.
     if is_today:
         battery_header_mode: str | bool = "before_now"
-    elif day_offset > 0:
-        battery_header_mode = True
     else:
-        battery_header_mode = False
+        battery_header_mode = True
     plan_noun = "History" if is_past else "Plan"
     title_prefix = f"{day_label}'s" if day_label in ("Today", "Tomorrow", "Yesterday") else f"{day_label} —"
 
