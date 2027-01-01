@@ -224,6 +224,18 @@ jobs:
           TARGET_NUMBER: ${{ github.event.issue.number }}
         run: |
           BRANCH="gemini/issue-${TARGET_NUMBER}"
+          # If the agent edited files or committed locally but forgot to push, commit & push now
+          HAS_DIRTY=$(git status --porcelain)
+          AHEAD_COUNT=$(git rev-list --count origin/main..HEAD 2>/dev/null || echo 0)
+          if [ -n "$HAS_DIRTY" ] || [ "$AHEAD_COUNT" -gt 0 ]; then
+            git checkout -B "$BRANCH"
+            if [ -n "$HAS_DIRTY" ]; then
+              ISSUE_TITLE=$(gh issue view "$TARGET_NUMBER" --json title --jq .title 2>/dev/null || echo "Implement issue #${TARGET_NUMBER}")
+              git add -A
+              git commit -m "${ISSUE_TITLE} (#${TARGET_NUMBER})"
+            fi
+            git push -u origin "$BRANCH"
+          fi
           git fetch origin "$BRANCH" 2>/dev/null || exit 0
           LABELS=$(gh issue view "$TARGET_NUMBER" --json labels --jq '([.labels[].name] + ["gemini"]) | unique | join(",")')
           EXISTING_PR=$(gh pr list --head "$BRANCH" --state open --json url --jq '.[0].url')
