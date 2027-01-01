@@ -132,11 +132,11 @@
         "title": "Smart Meter & Battery Sensors",
         "description": "Connect your smart meter and battery sensors so SolixFlow can accurately reconstruct true household demand and track real battery cycling.",
         "data": {
-          "p1_net_power_entity": "P1 Meter Net Grid Power Sensor",
-          "battery_soc_entities": "Battery State of Charge (SoC) Sensor(s)",
+          "p1_net_power_entity": "[%key:component::solix_optimizer::config::step::user::data::p1_net_power_entity%]",
+          "battery_soc_entities": "[%key:component::solix_optimizer::config::step::user::data::battery_soc_entities%]",
           "battery_charge_power_entities": "Battery Charging Power Sensor(s)",
           "battery_discharge_power_entities": "Battery Discharging Power Sensor(s)",
-          "battery_temperature_entity": "Battery Temperature Sensor (Optional)"
+          "battery_temperature_entity": "[%key:component::solix_optimizer::config::step::user::data::battery_temperature_entity%]"
         },
         "data_description": {
           "p1_net_power_entity": "Net grid power in W or kW (+ importing from grid, - exporting to grid).",
@@ -168,7 +168,7 @@
         "title": "Electricity Prices, Fees & Taxes",
         "description": "Configure how SolixFlow turns your electricity price sensor into exact all-in Buy and Sell/Feed-In €/kWh prices.",
         "data": {
-          "price_buy_entity": "Electricity Price Sensor (Nord Pool / Energy Provider)",
+          "price_buy_entity": "[%key:component::solix_optimizer::config::step::prices_solar::data::price_buy_entity%]",
           "pricing_mode": "Pricing Calculation Mode",
           "vat_rate": "VAT / BTW Rate (0.21 = 21%)",
           "energy_tax_ex_vat": "Energy Tax (EB) ex VAT (€/kWh)",
@@ -208,8 +208,8 @@
         "title": "Solar Panels & Forecast",
         "description": "Connect your live PV power and solar forecast so SolixFlow leaves battery room for free sunshine and doesn't confuse solar generation with lower home usage.",
         "data": {
-          "pv_power_entity": "Live Solar (PV) Power Sensor (Optional)",
-          "solar_forecast_entity": "Solar Forecast Sensor (Optional)",
+          "pv_power_entity": "[%key:component::solix_optimizer::config::step::prices_solar::data::pv_power_entity%]",
+          "solar_forecast_entity": "[%key:component::solix_optimizer::config::step::prices_solar::data::solar_forecast_entity%]",
           "pv_coupling_mode": "Solar / Battery Coupling Topology"
         },
         "data_description": {
@@ -250,10 +250,10 @@
         "title": "Battery Capacity, Power & Economics",
         "description": "Adjust battery capacity, 16A circuit safety guardrails, cycling wear cost, anti-chatter smoothing, and optional winter cold-weather planner estimates.",
         "data": {
-          "capacity_kwh": "Total Battery Capacity (kWh)",
-          "connection_groups": "Independent 16A AC Connection Groups",
-          "max_charge_power_w": "Max AC Charge Power (W)",
-          "max_discharge_power_w": "Max AC Discharge Power (W)",
+          "capacity_kwh": "[%key:component::solix_optimizer::config::step::battery::data::capacity_kwh%]",
+          "connection_groups": "[%key:component::solix_optimizer::config::step::battery::data::connection_groups%]",
+          "max_charge_power_w": "[%key:component::solix_optimizer::config::step::battery::data::max_charge_power_w%]",
+          "max_discharge_power_w": "[%key:component::solix_optimizer::config::step::battery::data::max_discharge_power_w%]",
           "min_soc_pct": "Minimum Reserve SoC (%)",
           "allow_grid_export": "Allow Profitable Grid Export (Arbitrage)"
         },

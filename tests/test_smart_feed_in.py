@@ -67,11 +67,25 @@ def test_smart_feed_in_config_factory_defaults() -> None:
 
 
 def test_translations_and_strings_contain_smart_feed_in_descriptions() -> None:
-    """Both strings.json and translations/en.json define identical Smart Feed-In UI descriptions."""
+    """Resolved strings.json matches translations/en.json and defines Smart Feed-In descriptions."""
     base = Path(__file__).resolve().parent.parent / "custom_components" / "solix_optimizer"
     strings_data = json.loads((base / "strings.json").read_text(encoding="utf-8"))
     en_data = json.loads((base / "translations" / "en.json").read_text(encoding="utf-8"))
-    assert strings_data == en_data
+
+    prefix = "[%key:component::solix_optimizer::"
+
+    def _resolve(node: object) -> object:
+        if isinstance(node, dict):
+            return {k: _resolve(v) for k, v in node.items()}
+        if isinstance(node, str) and node.startswith(prefix) and node.endswith("%]"):
+            cur: object = strings_data
+            for part in node[len(prefix) : -2].split("::"):
+                assert isinstance(cur, dict)
+                cur = cur[part]
+            return cur
+        return node
+
+    assert _resolve(strings_data) == en_data
 
     setup_sec = strings_data["config"]["step"]["prices_solar"]["sections"]["smart_feed_in"]
     opts_sec = strings_data["options"]["step"]["solar"]["sections"]["smart_feed_in"]
