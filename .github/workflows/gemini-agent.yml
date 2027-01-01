@@ -204,6 +204,7 @@ jobs:
           PY
 
       - name: Run Gemini CLI Agent
+        id: gemini
         uses: google-github-actions/run-gemini-cli@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -220,6 +221,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARGET_NUMBER: ${{ github.event.issue.number }}
+          GEMINI_SUMMARY: ${{ steps.gemini.outputs.summary }}
         run: |
           BRANCH="gemini/issue-${TARGET_NUMBER}"
           # If the agent edited files or committed locally but forgot to push, commit & push now
@@ -245,7 +247,11 @@ jobs:
           TITLE=$(git log -1 --pretty=%s "origin/${BRANCH}")
           COMMITS=$(git log --pretty='- %s' "origin/main..origin/${BRANCH}")
           DIFFSTAT=$(git diff --stat "origin/main..origin/${BRANCH}")
-          BODY=$(printf "Fixes #%s\n\n### Summary of Changes\n%s\n\n### Changed Files\n\`\`\`\n%s\n\`\`\`\n" "$TARGET_NUMBER" "$COMMITS" "$DIFFSTAT")
+          if [ -n "$GEMINI_SUMMARY" ]; then
+            BODY=$(printf "Fixes #%s\n\n### Summary\n%s\n\n### Changed Files\n\`\`\`\n%s\n\`\`\`\n" "$TARGET_NUMBER" "$GEMINI_SUMMARY" "$DIFFSTAT")
+          else
+            BODY=$(printf "Fixes #%s\n\n### Summary of Changes\n%s\n\n### Changed Files\n\`\`\`\n%s\n\`\`\`\n" "$TARGET_NUMBER" "$COMMITS" "$DIFFSTAT")
+          fi
           PR_URL=$(gh pr create --head "$BRANCH" --base main --label "$LABELS" --title "$TITLE" --body "$BODY")
           gh issue comment "$TARGET_NUMBER" --body "Opened PR: ${PR_URL}"
           echo "Created fallback PR (labels: $LABELS): $PR_URL"
