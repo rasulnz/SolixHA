@@ -190,27 +190,25 @@ def build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
             }
         ]
 
+    totals_card = build_daily_totals_card(action_ent, chart_day_ent)
+    if not ctx.has_tomorrow_prices:
+        totals_card = {
+            "type": "conditional",
+            "conditions": [
+                {"condition": "state", "entity": chart_day_ent, "state_not": "Tomorrow"}
+            ],
+            "card": totals_card,
+        }
+
     cards: list[dict[str, Any]] = [
         build_chart_day_nav_card(ctx),
-        build_daily_totals_card(action_ent, chart_day_ent),
+        totals_card,
     ]
     flag_bar = build_retroactive_flag_bar(ctx)
     for label, offset in _DAY_SPECS:
         day_cards: list[dict[str, Any]] = []
-        if offset < 0:
-            if flag_bar is not None:
-                day_cards.append(flag_bar)
-        else:
-            day_cards.append(
-                {
-                    "type": "markdown",
-                    "content": (
-                        "Select a past day (**Yesterday** .. **7 days ago**) using **Previous** "
-                        "or **Chart Day** above to retroactively exclude outlier days from your "
-                        "7-day habit baseline."
-                    ),
-                }
-            )
+        if offset < 0 and flag_bar is not None:
+            day_cards.append(flag_bar)
         pair = build_apex_chart_pair(
             action_ent,
             axis_limit,
@@ -299,8 +297,8 @@ def build_quick_toggles_card(ctx: DashboardContext) -> dict[str, Any] | None:
         "cards": [
             {
                 "type": "markdown",
-                "title": "Quick Toggles",
-                "content": "Select one active override (mutually exclusive) or re-optimize immediately.",
+                "title": "Quick Toggles (Today)",
+                "content": "Select one active override for today (mutually exclusive) or re-optimize immediately.",
             },
             {
                 "type": "horizontal-stack",

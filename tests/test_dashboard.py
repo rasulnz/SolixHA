@@ -69,7 +69,7 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     tmr_cond = stack_cards[5]
     assert tmr_cond["type"] == "conditional"
     assert tmr_cond["conditions"][0]["state"] == "Tomorrow"
-    tmr_charts = tmr_cond["card"]["cards"][1:]  # [markdown, battery_card, timeline, price_card]
+    tmr_charts = tmr_cond["card"]["cards"]  # [battery_card, timeline, price_card]
     assert tmr_charts[0]["graph_span"] == "24h"
     assert tmr_charts[0]["span"]["offset"] == "+1d"
     assert tmr_charts[2]["span"]["offset"] == "+1d"
@@ -77,7 +77,7 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     today_cond = stack_cards[6]
     assert today_cond["type"] == "conditional"
     assert today_cond["conditions"][0]["state"] == "Today"
-    today_charts = today_cond["card"]["cards"][1:]
+    today_charts = today_cond["card"]["cards"]
     assert today_charts[0]["graph_span"] == "24h"
     assert today_charts[0]["yaxis"][0]["max"] == 8000
     assert today_charts[0]["series"][0]["entity"] == ent_map["action"]
@@ -106,7 +106,7 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     toggles_stack = view["sections"][0]["cards"][1]
     assert toggles_stack["type"] == "vertical-stack"
     assert toggles_stack["grid_options"]["columns"] == "full"
-    assert toggles_stack["cards"][0]["title"] == "Quick Toggles"
+    assert toggles_stack["cards"][0]["title"] == "Quick Toggles (Today)"
     toggles_row = toggles_stack["cards"][1]
     assert toggles_row["type"] == "horizontal-stack"
     assert len(toggles_row["cards"]) == 5
@@ -177,21 +177,21 @@ def test_dashboard_config_with_7day_chart_browser() -> None:
     assert len(day_conds) == 9
     assert day_conds[0]["conditions"][0]["state"] == "Tomorrow"
     # Tomorrow & Past days must use boolean True (not "raw") for data_generator series so headers never show N/A
-    tmr_bat_series = day_conds[0]["card"]["cards"][1]["series"]
+    tmr_bat_series = day_conds[0]["card"]["cards"][0]["series"]
     assert all(s["show"]["in_header"] is True for s in tmr_bat_series)
-    today_bat_series = day_conds[1]["card"]["cards"][1]["series"]
+    today_bat_series = day_conds[1]["card"]["cards"][0]["series"]
     assert all(s["show"]["in_header"] == "before_now" for s in today_bat_series)
     assert day_conds[1]["conditions"][0]["state"] == "Today"
     assert day_conds[2]["conditions"][0]["state"] == "Yesterday"
     assert day_conds[2]["card"]["cards"][0]["span"]["offset"] == "-1d"
     assert all(s["show"]["in_header"] is True for s in day_conds[2]["card"]["cards"][0]["series"])
     # Price chart headers: Today shows live before_now + averages; Tomorrow & Past days show only averages
-    today_price_series = day_conds[1]["card"]["cards"][3]["series"]
+    today_price_series = day_conds[1]["card"]["cards"][2]["series"]
     assert today_price_series[0]["show"]["in_header"] == "before_now"
     assert today_price_series[1]["show"]["in_header"] == "before_now"
     assert today_price_series[2]["attribute"] == "average_buy_price"
     assert today_price_series[3]["attribute"] == "average_sell_price"
-    for non_today_idx, price_idx in ((0, 3), (2, 2)):  # Tomorrow (price at 3), Yesterday (price at 2)
+    for non_today_idx, price_idx in ((0, 2), (2, 2)):  # Tomorrow & Yesterday (price at 2)
         p_series = day_conds[non_today_idx]["card"]["cards"][price_idx]["series"]
         assert p_series[0]["show"]["in_header"] is False
         assert p_series[1]["show"]["in_header"] is False
@@ -332,16 +332,15 @@ def test_dashboard_config_past_day_retroactive_flag_toggles() -> None:
     ]
     assert len(plan_day_conds) == 9
 
-    # Tomorrow and Today show helper hint markdown + battery card + timeline + price card = 4 cards
+    # Tomorrow and Today show battery card + timeline + price card = 3 cards (no redundant past-day hint)
     for idx, expected_state in ((0, "Tomorrow"), (1, "Today")):
         assert plan_day_conds[idx]["conditions"][0]["state"] == expected_state
         sub_cards = plan_day_conds[idx]["card"]["cards"]
-        assert len(sub_cards) == 4
-        assert sub_cards[0]["type"] == "markdown"
+        assert len(sub_cards) == 3
+        assert sub_cards[0]["type"] == "custom:apexcharts-card"
         assert sub_cards[1]["type"] == "custom:apexcharts-card"
+        assert sub_cards[1]["header"]["title"] == "Battery Mode Timeline"
         assert sub_cards[2]["type"] == "custom:apexcharts-card"
-        assert sub_cards[2]["header"]["title"] == "Battery Mode Timeline"
-        assert sub_cards[3]["type"] == "custom:apexcharts-card"
 
     # Yesterday .. 7 days ago show compact 3-button toggle row + battery card + timeline + price card = 4 cards
     for idx, expected_state in (
@@ -389,17 +388,17 @@ def test_dashboard_mobile_chart_readability_defaults() -> None:
     }
 
     # 1. Shortened chart header titles across Today, Tomorrow, Yesterday, and older past days
-    assert day_conds["Today"][1]["header"]["title"] == "Today's Battery Plan"
-    assert day_conds["Today"][3]["header"]["title"] == "Today's Electricity Prices"
-    assert day_conds["Tomorrow"][1]["header"]["title"] == "Tomorrow's Battery Plan"
-    assert day_conds["Tomorrow"][3]["header"]["title"] == "Tomorrow's Electricity Prices"
+    assert day_conds["Today"][0]["header"]["title"] == "Today's Battery Plan"
+    assert day_conds["Today"][2]["header"]["title"] == "Today's Electricity Prices"
+    assert day_conds["Tomorrow"][0]["header"]["title"] == "Tomorrow's Battery Plan"
+    assert day_conds["Tomorrow"][2]["header"]["title"] == "Tomorrow's Electricity Prices"
     assert day_conds["Yesterday"][0]["header"]["title"] == "Yesterday's Battery History"
     assert day_conds["Yesterday"][2]["header"]["title"] == "Yesterday's Electricity Prices"
     assert day_conds["2 days ago"][0]["header"]["title"] == "2 days ago — Battery History"
     assert day_conds["2 days ago"][2]["header"]["title"] == "2 days ago — Electricity Prices"
 
-    battery_card = day_conds["Today"][1]
-    price_card = day_conds["Today"][3]
+    battery_card = day_conds["Today"][0]
+    price_card = day_conds["Today"][2]
 
     # 2. Power Y-axis auto-scales negative bound with padding + nice scale and adds 0 W baseline
     power_axis = battery_card["yaxis"][0]
@@ -446,18 +445,26 @@ def test_dashboard_mobile_chart_readability_defaults() -> None:
 
 
 def test_dashboard_config_missing_tomorrow_prices() -> None:
-    """Displays clean placeholder message and omits both battery and price charts when tomorrow's prices are missing."""
+    """Displays clean placeholder message and hides Projected Daily Totals & charts when tomorrow's prices are missing."""
     ent_map = {"action": "sensor.solix_action", "chart_day": "select.solix_chart_day"}
     cfg = build_dashboard_config(ent_map, has_tomorrow_prices=False)
     stack_cards = cfg["views"][0]["sections"][0]["cards"][0]["cards"]
-    tmr_cond = next(c for c in stack_cards if c.get("type") == "conditional" and c["conditions"][0]["state"] == "Tomorrow")
+    # Daily Totals card (index 4) is wrapped in a conditional hiding it on Tomorrow
+    totals_cond = stack_cards[4]
+    assert totals_cond["type"] == "conditional"
+    assert totals_cond["conditions"][0]["state_not"] == "Tomorrow"
+    assert totals_cond["card"]["type"] == "markdown"
+    tmr_cond = next(
+        c
+        for c in stack_cards
+        if c.get("type") == "conditional" and c["conditions"][0].get("state") == "Tomorrow"
+    )
     tmr_items = tmr_cond["card"]["cards"]
-    # Should contain: helper markdown and placeholder markdown message (no battery plan or price charts)
-    assert len(tmr_items) == 2
+    # Should contain ONLY the placeholder markdown message (no daily totals, no hint, no charts)
+    assert len(tmr_items) == 1
     assert tmr_items[0]["type"] == "markdown"
-    assert tmr_items[1]["type"] == "markdown"
-    assert "Tomorrow's prices not available yet" in tmr_items[1]["content"]
-    assert "Battery plan unavailable until tomorrow's prices are published" in tmr_items[1]["content"]
+    assert "Tomorrow's prices not available yet" in tmr_items[0]["content"]
+    assert "Battery plan unavailable until tomorrow's prices are published" in tmr_items[0]["content"]
 
 
 def test_battery_mode_timeline_bar_details() -> None:
