@@ -151,7 +151,11 @@ def build_apex_chart_pair(
         "now": now_cfg,
         "apex_config": {
             "chart": {"height": 300, "stacked": False},
-            "legend": {"position": "top"},
+            "legend": {
+                "show": not is_today,
+                "position": "top",
+                "horizontalAlign": "left",
+            },
             "grid": {"borderColor": "rgba(255,255,255,0.08)"},
             "xaxis": build_compact_time_xaxis(),
             "annotations": {
