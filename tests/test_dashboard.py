@@ -339,8 +339,8 @@ def test_dashboard_config_past_day_retroactive_flag_toggles() -> None:
         assert len(sub_cards) == 4
         assert sub_cards[0]["type"] == "markdown"
         assert sub_cards[1]["type"] == "custom:apexcharts-card"
-        assert sub_cards[2]["type"] == "markdown"
-        assert "Battery Mode Timeline" in sub_cards[2]["content"]
+        assert sub_cards[2]["type"] == "custom:apexcharts-card"
+        assert sub_cards[2]["header"]["title"] == "Battery Mode Timeline"
         assert sub_cards[3]["type"] == "custom:apexcharts-card"
 
     # Yesterday .. 7 days ago show compact 3-button toggle row + battery card + timeline + price card = 4 cards
@@ -368,7 +368,8 @@ def test_dashboard_config_past_day_retroactive_flag_toggles() -> None:
             for b in btns
         )
         assert sub_cards[1]["type"] == "custom:apexcharts-card"
-        assert sub_cards[2]["type"] == "markdown"
+        assert sub_cards[2]["type"] == "custom:apexcharts-card"
+        assert sub_cards[2]["header"]["title"] == "Battery Mode Timeline"
         assert sub_cards[3]["type"] == "custom:apexcharts-card"
 
 
@@ -460,51 +461,37 @@ def test_dashboard_config_missing_tomorrow_prices() -> None:
 
 
 def test_battery_mode_timeline_bar_details() -> None:
-    """Battery Mode Timeline card uses planning chart colors, HTML flexbox renderer, no SVG/rect/td markup, Now marker on Today, and tooltips."""
-    from datetime import UTC, datetime
-
-    import jinja2
-
+    """Battery Mode Timeline renders as a stacked 24h ApexCharts strip with mode colors, Now marker, and aligned X-axis."""
     from custom_components.solix_optimizer.dashboard_charts import build_battery_mode_timeline
 
     card = build_battery_mode_timeline("sensor.solix_action", day_offset=0)
-    assert card["type"] == "markdown"
-    content = card["content"]
-    assert "Battery Mode Timeline" in content
-    assert "<svg" not in content
-    assert "<rect" not in content
-    assert "<td" not in content
-    assert "<div" in content
-    assert "title=" in content
-    assert "#2ecc71" in content  # charge (green)
-    assert "#3498db" in content  # self_consumption (blue)
-    assert "#e67e22" in content  # discharge_export (orange)
-    assert "#64748B" in content  # idle (slate/grey)
-    assert "00:00" in content
-    assert "24:00" in content
+    assert card["type"] == "custom:apexcharts-card"
+    assert card["header"]["title"] == "Battery Mode Timeline"
+    assert card["graph_span"] == "24h"
+    assert card["now"] == {"show": True, "label": "Now"}
+    assert card["apex_config"]["chart"]["stacked"] is True
+    assert card["yaxis"][0] == {"id": "mode", "min": 0, "max": 2.6, "show": False}
 
-    # Test rendering via jinja2
-    env = jinja2.Environment()
-    template = env.from_string(content)
-    rendered = template.render(
-        state_attr=lambda eid, attr: [
-            {"start": "2027-01-01T00:00:00+01:00", "action": "charge", "target_w": 2000},
-            {"start": "2027-01-01T12:00:00+01:00", "action": "self_consumption", "target_w": 500}
-        ] if attr == "schedule" else None,
-        now=lambda: datetime(2027, 1, 1, 9, 15, tzinfo=UTC),
-    )
-    assert "{{" not in rendered
-    assert "{%" not in rendered
-    assert "<svg" not in rendered
-    assert "<rect" not in rendered
-    assert "<td" not in rendered
-    assert "Charge" in rendered
-    assert "Self Consumption" in rendered
+    series_by_name = {s["name"]: s for s in card["series"]}
+    assert series_by_name["Charge"]["color"] == "#2ecc71"
+    assert series_by_name["Self-Consumption"]["color"] == "#3498db"
+    assert series_by_name["Grid Export"]["color"] == "#e67e22"
+    assert series_by_name["Idle"]["color"] == "#64748B"
+    assert all(s["type"] == "column" for s in card["series"])
 
     card_tomorrow = build_battery_mode_timeline("sensor.solix_action", day_offset=1)
-    assert card_tomorrow["type"] == "markdown"
+    assert card_tomorrow["type"] == "custom:apexcharts-card"
+    assert card_tomorrow["span"] == {"start": "day", "offset": "+1d"}
+    assert card_tomorrow["now"] == {"show": False}
 
-    card_tomorrow_no_prices = build_battery_mode_timeline("sensor.solix_action", day_offset=1, has_tomorrow_prices=False)
+    card_past = build_battery_mode_timeline("sensor.solix_action", day_offset=-2)
+    assert card_past["span"] == {"start": "day", "offset": "-2d"}
+    assert card_past["now"] == {"show": False}
+
+    card_tomorrow_no_prices = build_battery_mode_timeline(
+        "sensor.solix_action", day_offset=1, has_tomorrow_prices=False
+    )
+    assert card_tomorrow_no_prices["type"] == "markdown"
     assert "Tomorrow's prices not available yet" in card_tomorrow_no_prices["content"]
 
 

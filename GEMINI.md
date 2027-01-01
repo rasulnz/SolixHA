@@ -24,7 +24,7 @@
 - `sensor.py`, `switch.py`, `number.py`, `select.py`, `__init__.py`, `backup.py`, `status_presenter.py`, `models.py`, `const.py`, `diagnostics.py`: HA entities, services, backup, status notes, dataclasses & constants.
 
 ## Common HA Gotchas
-- **Markdown cards**: Never indent HTML tags by 4+ spaces (HA Markdown renders them as raw `<pre><code>` blocks); prefer native Markdown/pipe tables or unindented single-line HTML.
+- **Markdown cards**: HA `<ha-markdown>` uses DOMPurify, which **strips inline `style="..."` / `bgcolor` attributes** (never build styled `<div>`/`<table>` charts in Markdown cards — use `custom:apexcharts-card`); also never indent HTML tags by 4+ spaces (renders as `<pre><code>`).
 - **Lovelace Jinja**: Always guard `state_attr(...)` with `or {}` / `or []`, cast numbers with `| float(0)` / `| int(0)`, and handle `'unavailable'`/`'unknown'` states cleanly.
 - **Translations**: Edit `strings.json` only, then sync via `cp custom_components/solix_optimizer/strings.json custom_components/solix_optimizer/translations/en.json`.
 - **SD-card safety**: Put all large or per-tick sensor attributes in `_unrecorded_attributes = frozenset(...)`; never call `Store.async_save()` on periodic ticks.

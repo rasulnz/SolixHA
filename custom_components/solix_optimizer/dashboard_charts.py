@@ -8,7 +8,11 @@ from typing import Any
 def build_battery_mode_timeline(
     action_ent: str, day_offset: int = 0, has_tomorrow_prices: bool = True
 ) -> dict[str, Any]:
-    """Build a compact single-row Battery Mode Timeline markdown card using HTML flexbox for robust Lovelace sanitization compatibility and hover tooltips."""
+    """Build a compact 24h Battery Mode Timeline ApexCharts strip aligned with the plan & price charts.
+
+    Uses `custom:apexcharts-card` instead of styled HTML in a Markdown card because Home Assistant's
+    `<ha-markdown>` DOMPurify sanitizer strips inline `style` / `bgcolor` attributes.
+    """
     if day_offset == 1 and not has_tomorrow_prices:
         return {
             "type": "markdown",
@@ -18,38 +22,78 @@ def build_battery_mode_timeline(
             ),
         }
 
+    is_today = day_offset == 0
+    if day_offset > 0:
+        span_cfg: dict[str, Any] = {"start": "day", "offset": f"+{day_offset}d"}
+    elif day_offset < 0:
+        span_cfg = {"start": "day", "offset": f"{day_offset}d"}
+    else:
+        span_cfg = {"start": "day"}
+    now_cfg: dict[str, Any] = {"show": True, "label": "Now"} if is_today else {"show": False}
+
+    mode_specs = (
+        ("Charge", "#2ecc71", "s.action === 'charge'"),
+        ("Self-Consumption", "#3498db", "s.action === 'self_consumption'"),
+        ("Grid Export", "#e67e22", "s.action === 'discharge_export'"),
+        ("Idle", "#64748B", "(!s.action || s.action === 'idle')"),
+    )
+    series: list[dict[str, Any]] = [
+        {
+            "entity": action_ent,
+            "name": name,
+            "type": "column",
+            "yaxis_id": "mode",
+            "color": color,
+            "opacity": 0.95,
+            "stroke_width": 0,
+            "show": {"in_header": False, "legend_value": False},
+            "data_generator": (
+                "return (entity.attributes.schedule || [])"
+                f".map(s => [new Date(s.start).getTime(), ({cond}) ? 1 : null]);"
+            ),
+        }
+        for name, color, cond in mode_specs
+    ]
+
     return {
-        "type": "markdown",
-        "content": (
-            f"{{%- set day_offset = {day_offset} -%}}"
-            f"{{%- set is_today = (day_offset == 0) -%}}"
-            f"{{%- set sched = state_attr('{action_ent}', 'schedule') or [] -%}}"
-            f"### Battery Mode Timeline\n"
-            f"{{%- if not sched -%}}"
-            f'<div style="display: flex; height: 24px; border-radius: 4px; overflow: hidden; background: #64748B; width: 100%; position: relative;" title="No schedule available (Idle 0W)"></div>'
-            f"{{%- else -%}}"
-            f'<div style="display: flex; height: 24px; border-radius: 4px; overflow: hidden; background: #64748B; width: 100%; position: relative;">'
-            f"{{%- for s in sched -%}}"
-            f"{{%- set act = s.action | default('idle') -%}}"
-            f"{{%- set title_act = act | replace('_', ' ') | title -%}}"
-            f"{{%- set bg = '#2ecc71' if act == 'charge' else ('#3498db' if act == 'self_consumption' else ('#e67e22' if act == 'discharge_export' else '#64748B')) -%}}"
-            f"{{%- set target_w = s.target_w | default(0) | float(0) | round(0) | int -%}}"
-            f"{{%- set start_time = (s.start | string)[11:16] if s.start is defined else '00:00' -%}}"
-            f'<div style="flex: 1; height: 100%; background: {{{{ bg }}}};" title="{{{{ start_time }}}} — {{{{ title_act }}}} ({{{{ target_w }}}})W)"></div>'
-            f"{{%- endfor -%}}"
-            f"{{%- if is_today -%}}"
-            f"{{%- set now_min = (now().hour * 60) + now().minute -%}}"
-            f"{{%- if now_min >= 0 and now_min <= 1440 -%}}"
-            f'<div style="position: absolute; left: {{{{ (now_min / 1440) * 100 }}}}%; top: 0; bottom: 0; width: 2px; background: var(--accent-color, #f1c40f); z-index: 2;" title="Now ({{{{ now().strftime(\"%H:%M\") }}}})"></div>'
-            f'<div style="position: absolute; left: calc({{{{ (now_min / 1440) * 100 }}}}% - 4px); top: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent-color, #f1c40f); z-index: 3;" title="Now ({{{{ now().strftime(\"%H:%M\") }}}})"></div>'
-            f"{{%- endif -%}}"
-            f"{{%- endif -%}}"
-            f"</div>"
-            f"{{%- endif -%}}"
-            f'<div style="display: flex; justify-content: space-between; font-size: 10px; color: var(--secondary-text-color); margin-top: 2px;">'
-            f'<span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span>'
-            f"</div>"
-        ),
+        "type": "custom:apexcharts-card",
+        "header": {
+            "show": True,
+            "title": "Battery Mode Timeline",
+            "show_states": False,
+        },
+        "graph_span": "24h",
+        "span": span_cfg,
+        "now": now_cfg,
+        "apex_config": {
+            "chart": {"height": 165, "stacked": True, "toolbar": {"show": False}},
+            "plotOptions": {"bar": {"columnWidth": "100%", "borderRadius": 0}},
+            "legend": {"show": True, "position": "top", "horizontalAlign": "left"},
+            "grid": {
+                "show": False,
+                "padding": {"top": 4, "bottom": 0, "left": 73, "right": 56},
+            },
+            "xaxis": build_compact_time_xaxis(),
+            "tooltip": {
+                "shared": False,
+                "intersect": True,
+                "followCursor": True,
+                "x": {"format": "ddd HH:mm"},
+                "y": {
+                    "formatter": "EVAL:function() { return ''; }",
+                    "title": {"formatter": "EVAL:function(seriesName) { return seriesName; }"},
+                },
+            },
+        },
+        "yaxis": [
+            {
+                "id": "mode",
+                "min": 0,
+                "max": 2.6,
+                "show": False,
+            }
+        ],
+        "series": series,
     }
 
 
