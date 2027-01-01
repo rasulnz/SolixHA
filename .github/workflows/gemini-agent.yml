@@ -80,6 +80,7 @@ jobs:
           IS_PR: ${{ github.event.pull_request != null || github.event.issue.pull_request != null }}
           TARGET_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
           HAS_COMPLEX_LABEL: ${{ contains(github.event.issue.labels.*.name, 'complex') || contains(github.event.pull_request.labels.*.name, 'complex') || contains(github.event.issue.labels.*.name, 'neon') || contains(github.event.pull_request.labels.*.name, 'neon') }}
+          HAS_LITE_LABEL: ${{ contains(github.event.issue.labels.*.name, 'lite') || contains(github.event.pull_request.labels.*.name, 'lite') }}
           FLASH_LITE_OVERRIDE: ${{ vars.GEMINI_FLASH_LITE_MODEL }}
           FLASH_MODEL_OVERRIDE: ${{ vars.GEMINI_FLASH_MODEL }}
           NEON_MODEL_OVERRIDE: ${{ vars.GEMINI_COMPLEX_MODEL }}
@@ -91,10 +92,10 @@ jobs:
           import subprocess
           import urllib.request
 
-          # 3-tier cost routing:
-          #   - Auto SIMPLE  -> gemini-3.5-flash-lite (lowest cost)
-          #   - Auto COMPLEX -> gemini-3.5-flash      (balanced mid-tier)
-          #   - Manual `complex` or `neon` label ONLY -> gemini-4-neon (never auto-billed)
+          # 3-tier label-based routing (Flash default for reliable code fixes):
+          #   - Default (all normal issues/PRs)      -> gemini-3.5-flash
+          #   - Manual `lite` label (docs/copy only) -> gemini-3.5-flash-lite
+          #   - Manual `complex` or `neon` label     -> gemini-4-neon (never auto-billed)
           FLASH_LITE_MODEL = (os.environ.get("FLASH_LITE_OVERRIDE") or "").strip() or "gemini-3.5-flash-lite"
           FLASH_MODEL = (os.environ.get("FLASH_MODEL_OVERRIDE") or "").strip() or "gemini-3.5-flash"
           NEON_MODEL = (os.environ.get("NEON_MODEL_OVERRIDE") or "").strip() or "gemini-4-neon"
@@ -142,59 +143,16 @@ jobs:
               pr_labels_csv = ",".join(issue_labels)
               context_text = issue_json[:6000]
 
-          # 2. 3-tier cost-aware model routing
-          model = FLASH_LITE_MODEL
-          reason = "default"
+          # 2. Deterministic 3-tier model selection (Flash default; opt-in `lite` or `complex`/`neon`)
           if os.environ.get("HAS_COMPLEX_LABEL") == "true":
               model = NEON_MODEL
               reason = "manual 'complex'/'neon' label"
+          elif os.environ.get("HAS_LITE_LABEL") == "true":
+              model = FLASH_LITE_MODEL
+              reason = "manual 'lite' label"
           else:
-              try:
-                  router_prompt = (
-                      "Classify this GitHub issue/PR request for SolixFlow (a pure-Python Home Assistant "
-                      "home battery LP optimizer integration) as SIMPLE or COMPLEX.\n"
-                      "- SIMPLE (DEFAULT — prefer SIMPLE whenever in doubt): UI/dashboard/chart tweaks, "
-                      "savings/select/sensor/switch/number changes, config/translation/label edits, "
-                      "small-to-medium bug fixes or feature additions in 1-3 files, docs, questions, or PR rebases.\n"
-                      "- COMPLEX (ONLY for genuinely hard algorithmic/concurrency problems): LP/DP Bellman "
-                      "optimizer math changes, Recorder backfill/gap-repair state-machine rewrites, "
-                      "async/live-dispatch race-condition debugging, or 5+ file architectural refactors.\n"
-                      "Reply with ONLY ONE WORD: SIMPLE or COMPLEX.\n\n"
-                      f"{context_text[:2500]}"
-                  )
-                  payload = json.dumps(
-                      {
-                          "contents": [{"parts": [{"text": router_prompt}]}],
-                          "generationConfig": {"temperature": 0.0, "maxOutputTokens": 16},
-                      }
-                  ).encode("utf-8")
-                  req = urllib.request.Request(
-                      f"https://generativelanguage.googleapis.com/v1beta/models/{FLASH_LITE_MODEL}:generateContent",
-                      data=payload,
-                      headers={
-                          "Content-Type": "application/json",
-                          "x-goog-api-key": os.environ["GEMINI_API_KEY"],
-                      },
-                  )
-                  with urllib.request.urlopen(req, timeout=15) as resp:
-                      data = json.loads(resp.read().decode("utf-8"))
-                  text = (
-                      data.get("candidates", [{}])[0]
-                      .get("content", {})
-                      .get("parts", [{}])[0]
-                      .get("text", "")
-                      .strip()
-                      .upper()
-                  )
-                  if "COMPLEX" in text:
-                      model = FLASH_MODEL
-                      reason = f"auto-router classified as {text} (mid-tier Flash)"
-                  else:
-                      model = FLASH_LITE_MODEL
-                      reason = f"auto-router classified as {text or 'SIMPLE'}"
-              except Exception as err:
-                  model = FLASH_LITE_MODEL
-                  reason = f"fallback after router error: {err}"
+              model = FLASH_MODEL
+              reason = "default mid-tier Flash"
 
           print(f"Selected model: {model} ({reason})")
 
