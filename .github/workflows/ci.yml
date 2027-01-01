@@ -3,7 +3,6 @@ name: SolixFlow CI & HACS Validation
 on:
   push:
     branches: ["main", "master"]
-  pull_request:
   workflow_dispatch:
 
 jobs:
