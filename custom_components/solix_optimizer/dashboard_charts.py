@@ -128,9 +128,15 @@ def build_apex_chart_pair(
     else:
         span_cfg = {"start": "day"}
     now_cfg: dict[str, Any] = {"show": True, "label": "Now"} if is_today else {"show": False}
-    # Use "before_now" on Today (shows live Now value) and boolean True on Tomorrow/Past days
-    # (shows computed numeric value from data_generator instead of "raw" string state "idle" -> N/A).
-    price_header_mode: str | bool = "before_now" if is_today else True
+    # Use "before_now" on Today, boolean True on Tomorrow/Future days, and False on Past days
+    # so past-day Battery History views omit all W and % readouts from series headers while
+    # keeping titles clickable to toggle series visibility.
+    if is_today:
+        battery_header_mode: str | bool = "before_now"
+    elif day_offset > 0:
+        battery_header_mode = True
+    else:
+        battery_header_mode = False
     plan_noun = "History" if is_past else "Plan"
     title_prefix = f"{day_label}'s" if day_label in ("Today", "Tomorrow", "Yesterday") else f"{day_label} —"
 
@@ -193,7 +199,7 @@ def build_apex_chart_pair(
                 "color": "#f1c40f",
                 "opacity": 0.50,
                 "stroke_width": 2,
-                "show": {"in_header": price_header_mode},
+                "show": {"in_header": battery_header_mode},
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
                     ".map(s => [new Date(s.start).getTime(), s.solar_charge_w ?? null]);"
@@ -209,7 +215,7 @@ def build_apex_chart_pair(
                 "color": "#2ecc71",
                 "opacity": 0.45,
                 "stroke_width": 2,
-                "show": {"in_header": price_header_mode},
+                "show": {"in_header": battery_header_mode},
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
                     ".map(s => [new Date(s.start).getTime(), s.grid_charge_w ?? null]);"
@@ -225,7 +231,7 @@ def build_apex_chart_pair(
                 "color": "#3498db",
                 "opacity": 0.35,
                 "stroke_width": 1.2,
-                "show": {"in_header": price_header_mode},
+                "show": {"in_header": battery_header_mode},
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
                     ".map(s => [new Date(s.start).getTime(), s.self_consumption_w]);"
@@ -241,7 +247,7 @@ def build_apex_chart_pair(
                 "color": "#e67e22",
                 "opacity": 0.50,
                 "stroke_width": 2,
-                "show": {"in_header": price_header_mode},
+                "show": {"in_header": battery_header_mode},
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
                     ".map(s => [new Date(s.start).getTime(), s.export_w]);"
@@ -257,7 +263,7 @@ def build_apex_chart_pair(
                 "color": "#ff6b6b",
                 "opacity": 0.22,
                 "stroke_width": 1.2,
-                "show": {"in_header": price_header_mode},
+                "show": {"in_header": battery_header_mode},
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
                     ".map(s => [new Date(s.start).getTime(), s.grid_import_w ?? null]);"
@@ -272,7 +278,7 @@ def build_apex_chart_pair(
                 "yaxis_id": "soc",
                 "color": "#e0e0e0",
                 "stroke_width": 2.5,
-                "show": {"in_header": price_header_mode},
+                "show": {"in_header": battery_header_mode},
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
                     ".map(s => [new Date(s.start).getTime(), s.soc_start_pct ?? s.soc_pct]);"
