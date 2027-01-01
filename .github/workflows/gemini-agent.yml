@@ -80,7 +80,6 @@ jobs:
           IS_PR: ${{ github.event.pull_request != null || github.event.issue.pull_request != null }}
           TARGET_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
           HAS_COMPLEX_LABEL: ${{ contains(github.event.issue.labels.*.name, 'complex') || contains(github.event.pull_request.labels.*.name, 'complex') || contains(github.event.issue.labels.*.name, 'neon') || contains(github.event.pull_request.labels.*.name, 'neon') }}
-          HAS_LITE_LABEL: ${{ contains(github.event.issue.labels.*.name, 'lite') || contains(github.event.pull_request.labels.*.name, 'lite') }}
           FLASH_LITE_OVERRIDE: ${{ vars.GEMINI_FLASH_LITE_MODEL }}
           FLASH_MODEL_OVERRIDE: ${{ vars.GEMINI_FLASH_MODEL }}
           NEON_MODEL_OVERRIDE: ${{ vars.GEMINI_COMPLEX_MODEL }}
@@ -92,10 +91,11 @@ jobs:
           import subprocess
           import urllib.request
 
-          # 3-tier label-based routing (Flash default for reliable code fixes):
-          #   - Default (all normal issues/PRs)      -> gemini-3.5-flash
-          #   - Manual `lite` label (docs/copy only) -> gemini-3.5-flash-lite
-          #   - Manual `complex` or `neon` label     -> gemini-4-neon (never auto-billed)
+          # 3-tier routing:
+          #   - Manual `complex` or `neon` label -> gemini-4-neon (never auto-billed)
+          #   - Otherwise self-route via Flash-lite classifier:
+          #       * LITE  (very simple: docs/copy/labels/trivial 1-file tweak) -> gemini-3.5-flash-lite
+          #       * FLASH (bugfixes, logic, templates, multi-file, fallback)   -> gemini-3.5-flash
           FLASH_LITE_MODEL = (os.environ.get("FLASH_LITE_OVERRIDE") or "").strip() or "gemini-3.5-flash-lite"
           FLASH_MODEL = (os.environ.get("FLASH_MODEL_OVERRIDE") or "").strip() or "gemini-3.5-flash"
           NEON_MODEL = (os.environ.get("NEON_MODEL_OVERRIDE") or "").strip() or "gemini-4-neon"
@@ -143,16 +143,54 @@ jobs:
               pr_labels_csv = ",".join(issue_labels)
               context_text = issue_json[:6000]
 
-          # 2. Deterministic 3-tier model selection (Flash default; opt-in `lite` or `complex`/`neon`)
+          # 2. 3-tier model routing: manual `complex`/`neon` -> Neon; otherwise self-route Lite vs Flash
           if os.environ.get("HAS_COMPLEX_LABEL") == "true":
               model = NEON_MODEL
               reason = "manual 'complex'/'neon' label"
-          elif os.environ.get("HAS_LITE_LABEL") == "true":
-              model = FLASH_LITE_MODEL
-              reason = "manual 'lite' label"
           else:
               model = FLASH_MODEL
-              reason = "default mid-tier Flash"
+              reason = "default fallback to Flash"
+              api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+              if api_key:
+                  try:
+                      router_prompt = (
+                          "Classify this GitHub task for a Python Home Assistant integration as LITE or FLASH.\n"
+                          "Reply with EXACTLY ONE WORD: LITE or FLASH.\n"
+                          "- LITE: ONLY very simple tasks — docs/README/comment edits, UI text/copy/label wording, "
+                          "simple Q&A with no code change, or a trivial 1-file constant/string tweak.\n"
+                          "- FLASH: ANY bug fix, logic/state/template/ApexCharts/Jinja change, PR follow-up fixing "
+                          "an error or regression, multi-file edit, or anything non-trivial.\n\n"
+                          f"{context_text[:2500]}"
+                      )
+                      payload = json.dumps({
+                          "contents": [{"parts": [{"text": router_prompt}]}],
+                          "generationConfig": {"temperature": 0.0, "maxOutputTokens": 10},
+                      }).encode("utf-8")
+                      req = urllib.request.Request(
+                          f"https://generativelanguage.googleapis.com/v1beta/models/{FLASH_LITE_MODEL}:generateContent?key={api_key}",
+                          data=payload,
+                          headers={"Content-Type": "application/json"},
+                          method="POST",
+                      )
+                      with urllib.request.urlopen(req, timeout=10) as resp:
+                          data = json.loads(resp.read().decode("utf-8"))
+                      verdict = (
+                          data.get("candidates", [{}])[0]
+                          .get("content", {})
+                          .get("parts", [{}])[0]
+                          .get("text", "")
+                          .strip()
+                          .upper()
+                      )
+                      if verdict.startswith("LITE"):
+                          model = FLASH_LITE_MODEL
+                          reason = "auto-routed LITE (very simple task)"
+                      else:
+                          model = FLASH_MODEL
+                          reason = f"auto-routed FLASH (verdict={verdict or 'EMPTY'})"
+                  except Exception as exc:
+                      model = FLASH_MODEL
+                      reason = f"router error ({type(exc).__name__}), fallback to Flash"
 
           print(f"Selected model: {model} ({reason})")
 
