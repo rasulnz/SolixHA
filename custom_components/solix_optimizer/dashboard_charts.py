@@ -128,13 +128,14 @@ def build_apex_chart_pair(
     else:
         span_cfg = {"start": "day"}
     now_cfg: dict[str, Any] = {"show": True, "label": "Now"} if is_today else {"show": False}
-    # Use "before_now" on Today, and boolean True on Tomorrow, Future, and Past days
-    # so past-day Battery History views keep series labels visible and clickable in headers
-    # to toggle series visibility.
-    if is_today:
-        battery_header_mode: str | bool = "before_now"
-    else:
-        battery_header_mode = True
+    # On Today, show live current ("before_now") values in the card header.
+    # On Tomorrow and Past days, hide both header states and legend values so only clean,
+    # clickable series labels appear (last-slot 23:45 values are not meaningful for other days).
+    battery_series_show: dict[str, Any] = (
+        {"in_header": "before_now"}
+        if is_today
+        else {"in_header": False, "legend_value": False}
+    )
     plan_noun = "History" if is_past else "Plan"
     title_prefix = f"{day_label}'s" if day_label in ("Today", "Tomorrow", "Yesterday") else f"{day_label} —"
 
@@ -197,7 +198,7 @@ def build_apex_chart_pair(
                 "color": "#f1c40f",
                 "opacity": 0.50,
                 "stroke_width": 2,
-                "show": {"in_header": battery_header_mode},
+                "show": dict(battery_series_show),
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
                     ".map(s => [new Date(s.start).getTime(), s.solar_charge_w ?? null]);"
@@ -213,7 +214,7 @@ def build_apex_chart_pair(
                 "color": "#2ecc71",
                 "opacity": 0.45,
                 "stroke_width": 2,
-                "show": {"in_header": battery_header_mode},
+                "show": dict(battery_series_show),
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
                     ".map(s => [new Date(s.start).getTime(), s.grid_charge_w ?? null]);"
@@ -229,7 +230,7 @@ def build_apex_chart_pair(
                 "color": "#3498db",
                 "opacity": 0.35,
                 "stroke_width": 1.2,
-                "show": {"in_header": battery_header_mode},
+                "show": dict(battery_series_show),
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
                     ".map(s => [new Date(s.start).getTime(), s.self_consumption_w]);"
@@ -245,7 +246,7 @@ def build_apex_chart_pair(
                 "color": "#e67e22",
                 "opacity": 0.50,
                 "stroke_width": 2,
-                "show": {"in_header": battery_header_mode},
+                "show": dict(battery_series_show),
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
                     ".map(s => [new Date(s.start).getTime(), s.export_w]);"
@@ -261,7 +262,7 @@ def build_apex_chart_pair(
                 "color": "#ff6b6b",
                 "opacity": 0.22,
                 "stroke_width": 1.2,
-                "show": {"in_header": battery_header_mode},
+                "show": dict(battery_series_show),
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
                     ".map(s => [new Date(s.start).getTime(), s.grid_import_w ?? null]);"
@@ -276,7 +277,7 @@ def build_apex_chart_pair(
                 "yaxis_id": "soc",
                 "color": "#e0e0e0",
                 "stroke_width": 2.5,
-                "show": {"in_header": battery_header_mode},
+                "show": dict(battery_series_show),
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
                     ".map(s => [new Date(s.start).getTime(), s.soc_start_pct ?? s.soc_pct]);"
@@ -288,7 +289,11 @@ def build_apex_chart_pair(
     # On Today, show live current Buy/Sell ("before_now") alongside daily Average Buy/Sell.
     # On Tomorrow and Past Days, the plotted series' last point (23:45) is not meaningful
     # as a header summary, so hide it from the header and show Average Buy/Sell instead.
-    price_line_header: Any = "before_now" if is_today else False
+    price_line_show: dict[str, Any] = (
+        {"in_header": "before_now"}
+        if is_today
+        else {"in_header": False, "legend_value": False}
+    )
     price_series: list[dict[str, Any]] = [
         {
             "entity": action_ent,
@@ -301,7 +306,7 @@ def build_apex_chart_pair(
             "opacity": 0.25,
             "stroke_width": 2,
             "float_precision": 5,
-            "show": {"in_header": price_line_header},
+            "show": dict(price_line_show),
             "data_generator": (
                 "return (entity.attributes.schedule || [])"
                 ".map(s => [new Date(s.start).getTime(), s.buy_price]);"
@@ -319,7 +324,7 @@ def build_apex_chart_pair(
             "color": "#1abc9c",
             "stroke_width": 2,
             "float_precision": 5,
-            "show": {"in_header": price_line_header},
+            "show": dict(price_line_show),
             "data_generator": (
                 "return (entity.attributes.schedule || [])"
                 ".map(s => [new Date(s.start).getTime(), s.sell_price]);"

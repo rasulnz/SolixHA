@@ -179,7 +179,10 @@ def test_dashboard_config_with_7day_chart_browser() -> None:
     tmr_bat_card = day_conds[0]["card"]["cards"][0]
     assert tmr_bat_card["header"]["show_states"] is False
     tmr_bat_series = tmr_bat_card["series"]
-    assert all(s["show"]["in_header"] is True for s in tmr_bat_series)
+    assert all(
+        s["show"]["in_header"] is False and s["show"]["legend_value"] is False
+        for s in tmr_bat_series
+    )
     today_bat_card = day_conds[1]["card"]["cards"][0]
     assert today_bat_card["header"]["show_states"] is True
     today_bat_series = today_bat_card["series"]
@@ -189,11 +192,17 @@ def test_dashboard_config_with_7day_chart_browser() -> None:
     assert day_conds[2]["card"]["cards"][0]["span"]["offset"] == "-1d"
     past_bat_card = day_conds[2]["card"]["cards"][0]
     assert past_bat_card["header"]["show_states"] is False
-    assert all(s["show"]["in_header"] is True for s in past_bat_card["series"])
-    # Also verify oldest past day (-7d) keeps series labels visible and clickable in header while show_states is False
+    assert all(
+        s["show"]["in_header"] is False and s["show"]["legend_value"] is False
+        for s in past_bat_card["series"]
+    )
+    # Also verify oldest past day (-7d) hides values in both header and legend
     oldest_bat_card = day_conds[8]["card"]["cards"][0]
     assert oldest_bat_card["header"]["show_states"] is False
-    assert all(s["show"]["in_header"] is True for s in oldest_bat_card["series"])
+    assert all(
+        s["show"]["in_header"] is False and s["show"]["legend_value"] is False
+        for s in oldest_bat_card["series"]
+    )
     # Price chart headers: Today shows live before_now + averages; Tomorrow & Past days show only averages
     today_price_series = day_conds[1]["card"]["cards"][2]["series"]
     assert today_price_series[0]["show"]["in_header"] == "before_now"
@@ -203,7 +212,9 @@ def test_dashboard_config_with_7day_chart_browser() -> None:
     for non_today_idx, price_idx in ((0, 2), (2, 2)):  # Tomorrow & Yesterday (price at 2)
         p_series = day_conds[non_today_idx]["card"]["cards"][price_idx]["series"]
         assert p_series[0]["show"]["in_header"] is False
+        assert p_series[0]["show"]["legend_value"] is False
         assert p_series[1]["show"]["in_header"] is False
+        assert p_series[1]["show"]["legend_value"] is False
         assert p_series[2]["attribute"] == "average_buy_price"
         assert p_series[2]["show"]["in_header"] == "raw"
         assert p_series[3]["attribute"] == "average_sell_price"
