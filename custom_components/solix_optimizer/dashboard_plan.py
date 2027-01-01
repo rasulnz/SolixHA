@@ -63,12 +63,20 @@ def build_mode_banners(ctx: DashboardContext) -> list[dict[str, Any]]:
 
 
 def build_status_card(ctx: DashboardContext) -> dict[str, Any]:
-    """Build the Current Status markdown card."""
+    """Build the Current Status markdown card (shown only on Today when Chart Day browser is active)."""
     action_ent = ctx.entity("action", DEFAULT_ACTION_ENTITY)
-    return {
+    card: dict[str, Any] = {
         "type": "markdown",
         "title": "Current Status",
         "content": f"{{{{ state_attr('{action_ent}', 'status_note') or 'Calculating current status...' }}}}",
+    }
+    if not ctx.use_apexcharts:
+        return card
+    chart_day_ent = ctx.entity("chart_day", DEFAULT_CHART_DAY_ENTITY)
+    return {
+        "type": "conditional",
+        "conditions": [{"condition": "state", "entity": chart_day_ent, "state": "Today"}],
+        "card": card,
     }
 
 

@@ -38,8 +38,10 @@ def test_dashboard_config_with_apexcharts_and_dual_group_scaling() -> None:
     assert stack_cards[1]["type"] == "conditional"
     assert stack_cards[1]["conditions"][0]["state"] == "off"
     assert "Live Mode" in stack_cards[1]["card"]["content"]
-    assert stack_cards[2]["type"] == "markdown"
-    assert stack_cards[2]["title"] == "Current Status"
+    assert stack_cards[2]["type"] == "conditional"
+    assert stack_cards[2]["conditions"][0]["state"] == "Today"
+    assert stack_cards[2]["card"]["type"] == "markdown"
+    assert stack_cards[2]["card"]["title"] == "Current Status"
     # Chart Day navigation row (dropdown + service-backed Prev/Today/Next buttons)
     nav_row = stack_cards[3]
     assert nav_row["type"] == "horizontal-stack"
@@ -329,6 +331,7 @@ def test_dashboard_config_past_day_retroactive_flag_toggles() -> None:
         for c in plan_cards
         if c.get("type") == "conditional"
         and c["conditions"][0].get("entity") == "select.solix_chart_day"
+        and c["card"].get("type") == "vertical-stack"
     ]
     assert len(plan_day_conds) == 9
 
@@ -385,6 +388,7 @@ def test_dashboard_mobile_chart_readability_defaults() -> None:
         for c in plan_cards
         if c.get("type") == "conditional"
         and c["conditions"][0].get("entity") == "select.solix_chart_day"
+        and c["card"].get("type") == "vertical-stack"
     }
 
     # 1. Shortened chart header titles across Today, Tomorrow, Yesterday, and older past days
