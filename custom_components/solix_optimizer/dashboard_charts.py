@@ -8,7 +8,7 @@ from typing import Any
 def build_battery_mode_timeline(
     action_ent: str, day_offset: int = 0, has_tomorrow_prices: bool = True
 ) -> dict[str, Any]:
-    """Build a compact single-row Battery Mode Timeline markdown card using SVG for robust Lovelace sanitization compatibility and hover tooltips."""
+    """Build a compact single-row Battery Mode Timeline markdown card using HTML flexbox for robust Lovelace sanitization compatibility and hover tooltips."""
     if day_offset == 1 and not has_tomorrow_prices:
         return {
             "type": "markdown",
@@ -26,35 +26,29 @@ def build_battery_mode_timeline(
             f"{{%- set sched = state_attr('{action_ent}', 'schedule') or [] -%}}"
             f"### Battery Mode Timeline\n"
             f"{{%- if not sched -%}}"
-            f'<svg width="100%" height="24" viewBox="0 0 1440 24" preserveAspectRatio="none" style="display: block; border-radius: 4px; overflow: hidden; background: #64748B;">'
-            f'<rect width="1440" height="24" fill="#64748B"><title>No schedule available (Idle 0W)</title></rect>'
-            f"</svg>"
+            f'<div style="display: flex; height: 24px; border-radius: 4px; overflow: hidden; background: #64748B; width: 100%; position: relative;" title="No schedule available (Idle 0W)"></div>'
             f"{{%- else -%}}"
-            f'<svg width="100%" height="24" viewBox="0 0 1440 24" preserveAspectRatio="none" style="display: block; border-radius: 4px; overflow: hidden; background: #64748B;">'
-            f"{{%- set total_slots = sched | length -%}}"
+            f'<div style="display: flex; height: 24px; border-radius: 4px; overflow: hidden; background: #64748B; width: 100%; position: relative;">'
             f"{{%- for s in sched -%}}"
             f"{{%- set act = s.action | default('idle') -%}}"
             f"{{%- set title_act = act | replace('_', ' ') | title -%}}"
             f"{{%- set bg = '#2ecc71' if act == 'charge' else ('#3498db' if act == 'self_consumption' else ('#e67e22' if act == 'discharge_export' else '#64748B')) -%}}"
-            f"{{%- set x_start = (loop.index0 / total_slots) * 1440 -%}}"
-            f"{{%- set x_end = (loop.index / total_slots) * 1440 -%}}"
-            f"{{%- set w = x_end - x_start -%}}"
-            f'<rect x="{{ x_start }}" y="0" width="{{ w }}" height="24" fill="{{ bg }}">'
-            f"<title>{{ s.start[11:16] }} — {{ title_act }} ({{ s.target_w | default(0) }}W)</title>"
-            f"</rect>"
+            f"{{%- set target_w = s.target_w | default(0) | float(0) | round(0) | int -%}}"
+            f"{{%- set start_time = (s.start | string)[11:16] if s.start is defined else '00:00' -%}}"
+            f'<div style="flex: 1; height: 100%; background: {{{{ bg }}}};" title="{{{{ start_time }}}} — {{{{ title_act }}}} ({{{{ target_w }}}})W)"></div>'
             f"{{%- endfor -%}}"
             f"{{%- if is_today -%}}"
             f"{{%- set now_min = (now().hour * 60) + now().minute -%}}"
             f"{{%- if now_min >= 0 and now_min <= 1440 -%}}"
-            f'<line x1="{{ now_min }}" y1="0" x2="{{ now_min }}" y2="24" stroke="var(--accent-color, #f1c40f)" stroke-width="3" />'
-            f'<circle cx="{{ now_min }}" cy="12" r="4" fill="var(--accent-color, #f1c40f)"><title>Now ({{ now().strftime("%H:%M") }})</title></circle>'
+            f'<div style="position: absolute; left: {{{{ (now_min / 1440) * 100 }}}}%; top: 0; bottom: 0; width: 2px; background: var(--accent-color, #f1c40f); z-index: 2;" title="Now ({{{{ now().strftime(\"%H:%M\") }}}})"></div>'
+            f'<div style="position: absolute; left: calc({{{{ (now_min / 1440) * 100 }}}}% - 4px); top: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent-color, #f1c40f); z-index: 3;" title="Now ({{{{ now().strftime(\"%H:%M\") }}}})"></div>'
             f"{{%- endif -%}}"
             f"{{%- endif -%}}"
-            f"</svg>"
+            f"</div>"
             f"{{%- endif -%}}"
-            f'<table width="100%" border="0" cellspacing="0" cellpadding="0" style="font-size: 10px; color: var(--secondary-text-color); margin-top: 2px;">'
-            f'<tr><td align="left">00:00</td><td align="center">06:00</td><td align="center">12:00</td><td align="center">18:00</td><td align="right">24:00</td></tr>'
-            f"</table>"
+            f'<div style="display: flex; justify-content: space-between; font-size: 10px; color: var(--secondary-text-color); margin-top: 2px;">'
+            f'<span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span>'
+            f"</div>"
         ),
     }
 

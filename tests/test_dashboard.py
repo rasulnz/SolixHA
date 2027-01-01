@@ -460,23 +460,46 @@ def test_dashboard_config_missing_tomorrow_prices() -> None:
 
 
 def test_battery_mode_timeline_bar_details() -> None:
-    """Battery Mode Timeline card uses planning chart colors, SVG renderer, in-bar Now marker on Today, and title-cased tooltips."""
+    """Battery Mode Timeline card uses planning chart colors, HTML flexbox renderer, no SVG/rect/td markup, Now marker on Today, and tooltips."""
+    from datetime import UTC, datetime
+
+    import jinja2
+
     from custom_components.solix_optimizer.dashboard_charts import build_battery_mode_timeline
 
     card = build_battery_mode_timeline("sensor.solix_action", day_offset=0)
     assert card["type"] == "markdown"
     content = card["content"]
     assert "Battery Mode Timeline" in content
-    assert "<svg" in content
-    assert "<rect" in content
-    assert "<title>" in content
-    assert "is_today" in content
+    assert "<svg" not in content
+    assert "<rect" not in content
+    assert "<td" not in content
+    assert "<div" in content
+    assert "title=" in content
     assert "#2ecc71" in content  # charge (green)
     assert "#3498db" in content  # self_consumption (blue)
     assert "#e67e22" in content  # discharge_export (orange)
     assert "#64748B" in content  # idle (slate/grey)
     assert "00:00" in content
     assert "24:00" in content
+
+    # Test rendering via jinja2
+    env = jinja2.Environment()
+    template = env.from_string(content)
+    rendered = template.render(
+        state_attr=lambda eid, attr: [
+            {"start": "2027-01-01T00:00:00+01:00", "action": "charge", "target_w": 2000},
+            {"start": "2027-01-01T12:00:00+01:00", "action": "self_consumption", "target_w": 500}
+        ] if attr == "schedule" else None,
+        now=lambda: datetime(2027, 1, 1, 9, 15, tzinfo=UTC),
+    )
+    assert "{{" not in rendered
+    assert "{%" not in rendered
+    assert "<svg" not in rendered
+    assert "<rect" not in rendered
+    assert "<td" not in rendered
+    assert "Charge" in rendered
+    assert "Self Consumption" in rendered
 
     card_tomorrow = build_battery_mode_timeline("sensor.solix_action", day_offset=1)
     assert card_tomorrow["type"] == "markdown"
