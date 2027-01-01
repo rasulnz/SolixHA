@@ -30,7 +30,7 @@ jobs:
       group: gemini-${{ github.event.issue.number || github.event.pull_request.number }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 7
 
     steps:
       - name: Checkout repository
@@ -90,12 +90,10 @@ jobs:
           import secrets
           import subprocess
 
-          # 3-tier hybrid routing (fast & cheap Lite first; escalate to Flash on PR follow-ups):
+          # 2-tier routing (locked to Flash-lite to keep cost ~€0.15-0.20/run):
           #   - Manual `complex` or `neon` label -> gemini-4-neon (never auto-billed)
-          #   - PR comment / review follow-up    -> gemini-3.5-flash (fixes regressions cleanly)
-          #   - New issue / issue comment        -> gemini-3.5-flash-lite (~€0.15-0.20/issue)
+          #   - Default (all issues & PRs)       -> gemini-3.5-flash-lite
           FLASH_LITE_MODEL = (os.environ.get("FLASH_LITE_OVERRIDE") or "").strip() or "gemini-3.5-flash-lite"
-          FLASH_MODEL = (os.environ.get("FLASH_MODEL_OVERRIDE") or "").strip() or "gemini-3.5-flash"
           NEON_MODEL = (os.environ.get("NEON_MODEL_OVERRIDE") or "").strip() or "gemini-4-neon"
           gh_out = os.environ["GITHUB_OUTPUT"]
           target = os.environ["TARGET_NUMBER"]
@@ -141,16 +139,13 @@ jobs:
               pr_labels_csv = ",".join(issue_labels)
               context_text = issue_json[:6000]
 
-          # 2. 3-tier hybrid routing: manual `complex`/`neon` -> Neon; PR follow-up -> Flash; new issue -> Flash-lite
+          # 2. Deterministic 2-tier routing: manual `complex`/`neon` -> Neon; everything else -> Flash-lite
           if os.environ.get("HAS_COMPLEX_LABEL") == "true":
               model = NEON_MODEL
               reason = "manual 'complex'/'neon' label"
-          elif is_pr:
-              model = FLASH_MODEL
-              reason = "PR follow-up escalation to Flash"
           else:
               model = FLASH_LITE_MODEL
-              reason = "new issue default Flash-lite"
+              reason = "default Flash-lite"
 
           print(f"Selected model: {model} ({reason})")
 
