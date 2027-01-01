@@ -6,24 +6,30 @@ from typing import Any
 
 
 def build_battery_mode_timeline(action_ent: str) -> dict[str, Any]:
-    """Build a compact single-row Battery Mode Timeline markdown card."""
+    """Build a compact single-row Battery Mode Timeline markdown card using HTML tables for robust Lovelace sanitization compatibility."""
     return {
         "type": "markdown",
         "content": (
             f"{{% set sched = state_attr('{action_ent}', 'schedule') or [] %}}"
-            '<div style="background: var(--card-background-color, var(--primary-background-color)); padding: 8px 12px; border-radius: 8px;">\n'
-            '<div style="font-size: 12px; font-weight: 500; margin-bottom: 6px; color: var(--secondary-text-color);">Battery Mode Timeline</div>\n'
-            '<div style="display: flex; height: 18px; width: 100%; border-radius: 4px; overflow: hidden; background: #64748B; gap: 1px;">\n'
+            "### Battery Mode Timeline\n"
+            '<table width="100%" height="16" border="0" cellspacing="0" cellpadding="0" style="border-radius: 4px; overflow: hidden; background: #64748B; margin-bottom: 4px;">\n'
+            "  <tr>\n"
             "{% for s in sched %}\n"
             "  {% set act = s.action | default('idle') %}\n"
             "  {% set bg = '#2ecc71' if act == 'charge' else ('#3498db' if act == 'self_consumption' else ('#e67e22' if act == 'discharge_export' else '#64748B')) %}\n"
-            '  <div title="{{ s.start[11:16] }} — {{ act }} ({{ s.target_w | default(0) }}W)" style="flex: 1; background: {{ bg }}; height: 100%;"></div>\n'
+            '    <td title="{{ s.start[11:16] }} — {{ act }} ({{ s.target_w | default(0) }}W)" bgcolor="{{ bg }}"></td>\n'
             "{% endfor %}\n"
-            "</div>\n"
-            '<div style="display: flex; justify-content: space-between; font-size: 10px; color: var(--secondary-text-color); margin-top: 3px;">\n'
-            "  <span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span>\n"
-            "</div>\n"
-            "</div>"
+            "  </tr>\n"
+            "</table>\n"
+            '<table width="100%" border="0" cellspacing="0" cellpadding="0" style="font-size: 10px; color: var(--secondary-text-color);">\n'
+            "  <tr>\n"
+            '    <td align="left">00:00</td>\n'
+            '    <td align="center">06:00</td>\n'
+            '    <td align="center">12:00</td>\n'
+            '    <td align="center">18:00</td>\n'
+            '    <td align="right">24:00</td>\n'
+            "  </tr>\n"
+            "</table>"
         ),
     }
 
