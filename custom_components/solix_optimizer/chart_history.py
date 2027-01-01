@@ -566,8 +566,13 @@ def compute_chart_day_totals(
     target_date: date,
     *,
     as_local_fn: Callable[[datetime], datetime] | None = None,
+    before_dt: datetime | None = None,
 ) -> dict[str, float]:
-    """Compute daily energy totals (kWh) for the 5 power flows on `target_date`."""
+    """Compute daily energy totals (kWh) for the 5 power flows on `target_date`.
+
+    When `before_dt` is provided, only slots starting strictly before `before_dt`
+    are included (used to compute Today's actual recorded totals so far).
+    """
     solar_ch_kwh = 0.0
     grid_ch_kwh = 0.0
     self_cons_kwh = 0.0
@@ -584,6 +589,8 @@ def compute_chart_day_totals(
             continue
         local_start = as_local_fn(start_dt) if as_local_fn is not None else start_dt
         if local_start.date() != target_date:
+            continue
+        if before_dt is not None and local_start >= before_dt:
             continue
 
         dt_h = 0.25

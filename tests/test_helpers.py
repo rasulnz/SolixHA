@@ -347,6 +347,55 @@ def test_compute_chart_day_average_prices_separates_today_and_tomorrow() -> None
     assert today_sell != tomorrow_sell
 
 
+def test_compute_chart_day_totals_before_dt_splits_so_far_and_projected() -> None:
+    """`before_dt` excludes upcoming planned slots so Today's Daily Totals reflect elapsed slots only."""
+    from datetime import timezone
+
+    from custom_components.solix_optimizer.chart_history import compute_chart_day_totals
+
+    cet = timezone(timedelta(hours=1))
+    schedule = [
+        # Elapsed 06:00 slot (grid charge 2000 W for 1h = 2.0 kWh)
+        {
+            "start": "2027-01-01T06:00:00+01:00",
+            "end": "2027-01-01T07:00:00+01:00",
+            "solar_charge_w": 0,
+            "grid_charge_w": 2000,
+            "self_consumption_w": 0,
+            "export_w": 0,
+            "grid_import_w": 2200,
+        },
+        # Future 12:00 slot (planned solar charge 800 W for 1h = 0.8 kWh)
+        {
+            "start": "2027-01-01T12:00:00+01:00",
+            "end": "2027-01-01T13:00:00+01:00",
+            "solar_charge_w": 800,
+            "grid_charge_w": 0,
+            "self_consumption_w": -400,
+            "export_w": 0,
+            "grid_import_w": 0,
+        },
+    ]
+
+    def _as_cet(dt: datetime) -> datetime:
+        return dt.astimezone(cet)
+
+    cutoff = datetime(2027, 1, 1, 9, 15, tzinfo=cet)
+    so_far = compute_chart_day_totals(
+        schedule, date(2027, 1, 1), as_local_fn=_as_cet, before_dt=cutoff
+    )
+    projected = compute_chart_day_totals(
+        schedule, date(2027, 1, 1), as_local_fn=_as_cet
+    )
+
+    assert so_far["solar_charge_kwh"] == pytest.approx(0.0)
+    assert so_far["grid_charge_kwh"] == pytest.approx(2.0)
+    assert so_far["self_consumption_kwh"] == pytest.approx(0.0)
+    assert projected["solar_charge_kwh"] == pytest.approx(0.8)
+    assert projected["grid_charge_kwh"] == pytest.approx(2.0)
+    assert projected["self_consumption_kwh"] == pytest.approx(0.4)
+
+
 def test_coordinator_samples_live_telemetry_on_update() -> None:
     """Coordinator samples live telemetry and populates latest_breakdown correctly."""
     import importlib

@@ -790,14 +790,27 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
     def get_active_chart_daily_totals(
         self, schedule: list[dict[str, Any]] | None = None
-    ) -> dict[str, float]:
-        """Compute daily energy totals (kWh) for the 5 power flows on the active chart day."""
-        today = dt_util.as_local(dt_util.now()).date()
+    ) -> dict[str, Any]:
+        """Compute daily energy totals (kWh) for the 5 power flows on the active chart day.
+
+        On Today (`chart_day_offset == 0`), also includes `actual_so_far` covering only
+        completed intervals before the current 15-minute bucket boundary.
+        """
+        now_local = dt_util.as_local(dt_util.now())
+        today = now_local.date()
         target_date = today + timedelta(days=self.chart_day_offset)
         slots = schedule if schedule is not None else self.get_combined_chart_schedule()
-        return ch.compute_chart_day_totals(
+        totals: dict[str, Any] = ch.compute_chart_day_totals(
             slots, target_date, as_local_fn=dt_util.as_local
         )
+        if self.chart_day_offset == 0:
+            cutoff = now_local.replace(
+                minute=(now_local.minute // 15) * 15, second=0, microsecond=0
+            )
+            totals["actual_so_far"] = ch.compute_chart_day_totals(
+                slots, target_date, as_local_fn=dt_util.as_local, before_dt=cutoff
+            )
+        return totals
 
     def get_active_chart_average_prices(
         self, schedule: list[dict[str, Any]] | None = None

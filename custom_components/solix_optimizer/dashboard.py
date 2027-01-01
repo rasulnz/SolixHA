@@ -243,18 +243,32 @@ def _build_retroactive_flag_bar(ctx: DashboardContext) -> dict[str, Any] | None:
     return {"type": "horizontal-stack", "cards": flag_buttons}
 
 
-def _build_daily_totals_card(action_ent: str) -> dict[str, Any]:
-    """Build a compact single-line Daily Totals (kWh) bar matching the 5 chart power flows."""
+def _build_daily_totals_card(action_ent: str, chart_day_ent: str) -> dict[str, Any]:
+    """Build compact Daily Totals (so far) & Projected Daily Totals summary card."""
+    fmt_row = (
+        "🟡 Solar Charge **{{ '%.2f'|format(r.get('solar_charge_kwh', 0)) }} kWh** · "
+        "🟢 Grid Charge **{{ '%.2f'|format(r.get('grid_charge_kwh', 0)) }} kWh** · "
+        "🔵 Self-Consumption **{{ '%.2f'|format(r.get('self_consumption_kwh', 0)) }} kWh** · "
+        "🟠 Grid Export **{{ '%.2f'|format(r.get('export_kwh', 0)) }} kWh** · "
+        "🔴 Grid Consumption **{{ '%.2f'|format(r.get('grid_import_kwh', 0)) }} kWh**"
+    )
     return {
         "type": "markdown",
         "content": (
             f"{{% set d = state_attr('{action_ent}', 'daily_totals') or {{}} %}}"
-            "**Daily Totals:** "
-            "🟡 Solar Charge **{{ '%.2f'|format(d.get('solar_charge_kwh', 0)) }} kWh** · "
-            "🟢 Grid Charge **{{ '%.2f'|format(d.get('grid_charge_kwh', 0)) }} kWh** · "
-            "🔵 Self-Consumption **{{ '%.2f'|format(d.get('self_consumption_kwh', 0)) }} kWh** · "
-            "🟠 Grid Export **{{ '%.2f'|format(d.get('export_kwh', 0)) }} kWh** · "
-            "🔴 Grid Consumption **{{ '%.2f'|format(d.get('grid_import_kwh', 0)) }} kWh**"
+            f"{{% set day = states('{chart_day_ent}') %}}"
+            "{% if day == 'Today' %}"
+            "{% set r = d.get('actual_so_far') or {} %}"
+            f"**Daily Totals:** {fmt_row}\n\n"
+            "{% set r = d %}"
+            f"**Projected Daily Totals:** {fmt_row}"
+            "{% elif day == 'Tomorrow' %}"
+            "{% set r = d %}"
+            f"**Projected Daily Totals:** {fmt_row}"
+            "{% else %}"
+            "{% set r = d %}"
+            f"**Daily Totals:** {fmt_row}"
+            "{% endif %}"
         ),
     }
 
@@ -288,7 +302,7 @@ def _build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
 
     cards: list[dict[str, Any]] = [
         _build_chart_day_nav_card(ctx),
-        _build_daily_totals_card(action_ent),
+        _build_daily_totals_card(action_ent, chart_day_ent),
     ]
     flag_bar = _build_retroactive_flag_bar(ctx)
     for label, offset in _DAY_SPECS:
