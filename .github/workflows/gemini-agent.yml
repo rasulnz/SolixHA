@@ -191,11 +191,9 @@ jobs:
                   f"  1. `git checkout -b gemini/issue-{target} origin/main`.\n"
                   "  2. Implement the minimal clean change following `GEMINI.md`, and add/update a focused unit test covering the exact behavior/bugfix (including edge cases).\n"
                   "  3. Run `ruff check custom_components tests && pytest -q`.\n"
-                  f"  4. `git add -A && git commit -m \"... (#{target})\"`.\n"
-                  f"  5. `git push -u origin gemini/issue-{target}`.\n"
-                  f"  6. `gh pr create --label \"{pr_labels_csv}\" --title \"...\" --body \"Fixes #{target}\\n\\n<summary & verification>\"`.\n"
-                  f"  7. Comment the PR URL on issue #{target} via `gh issue comment {target} --body \"Opened PR: <url>\"`.\n"
-                  "Do NOT finish until your issue comment (or commit, push, PR create, and issue comment) has actually executed.\n"
+                  f"  4. Immediately after tests pass, run in ONE shell command: `git add -A && git commit -m \"... (#{target})\" && git push -u origin gemini/issue-{target} && gh pr create --label \"{pr_labels_csv}\" --title \"...\" --body \"Fixes #{target}\\n\\n<summary & tests>\"`.\n"
+                  f"  5. Comment the created PR URL on issue #{target} via `gh issue comment {target} --body \"Opened PR: <url>\"`.\n"
+                  "CRITICAL: NEVER post a completion summary on the issue without first pushing the branch and creating the PR in step 4.\n"
               )
 
           full_prompt = f"{shared_rules}\n{mode_instructions}\n--- PRE-FETCHED GITHUB CONTEXT ---\n{context_text}\n"
@@ -245,6 +243,9 @@ jobs:
             exit 0
           fi
           TITLE=$(git log -1 --pretty=%s "origin/${BRANCH}")
-          PR_URL=$(gh pr create --head "$BRANCH" --base main --label "$LABELS" --title "$TITLE" --body "Fixes #${TARGET_NUMBER}")
+          COMMITS=$(git log --pretty='- %s' "origin/main..origin/${BRANCH}")
+          DIFFSTAT=$(git diff --stat "origin/main..origin/${BRANCH}")
+          BODY=$(printf "Fixes #%s\n\n### Summary of Changes\n%s\n\n### Changed Files\n\`\`\`\n%s\n\`\`\`\n" "$TARGET_NUMBER" "$COMMITS" "$DIFFSTAT")
+          PR_URL=$(gh pr create --head "$BRANCH" --base main --label "$LABELS" --title "$TITLE" --body "$BODY")
           gh issue comment "$TARGET_NUMBER" --body "Opened PR: ${PR_URL}"
           echo "Created fallback PR (labels: $LABELS): $PR_URL"
