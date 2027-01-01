@@ -39,8 +39,8 @@
 
 ## 2. Module Map (`custom_components/solix_optimizer/`)
 
-- **Pure Python**: `const.py`, `models.py`, `optimizer.py`, `forecaster.py`, `backfill.py`, `chart_history.py`, `config_factory.py`, `status_presenter.py`, `price_adapter.py`, `solar_adapter.py`, `controller.py`, `savings.py`, `backup.py`, `dashboard_charts.py`.
-- **Hybrid / HA Core**: `telemetry.py`, `optimization_pipeline.py`, `recorder_bridge.py`, `backfill_runner.py`, `storage_manager.py`, `coordinator.py`, `dashboard.py`, `config_flow.py`, `config_schemas.py`, `sensor.py`, `switch.py`, `number.py`, `select.py`, `diagnostics.py`, `__init__.py`.
+- **Pure Python**: `const.py`, `models.py`, `optimizer.py`, `forecaster.py`, `backfill.py`, `chart_history.py`, `config_factory.py`, `status_presenter.py`, `price_adapter.py`, `solar_adapter.py`, `controller.py`, `savings.py`, `backup.py`, `dashboard_charts.py`, `dashboard_plan.py`, `dashboard_savings.py`.
+- **Hybrid / HA Core**: `telemetry.py`, `optimization_pipeline.py`, `recorder_bridge.py`, `backfill_runner.py`, `storage_manager.py`, `chart_view.py`, `coordinator.py`, `dashboard.py`, `config_flow.py`, `config_schemas.py`, `sensor.py`, `switch.py`, `number.py`, `select.py`, `diagnostics.py`, `__init__.py`.
 
 ---
 

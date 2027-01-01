@@ -15,7 +15,6 @@ AGENT ARCHITECTURE & SD-CARD INVARIANTS (READ BEFORE MODIFYING):
 from __future__ import annotations
 
 import logging
-import math
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -34,6 +33,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from . import chart_history as ch
+from . import chart_view as cv
 from . import storage_manager as sm
 from . import telemetry as tel
 from .backfill_runner import (
@@ -57,7 +57,6 @@ from .const import (
     CONF_NO_COOKING_START_HOUR,
     CONF_PRICE_BUY_ENTITY,
     CONF_PRICE_SELL_ENTITY,
-    CONF_PV_COUPLING_MODE,
     CONF_PV_POWER_ENTITY,
     DEFAULT_BOOTSTRAP_DAYS,
     DEFAULT_HABIT_WINDOW_WEEKS,
@@ -65,9 +64,7 @@ from .const import (
     DEFAULT_NO_COOKING_END_HOUR,
     DEFAULT_NO_COOKING_START_HOUR,
     DOMAIN,
-    MAX_GAP_INTERPOLATION_SLOTS,
     MIN_HABIT_BOOTSTRAP_OBSERVATIONS,
-    PV_COUPLING_AC,
     STORAGE_KEY_CHART_HISTORY,
     STORAGE_KEY_HABITS,
     STORAGE_KEY_SAVINGS,
@@ -75,17 +72,15 @@ from .const import (
     TELEMETRY_SAMPLE_INTERVAL_SECONDS,
 )
 from .controller import SolixController
-from .dashboard import DASHBOARD_URL_PATH
 from .forecaster import HabitForecaster, compute_home_all_day_until
 from .models import ControlCommand, LoadBreakdown, LoadModifier, OptimizationResult
 from .optimization_pipeline import async_fetch_market_inputs, solve_battery_schedule
-from .price_adapter import TariffConfig, is_market_price_non_positive
+from .price_adapter import TariffConfig
 from .recorder_bridge import (
     async_fetch_recorder_backfill_data,
     async_fetch_recorder_gap_data,
 )
 from .savings import SavingsTracker
-from .solar_adapter import detect_solar_curtailment
 from .status_presenter import build_status_note as format_status_note
 
 _LOGGER = logging.getLogger(__name__)
@@ -309,15 +304,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         )
 
     def _prune_chart_history(self, today: date) -> bool:
-        pruned_hist = ch.prune_chart_history_dicts(
-            self._chart_history, self._chart_day_flags, today
-        )
-        cutoff_str = (today - timedelta(days=CHART_HISTORY_RETENTION_DAYS)).isoformat()
-        if self._gap_backfill_checked_keys:
-            self._gap_backfill_checked_keys = {
-                k for k in self._gap_backfill_checked_keys if k[:10] >= cutoff_str
-            }
-        return bool(pruned_hist or self.forecaster.prune_recent_days(today))
+        return cv.prune_chart_history(self, today)
 
     def _export_chart_history_dict(self) -> dict[str, Any]:
         return ch.export_chart_history_dict(
@@ -333,20 +320,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self._chart_history_dirty = False
 
     def _sync_day_flags_from_stores(self, today: date) -> None:
-        """Reconcile persisted per-date flags between history storage and HabitForecaster."""
-        merged = ch.merge_persisted_day_flags(
-            (self.forecaster.get_all_day_flags(), self._chart_day_flags), today
-        )
-        self._chart_day_flags = merged
-        for day_str, flag_map in merged.items():
-            self.forecaster.set_day_flags(
-                day_str,
-                away=flag_map["away"],
-                no_cooking=flag_map["no_cooking"],
-                home_all_day=flag_map["home_all_day"],
-            )
-        self.forecaster.mark_saved()
-        self._chart_history_dirty = False
+        cv.sync_day_flags_from_stores(self, today)
 
     def selected_past_chart_date(self, ref_date: date | None = None) -> date | None:
         if self.chart_day_offset >= 0:
@@ -355,15 +329,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         return today + timedelta(days=self.chart_day_offset)
 
     def get_day_flags(self, target_date: date | str) -> dict[str, bool]:
-        key = target_date.isoformat() if isinstance(target_date, date) else str(target_date)
-        raw = self._chart_day_flags.get(key)
-        if raw is not None:
-            return {
-                "away": bool(raw.get("away", False)),
-                "no_cooking": bool(raw.get("no_cooking", False)),
-                "home_all_day": bool(raw.get("home_all_day", False)),
-            }
-        return self.forecaster.get_day_flags(key)
+        return cv.get_day_flags(self, target_date)
 
     def get_selected_past_day_flag(self, flag: str) -> bool:
         target = self.selected_past_chart_date()
@@ -377,49 +343,9 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         no_cooking: bool | None = None,
         home_all_day: bool | None = None,
     ) -> bool:
-        """Retroactively toggle 'away' / 'no_cooking' / 'home_all_day' for a past day."""
-        day_obj = (
-            target_date
-            if isinstance(target_date, date)
-            else date.fromisoformat(str(target_date))
+        return await cv.async_set_past_day_flag(
+            self, target_date, away=away, no_cooking=no_cooking, home_all_day=home_all_day
         )
-        today = dt_util.as_local(dt_util.now()).date()
-        oldest_allowed = today - timedelta(days=CHART_HISTORY_RETENTION_DAYS)
-        if day_obj >= today or day_obj < oldest_allowed:
-            _LOGGER.debug(
-                "Ignoring retroactive day flag for %s (allowed range: %s .. %s)",
-                day_obj.isoformat(),
-                oldest_allowed.isoformat(),
-                (today - timedelta(days=1)).isoformat(),
-            )
-            return False
-
-        day_str = day_obj.isoformat()
-        new_flags, changed = ch.apply_exclusive_day_flag_update(
-            self.get_day_flags(day_str),
-            away=away,
-            no_cooking=no_cooking,
-            home_all_day=home_all_day,
-        )
-        if not changed:
-            return False
-
-        if any(new_flags.values()):
-            self._chart_day_flags[day_str] = new_flags
-        else:
-            self._chart_day_flags.pop(day_str, None)
-
-        self.forecaster.set_day_flags(
-            day_str,
-            away=new_flags["away"],
-            no_cooking=new_flags["no_cooking"],
-            home_all_day=new_flags["home_all_day"],
-        )
-        self._chart_history_dirty = True
-        self._schedule_deferred_save()
-        self._notify_chart_day()
-        await self._async_fast_reoptimize()
-        return True
 
     async def async_set_selected_past_day_flag(
         self,
@@ -436,25 +362,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         )
 
     def _sync_today_day_flags(self) -> None:
-        """Mirror today's proactive override switches into persisted daily flags."""
-        today_str = dt_util.as_local(dt_util.now()).date().isoformat()
-        flags = {
-            "away": bool(self.away_today),
-            "no_cooking": bool(self.no_cooking_tonight),
-            "home_all_day": bool(self.home_all_day),
-        }
-        if any(flags.values()):
-            self._chart_day_flags[today_str] = flags
-        else:
-            self._chart_day_flags.pop(today_str, None)
-        if self.forecaster.set_day_flags(
-            today_str,
-            away=flags["away"],
-            no_cooking=flags["no_cooking"],
-            home_all_day=flags["home_all_day"],
-        ):
-            self._chart_history_dirty = True
-            self._schedule_deferred_save()
+        cv.sync_today_day_flags(self)
 
     # ------------------------------------------------------------------
     # Lifecycle, Reinstall Recovery & Single-Shot 3-Hour Deferred Storage
@@ -618,123 +526,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
 
     async def _handle_quarter_hour(self, now: datetime) -> None:
         """Finalize completed 15-min bucket (habits + realized savings) and re-optimize."""
-        has_valid_bucket = (
-            self._bucket_start is not None
-            and bool(self._bucket_samples)
-            and len(self._bucket_samples) >= self._bucket_missed_samples
-        )
-        if has_valid_bucket and self._bucket_start is not None:
-            pv_mode = str(self._cfg.get(CONF_PV_COUPLING_MODE, PV_COUPLING_AC))
-            avg_bd = tel.average_load_breakdowns(self._bucket_samples, pv_mode)
-            bucket_local = dt_util.as_local(self._bucket_start)
-
-            bucket_day = bucket_local.date().isoformat()
-            bucket_key = bucket_local.isoformat()
-            is_new_day = bucket_day not in self._chart_history
-
-            # Resolve exact completed-slot buy/sell/spot prices before recording savings & chart
-            # so a price refresh at :15:00 never attributes the next slot's price to this bucket.
-            slot_buy = self._last_slot_buy_price
-            slot_sell = self._last_slot_sell_price
-            slot_spot = self._last_slot_spot_price
-            expected_solar_w = self._last_slot_expected_solar_w
-            for idx, cached_slot in enumerate(self._cached_price_slots):
-                if cached_slot.start <= bucket_local < cached_slot.end:
-                    slot_buy = cached_slot.buy_price
-                    slot_sell = cached_slot.sell_price
-                    slot_spot = cached_slot.spot_price
-                    if idx < len(self._cached_raw_solar_forecast_w):
-                        expected_solar_w = self._cached_raw_solar_forecast_w[idx]
-                    break
-
-            self.forecaster.observe(
-                slot_start=bucket_local,
-                gross_load_w=avg_bd.reconstructed_load_w,
-                active_modifiers=self.active_modifiers(),
-                slot_source="live",
-            )
-            self.savings.record_interval(
-                slot_start=bucket_local,
-                duration_hours=0.25,
-                p1_net_w=avg_bd.p1_net_w,
-                reconstructed_load_w=avg_bd.reconstructed_load_w,
-                pv_ac_w=avg_bd.pv_w if pv_mode == PV_COUPLING_AC else 0.0,
-                battery_charge_w=avg_bd.battery_charge_w,
-                battery_discharge_w=avg_bd.battery_discharge_w,
-                buy_price=slot_buy,
-                sell_price=slot_sell,
-                degradation_cost_eur_kwh=self.battery.degradation_cost_eur_kwh,
-                shadow_mode=self.controller.config.shadow_mode,
-                shadow_planned_savings_eur=self._last_slot_planned_savings,
-            )
-
-            slot_mid = bucket_local + timedelta(minutes=7, seconds=30)
-            solar_curtailed = detect_solar_curtailment(
-                smart_feed_in_enabled=self.smart_feed_in.enabled,
-                slot_time=slot_mid,
-                latitude=self.hass.config.latitude,
-                longitude=self.hass.config.longitude,
-                expected_solar_w=expected_solar_w,
-                actual_pv_w=avg_bd.pv_w if self._bucket_pv_available else None,
-                has_pv_sensor=bool(self._cfg.get(CONF_PV_POWER_ENTITY)),
-                market_price_non_positive=is_market_price_non_positive(
-                    slot_buy,
-                    slot_sell,
-                    self._last_slot_tariff,
-                    spot_price=slot_spot,
-                ),
-            )
-
-            live_slot = ch.build_chart_history_slot(
-                slot_start_iso=bucket_key,
-                breakdown=avg_bd,
-                soc_pct=self._read_current_soc_pct(),
-                buy_price=slot_buy,
-                sell_price=slot_sell,
-                solar_curtailed=solar_curtailed,
-            )
-            live_slot["source"] = "live"
-            self._chart_history.setdefault(bucket_day, {})[bucket_key] = live_slot
-            # Re-open immediately preceding missing slots now that a live right-hand anchor exists
-            for back_step in range(1, MAX_GAP_INTERPOLATION_SLOTS + 1):
-                prev_key = (bucket_local - timedelta(minutes=15 * back_step)).isoformat()
-                self._gap_backfill_checked_keys.discard(prev_key)
-            self._prune_chart_history(bucket_local.date())
-            self._chart_history_dirty = True
-            self._schedule_deferred_save()
-            if is_new_day:
-                self._notify_chart_day()
-        elif self._bucket_start is not None:
-            # Sensors were unavailable for the interval: mark explicitly missing (never verified 0 W
-            # and never fed into 7-day habit baselines) so Recorder backfill can repair it.
-            bucket_local = dt_util.as_local(self._bucket_start)
-            bucket_day = bucket_local.date().isoformat()
-            bucket_key = bucket_local.isoformat()
-            existing = self._chart_history.get(bucket_day, {}).get(bucket_key)
-            if existing is None or ch.is_missing_chart_slot(existing):
-                slot_buy = self._last_slot_buy_price
-                slot_sell = self._last_slot_sell_price
-                for cached_slot in self._cached_price_slots:
-                    if cached_slot.start <= bucket_local < cached_slot.end:
-                        slot_buy = cached_slot.buy_price
-                        slot_sell = cached_slot.sell_price
-                        break
-                self._chart_history.setdefault(bucket_day, {})[bucket_key] = (
-                    ch.build_missing_chart_history_slot(
-                        bucket_key, buy_price=slot_buy, sell_price=slot_sell
-                    )
-                )
-                self._gap_backfill_checked_keys.discard(bucket_key)
-                self._prune_chart_history(bucket_local.date())
-                self._chart_history_dirty = True
-                self._schedule_deferred_save()
-
-        self._bucket_samples.clear()
-        self._bucket_missed_samples = 0
-        self._bucket_pv_available = False
-        self._bucket_start = dt_util.as_local(now).replace(
-            minute=(now.minute // 15) * 15, second=0, microsecond=0
-        )
+        cv.record_completed_quarter_hour_bucket(self, now)
         await self.async_request_refresh()
         if self._find_pending_chart_gap() is not None:
             self._schedule_gap_backfill()
@@ -781,72 +573,25 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         )
 
     def get_combined_chart_schedule(self) -> list[dict[str, Any]]:
-        """Return chart slots for the active day (Today/Tomorrow OR selected past day -1..-7)."""
-        today = dt_util.as_local(dt_util.now()).date()
-        future = self.data.to_schedule_attributes() if self.data is not None else []
-        return ch.combine_chart_schedule(
-            self._chart_history, future, self.chart_day_offset, today
-        )
+        return cv.get_combined_chart_schedule(self)
 
     def get_active_chart_daily_totals(
         self, schedule: list[dict[str, Any]] | None = None
     ) -> dict[str, Any]:
-        """Compute daily energy totals (kWh) for the 5 power flows on the active chart day.
-
-        On Today (`chart_day_offset == 0`), also includes `actual_so_far` covering only
-        completed intervals before the current 15-minute bucket boundary.
-        """
-        now_local = dt_util.as_local(dt_util.now())
-        today = now_local.date()
-        target_date = today + timedelta(days=self.chart_day_offset)
-        slots = schedule if schedule is not None else self.get_combined_chart_schedule()
-        totals: dict[str, Any] = ch.compute_chart_day_totals(
-            slots, target_date, as_local_fn=dt_util.as_local
-        )
-        if self.chart_day_offset == 0:
-            cutoff = now_local.replace(
-                minute=(now_local.minute // 15) * 15, second=0, microsecond=0
-            )
-            totals["actual_so_far"] = ch.compute_chart_day_totals(
-                slots, target_date, as_local_fn=dt_util.as_local, before_dt=cutoff
-            )
-        return totals
+        return cv.get_active_chart_daily_totals(self, schedule=schedule)
 
     def get_active_chart_average_prices(
         self, schedule: list[dict[str, Any]] | None = None
     ) -> tuple[float | None, float | None]:
-        """Compute duration-weighted average (buy, sell) €/kWh for the active chart day."""
-        today = dt_util.as_local(dt_util.now()).date()
-        target_date = today + timedelta(days=self.chart_day_offset)
-        slots = schedule if schedule is not None else self.get_combined_chart_schedule()
-        return ch.compute_chart_day_average_prices(
-            slots, target_date, as_local_fn=dt_util.as_local
-        )
+        return cv.get_active_chart_average_prices(self, schedule=schedule)
 
     def has_tomorrow_prices(self, result: OptimizationResult | None = None) -> bool:
-        """Return True if valid buy/sell price slots exist for tomorrow (independent of chart day)."""
-        res = result if result is not None else self.data
-        if res is None or not res.slots:
-            return False
-        tomorrow_date = dt_util.as_local(dt_util.now()).date() + timedelta(days=1)
-        for slot in res.slots:
-            if dt_util.as_local(slot.start).date() != tomorrow_date:
-                continue
-            if math.isfinite(slot.buy_price) and math.isfinite(slot.sell_price):
-                return True
-        return False
+        return cv.has_tomorrow_prices(self, result=result)
 
     def _notify_dashboard_if_tomorrow_availability_changed(
         self, result: OptimizationResult | None = None
     ) -> None:
-        """Fire `lovelace_updated` on the rare False<->True tomorrow-price transition (<=2x/day)."""
-        now_has_tmr = self.has_tomorrow_prices(result)
-        prev = self._last_has_tomorrow_prices
-        self._last_has_tomorrow_prices = now_has_tmr
-        if prev is not None and prev != now_has_tmr and hasattr(self.hass, "bus"):
-            self.hass.bus.async_fire(
-                "lovelace_updated", {"url_path": DASHBOARD_URL_PATH}
-            )
+        cv.notify_dashboard_if_tomorrow_availability_changed(self, result=result)
 
     def build_status_note(self) -> str:
         """Generate a plain-English summary of the current battery, solar, and grid state."""

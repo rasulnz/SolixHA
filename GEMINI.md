@@ -18,8 +18,8 @@
 - `chart_history.py` / `backfill.py`: Pure-Python 7-day chart history, daily totals/avg prices, gap detection, Recorder bucketing & interpolation.
 - `backfill_runner.py` / `recorder_bridge.py`: Async Recorder backfill orchestration & read-only HA Recorder/Nord Pool/weather queries.
 - `optimization_pipeline.py` / `telemetry.py`: Market input fetching, LP solve prep, 60s sensor sampling & SD-card publish throttling.
-- `coordinator.py` / `storage_manager.py`: `DataUpdateCoordinator` lifecycle, timers, runtime toggles; 3h deferred `.storage/` saves, reinstall recovery, backup/restore.
-- `dashboard.py` / `dashboard_charts.py`: Auto-registered 2-tab `/solix-optimizer` Lovelace dashboard & ApexCharts 24h card builders.
+- `coordinator.py` / `chart_view.py` / `storage_manager.py`: `DataUpdateCoordinator` lifecycle, timers, runtime toggles; chart-day schedule/totals/past-day flags/15-min bucket accounting; 3h deferred `.storage/` saves & backup/restore.
+- `dashboard.py` / `dashboard_plan.py` / `dashboard_savings.py` / `dashboard_charts.py`: Lovelace sidebar registration & tab registry; Battery Plan tab cards; Euro Savings tab cards; ApexCharts 24h & Mode Timeline builders.
 - `config_flow.py` / `config_schemas.py` / `config_factory.py`: 3-step setup wizard, 7-item Configure menu, Voluptuous schemas & dataclass factories.
 - `sensor.py`, `switch.py`, `number.py`, `select.py`, `__init__.py`, `backup.py`, `status_presenter.py`, `models.py`, `const.py`, `diagnostics.py`: HA entities, services, backup, status notes, dataclasses & constants.
 
