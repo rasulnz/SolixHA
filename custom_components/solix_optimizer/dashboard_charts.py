@@ -286,11 +286,7 @@ def build_apex_chart_pair(
             },
             {
                 "entity": action_ent,
-                "name": (
-                    "Current / Planned SoC (%)"
-                    if is_today
-                    else ("Battery SoC (%)" if is_past else "Planned SoC (%)")
-                ),
+                "name": "Planned SoC (%)" if day_offset > 0 else "Battery SoC (%)",
                 "unit": "%",
                 "type": "line",
                 "curve": "straight",

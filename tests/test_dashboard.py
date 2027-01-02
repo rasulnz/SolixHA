@@ -469,7 +469,7 @@ def test_dashboard_mobile_chart_readability_defaults() -> None:
     assert "s.charge_w" in series_by_name["Battery Charge"]["data_generator"]
     assert series_by_name["Grid Export (Sell)"]["color"] == "#e67e22"
     assert "s.grid_export_w" in series_by_name["Grid Export (Sell)"]["data_generator"]
-    assert series_by_name["Current / Planned SoC (%)"]["color"] == "#e0e0e0"
+    assert series_by_name["Battery SoC (%)"]["color"] == "#e0e0e0"
 
 
 def test_dashboard_config_missing_tomorrow_prices() -> None:
