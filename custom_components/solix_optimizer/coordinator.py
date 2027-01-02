@@ -80,7 +80,7 @@ from .recorder_bridge import (
     async_fetch_recorder_backfill_data,
     async_fetch_recorder_gap_data,
 )
-from .savings import SavingsTracker
+from .savings import SavingsTracker, compute_mark_to_market_shadow_savings
 from .status_presenter import build_status_note as format_status_note
 
 _LOGGER = logging.getLogger(__name__)
@@ -690,7 +690,17 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
             curr = result.current_slot
             self._last_slot_buy_price = curr.buy_price
             self._last_slot_sell_price = curr.sell_price
-            self._last_slot_planned_savings = curr.baseline_cost_eur - curr.slot_cost_eur
+            slot_dt_h = max(0.0, (curr.end - curr.start).total_seconds() / 3600.0) or 0.25
+            self._last_slot_planned_savings = compute_mark_to_market_shadow_savings(
+                baseline_cost_eur=curr.baseline_cost_eur,
+                slot_cost_eur=curr.slot_cost_eur,
+                charge_w=curr.charge_w,
+                discharge_w=curr.discharge_w,
+                duration_hours=slot_dt_h,
+                round_trip_efficiency=self.battery.round_trip_efficiency,
+                terminal_price_eur_kwh=result.terminal_price_eur_kwh,
+                degradation_cost_eur_kwh=self.battery.degradation_cost_eur_kwh,
+            )
 
             async def _call_svc(domain: str, service: str, data: dict[str, Any]) -> None:
                 # blocking=True ensures strict sequential execution:

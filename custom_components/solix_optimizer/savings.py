@@ -3,9 +3,43 @@
 from __future__ import annotations
 
 import calendar
+import math
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
+
+
+def compute_mark_to_market_shadow_savings(
+    *,
+    baseline_cost_eur: float,
+    slot_cost_eur: float,
+    charge_w: float,
+    discharge_w: float,
+    duration_hours: float,
+    round_trip_efficiency: float,
+    terminal_price_eur_kwh: float,
+    degradation_cost_eur_kwh: float,
+) -> float:
+    """Compute mark-to-market standalone P&L (€) for a single shadow-planned slot.
+
+    Values the planned DC stored-energy change ``delta_e_dc_kwh`` at the LP's reference
+    stored-energy value ``max(0, terminal_price - degradation) * eta_d``.
+    Prevents start/end-of-day SoC drawdowns (e.g. 50% -> 30%) and third-party overnight
+    charging from inflating daily Shadow € savings, while cancelling out identically to
+    €0.00 across any full charge + discharge cycle (even under cold derating).
+    """
+    cashflow_savings = float(baseline_cost_eur) - float(slot_cost_eur)
+    dt_h = max(0.0, float(duration_hours))
+    rte = max(0.01, min(1.0, float(round_trip_efficiency)))
+    eta = math.sqrt(rte)
+    delta_e_dc_kwh = (
+        max(0.0, float(charge_w)) * eta - max(0.0, float(discharge_w)) / eta
+    ) * dt_h / 1000.0
+    ref_val_eur_kwh = (
+        max(0.0, float(terminal_price_eur_kwh) - max(0.0, float(degradation_cost_eur_kwh)))
+        * eta
+    )
+    return cashflow_savings + delta_e_dc_kwh * ref_val_eur_kwh
 
 
 @dataclass(slots=True)

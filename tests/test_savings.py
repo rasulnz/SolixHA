@@ -434,3 +434,63 @@ def test_savings_format_browse_markdown_negative_shadow_and_archived_month() -> 
     assert "Daily breakdown archived (> 400 days)" in md_arch
     assert "No recorded savings history" not in md_arch
 
+
+def test_mark_to_market_shadow_savings_prevents_soc_drawdown_inflation_and_cancels_on_full_cycle() -> None:
+    """Shadow P&L deducts stored energy drawn down (e.g. 50%->30%) and cancels to €0 over a full cycle."""
+    import math
+
+    from custom_components.solix_optimizer.savings import compute_mark_to_market_shadow_savings
+
+    rte = 0.85
+    eta = math.sqrt(rte)
+    deg = 0.025
+    term_price = 0.24  # reference mid-day value
+
+    # 1. Pure drawdown (e.g. day starts at 50% and discharges 1.0 kWh AC at €0.33/kWh peak):
+    #    Raw cashflow = +€0.33 - €0.025 wear = +€0.305, which would falsely treat yesterday's
+    #    stored energy as free. Mark-to-market deducts (1.0/eta) * (0.24 - 0.025) * eta = €0.215,
+    #    leaving ONLY the true spread (+€0.090).
+    drawdown_pnl = compute_mark_to_market_shadow_savings(
+        baseline_cost_eur=0.33,
+        slot_cost_eur=0.025,
+        charge_w=0.0,
+        discharge_w=4000.0,
+        duration_hours=0.25,
+        round_trip_efficiency=rte,
+        terminal_price_eur_kwh=term_price,
+        degradation_cost_eur_kwh=deg,
+    )
+    assert drawdown_pnl == pytest.approx(0.09, abs=1e-4)
+
+    # 2. Full cycle: charge enough AC energy (+1.0 kWh DC stored) at €0.18/kWh,
+    #    then discharge that exact 1.0 kWh DC (-1.0 kWh DC -> eta kWh AC) at €0.33/kWh.
+    #    Mark-to-market inventory adjustments must cancel to €0.00, leaving exact cashflow profit.
+    ch_ac_kwh = 1.0 / eta
+    dis_ac_kwh = 1.0 * eta
+    ch_slot_cost = ch_ac_kwh * (0.18 + deg)
+    dis_baseline_cost = dis_ac_kwh * 0.33
+    dis_slot_cost = dis_ac_kwh * deg
+
+    ch_pnl = compute_mark_to_market_shadow_savings(
+        baseline_cost_eur=0.0,
+        slot_cost_eur=ch_slot_cost,
+        charge_w=ch_ac_kwh * 4000.0,
+        discharge_w=0.0,
+        duration_hours=0.25,
+        round_trip_efficiency=rte,
+        terminal_price_eur_kwh=term_price,
+        degradation_cost_eur_kwh=deg,
+    )
+    dis_pnl = compute_mark_to_market_shadow_savings(
+        baseline_cost_eur=dis_baseline_cost,
+        slot_cost_eur=dis_slot_cost,
+        charge_w=0.0,
+        discharge_w=dis_ac_kwh * 4000.0,
+        duration_hours=0.25,
+        round_trip_efficiency=rte,
+        terminal_price_eur_kwh=term_price,
+        degradation_cost_eur_kwh=deg,
+    )
+    exact_cashflow_cycle_profit = (0.0 - ch_slot_cost) + (dis_baseline_cost - dis_slot_cost)
+    assert (ch_pnl + dis_pnl) == pytest.approx(exact_cashflow_cycle_profit, abs=1e-6)
+

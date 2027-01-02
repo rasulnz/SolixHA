@@ -169,8 +169,12 @@ def build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
     chart_day_ent = ctx.entity("chart_day", DEFAULT_CHART_DAY_ENTITY)
     axis_limit = ctx.axis_limit
 
+    quick_toggles = build_quick_toggles_card(ctx)
     if not ctx.use_apexcharts:
-        return [
+        fallback_cards: list[dict[str, Any]] = []
+        if quick_toggles is not None:
+            fallback_cards.append(quick_toggles)
+        fallback_cards.append(
             {
                 "type": "markdown",
                 "title": "Today & Tomorrow 4-State Plan (Install ApexCharts via HACS for interactive graph)",
@@ -188,7 +192,8 @@ def build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
                     "{% endfor %}"
                 ),
             }
-        ]
+        )
+        return fallback_cards
 
     totals_card = build_daily_totals_card(action_ent, chart_day_ent)
     if not ctx.has_tomorrow_prices:
@@ -207,7 +212,9 @@ def build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
     flag_bar = build_retroactive_flag_bar(ctx)
     for label, offset in _DAY_SPECS:
         day_cards: list[dict[str, Any]] = []
-        if offset < 0 and flag_bar is not None:
+        if offset == 0 and quick_toggles is not None:
+            day_cards.append(quick_toggles)
+        elif offset < 0 and flag_bar is not None:
             day_cards.append(flag_bar)
         pair = build_apex_chart_pair(
             action_ent,
@@ -220,10 +227,10 @@ def build_plan_chart_cards(ctx: DashboardContext) -> list[dict[str, Any]]:
             day_cards.extend(
                 [
                     pair[0],
+                    pair[1],
                     build_battery_mode_timeline(
                         action_ent, offset, has_tomorrow_prices=ctx.has_tomorrow_prices
                     ),
-                    pair[1],
                 ]
             )
         if offset == 1 and not ctx.has_tomorrow_prices:
@@ -292,19 +299,8 @@ def build_quick_toggles_card(ctx: DashboardContext) -> dict[str, Any] | None:
     )
 
     return {
-        "type": "vertical-stack",
-        "grid_options": {"columns": "full"},
-        "cards": [
-            {
-                "type": "markdown",
-                "title": "Quick Toggles (Today)",
-                "content": "Select one active override for today (mutually exclusive) or re-optimize immediately.",
-            },
-            {
-                "type": "horizontal-stack",
-                "cards": row_buttons,
-            },
-        ],
+        "type": "horizontal-stack",
+        "cards": row_buttons,
     }
 
 
@@ -322,10 +318,6 @@ def build_battery_plan_sections(ctx: DashboardContext) -> list[dict[str, Any]]:
             "cards": primary_cards,
         }
     ]
-
-    quick_toggles = build_quick_toggles_card(ctx)
-    if quick_toggles is not None:
-        section_cards.append(quick_toggles)
 
     return [
         {
