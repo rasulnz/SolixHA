@@ -463,7 +463,8 @@ def test_dashboard_mobile_chart_readability_defaults() -> None:
     assert grid_import["opacity"] == 0.22
     assert grid_import["stroke_width"] == 1.2
 
-    assert series_by_name["Solar Charge (PV)"]["color"] == "#f1c40f"
+    assert series_by_name["Solar (PV)"]["color"] == "#f1c40f"
+    assert "s.solar_w" in series_by_name["Solar (PV)"]["data_generator"]
     assert series_by_name["Grid Charge"]["color"] == "#2ecc71"
     assert series_by_name["Grid Export (Sell)"]["color"] == "#e67e22"
     assert series_by_name["Planned SoC (%)"]["color"] == "#e0e0e0"

@@ -136,7 +136,7 @@ def build_retroactive_flag_bar(ctx: DashboardContext) -> dict[str, Any] | None:
 def build_daily_totals_card(action_ent: str, chart_day_ent: str) -> dict[str, Any]:
     """Build compact Daily Totals (so far) & Projected Daily Totals summary card."""
     fmt_row = (
-        "🟡 Solar Charge **{{ '%.2f'|format(r.get('solar_charge_kwh', 0)) }} kWh** · "
+        "🟡 Solar **{{ '%.2f'|format(r.get('solar_kwh', r.get('solar_charge_kwh', 0))) }} kWh** · "
         "🟢 Grid Charge **{{ '%.2f'|format(r.get('grid_charge_kwh', 0)) }} kWh** · "
         "🔵 Self-Consumption **{{ '%.2f'|format(r.get('self_consumption_kwh', 0)) }} kWh** · "
         "🟠 Grid Export **{{ '%.2f'|format(r.get('export_kwh', 0)) }} kWh** · "

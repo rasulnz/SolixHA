@@ -49,6 +49,7 @@ def build_chart_history_slot(
     slot_dict: dict[str, Any] = {
         "start": slot_start_iso,
         "action": action,
+        "solar_w": round(max(0.0, breakdown.pv_w)),
         "solar_charge_w": round(solar_ch),
         "grid_charge_w": round(grid_ch),
         "self_consumption_w": round(-batt_to_home) if batt_to_home > 0 else 0,
@@ -74,6 +75,7 @@ def build_missing_chart_history_slot(
     return {
         "start": slot_start_iso,
         "action": "missing",
+        "solar_w": None,
         "solar_charge_w": None,
         "grid_charge_w": None,
         "self_consumption_w": None,
@@ -573,6 +575,7 @@ def compute_chart_day_totals(
     When `before_dt` is provided, only slots starting strictly before `before_dt`
     are included (used to compute Today's actual recorded totals so far).
     """
+    solar_kwh = 0.0
     solar_ch_kwh = 0.0
     grid_ch_kwh = 0.0
     self_cons_kwh = 0.0
@@ -604,6 +607,10 @@ def compute_chart_day_totals(
             except ValueError:
                 pass
 
+        raw_solar = item.get("solar_w")
+        if raw_solar is None:
+            raw_solar = item.get("solar_charge_w")
+        solar_kwh += max(0.0, float(raw_solar or 0.0)) * dt_h / 1000.0
         solar_ch_kwh += max(0.0, float(item.get("solar_charge_w") or 0.0)) * dt_h / 1000.0
         grid_ch_kwh += max(0.0, float(item.get("grid_charge_w") or 0.0)) * dt_h / 1000.0
         self_cons_kwh += abs(float(item.get("self_consumption_w") or 0.0)) * dt_h / 1000.0
@@ -611,6 +618,7 @@ def compute_chart_day_totals(
         grid_imp_kwh += max(0.0, float(item.get("grid_import_w") or 0.0)) * dt_h / 1000.0
 
     return {
+        "solar_kwh": round(solar_kwh, 2),
         "solar_charge_kwh": round(solar_ch_kwh, 2),
         "grid_charge_kwh": round(grid_ch_kwh, 2),
         "self_consumption_kwh": round(self_cons_kwh, 2),

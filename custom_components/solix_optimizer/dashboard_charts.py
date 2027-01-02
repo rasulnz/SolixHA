@@ -204,7 +204,7 @@ def build_apex_chart_pair(
         "series": [
             {
                 "entity": action_ent,
-                "name": "Solar Charge (PV)",
+                "name": "Solar (PV)",
                 "unit": " W",
                 "type": "area",
                 "curve": "stepline",
@@ -215,7 +215,7 @@ def build_apex_chart_pair(
                 "show": dict(battery_series_show),
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
-                    ".map(s => [new Date(s.start).getTime(), s.solar_charge_w ?? null]);"
+                    ".map(s => [new Date(s.start).getTime(), s.solar_w ?? s.solar_charge_w ?? null]);"
                 ),
             },
             {
