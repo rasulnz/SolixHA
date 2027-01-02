@@ -826,10 +826,30 @@ def interpolate_short_chart_history_gaps(
             alpha = step / float(gap_slots + 1)
             soc_r = round(max(0.0, min(100.0, prev_soc + (next_soc - prev_soc) * alpha)), 1)
 
+            solar_w = round(
+                max(
+                    0.0,
+                    _lerp(
+                        slot_a.get("solar_w", slot_a.get("solar_charge_w")),
+                        slot_b.get("solar_w", slot_b.get("solar_charge_w")),
+                        alpha,
+                    ),
+                )
+            )
             solar_ch = round(max(0.0, _lerp(slot_a.get("solar_charge_w"), slot_b.get("solar_charge_w"), alpha)))
             grid_ch = round(max(0.0, _lerp(slot_a.get("grid_charge_w"), slot_b.get("grid_charge_w"), alpha)))
             self_cons = round(min(0.0, _lerp(slot_a.get("self_consumption_w"), slot_b.get("self_consumption_w"), alpha)))
             export_w = round(min(0.0, _lerp(slot_a.get("export_w"), slot_b.get("export_w"), alpha)))
+            grid_exp = round(
+                min(
+                    0.0,
+                    _lerp(
+                        slot_a.get("grid_export_w", slot_a.get("export_w")),
+                        slot_b.get("grid_export_w", slot_b.get("export_w")),
+                        alpha,
+                    ),
+                )
+            )
             grid_imp = round(max(0.0, _lerp(slot_a.get("grid_import_w"), slot_b.get("grid_import_w"), alpha)))
 
             total_ch = solar_ch + grid_ch
@@ -872,10 +892,13 @@ def interpolate_short_chart_history_gaps(
             candidate: dict[str, Any] = {
                 "start": key,
                 "action": action,
+                "solar_w": solar_w,
+                "charge_w": solar_ch + grid_ch,
                 "solar_charge_w": solar_ch,
                 "grid_charge_w": grid_ch,
                 "self_consumption_w": self_cons,
                 "export_w": export_w,
+                "grid_export_w": min(grid_exp, export_w),
                 "grid_import_w": grid_imp,
                 "target_w": target_w,
                 "soc_start_pct": soc_r,
