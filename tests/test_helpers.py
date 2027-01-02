@@ -171,6 +171,31 @@ def test_chart_history_navigation_and_exclusive_flags() -> None:
     assert totals_full_pv["export_kwh"] == 0.21
 
 
+def test_read_live_soc_pct_holds_fallback_during_unavailable_outage() -> None:
+    """When cloud SoC sensors go unavailable, fallback holds last known SoC instead of 50%."""
+    from types import SimpleNamespace
+
+    from custom_components.solix_optimizer.const import CONF_BATTERY_SOC_ENTITIES
+    from custom_components.solix_optimizer.telemetry import (
+        read_current_soc_pct,
+        read_live_soc_pct,
+    )
+
+    states: dict[str, object] = {"sensor.batt_soc": SimpleNamespace(state="68.5")}
+    hass = SimpleNamespace(states=SimpleNamespace(get=lambda eid: states.get(eid)))
+    cfg = {CONF_BATTERY_SOC_ENTITIES: ["sensor.batt_soc"]}
+
+    live = read_live_soc_pct(hass, cfg)
+    assert live == 68.5
+
+    # Cloud/internet outage: sensor drops to unavailable
+    states["sensor.batt_soc"] = SimpleNamespace(state="unavailable")
+    assert read_live_soc_pct(hass, cfg) is None
+    assert read_current_soc_pct(hass, cfg, fallback_soc_pct=live) == 68.5
+    # Cold boot with no prior reading still falls back safely to 50.0%
+    assert read_current_soc_pct(hass, cfg) == 50.0
+
+
 def test_status_presenter_formats_actions_and_cold_derating_badge() -> None:
     """Status presenter formats charging, cold derating, and active override badges."""
     now = datetime(2026, 12, 27, 3, 0, tzinfo=UTC)

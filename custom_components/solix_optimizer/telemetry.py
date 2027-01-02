@@ -98,11 +98,11 @@ def read_battery_temperature_c(
     return val
 
 
-def read_current_soc_pct(
+def read_live_soc_pct(
     hass: HomeAssistant,
     cfg: Mapping[str, Any],
-) -> float:
-    """Read average battery SoC (%) across configured SoC entities (defaults to 50%)."""
+) -> float | None:
+    """Read live average battery SoC (%) across configured entities, or None if unavailable."""
     soc_entities = list(cfg.get(CONF_BATTERY_SOC_ENTITIES, []))
     vals: list[float] = []
     for ent_id in soc_entities:
@@ -113,7 +113,18 @@ def read_current_soc_pct(
             vals.append(max(0.0, min(100.0, float(st.state))))
         except (TypeError, ValueError):
             continue
-    return (sum(vals) / len(vals)) if vals else 50.0
+    return (sum(vals) / len(vals)) if vals else None
+
+
+def read_current_soc_pct(
+    hass: HomeAssistant,
+    cfg: Mapping[str, Any],
+    *,
+    fallback_soc_pct: float = 50.0,
+) -> float:
+    """Read average battery SoC (%) across configured SoC entities (or `fallback_soc_pct`)."""
+    live = read_live_soc_pct(hass, cfg)
+    return live if live is not None else float(fallback_soc_pct)
 
 
 def sample_load_breakdown(

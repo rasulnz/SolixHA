@@ -168,6 +168,7 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         self._cached_solar_forecast_w: list[float] = []
         self._cached_raw_solar_forecast_w: list[float] = []
         self._latest_breakdown: LoadBreakdown | None = None
+        self._last_valid_soc_pct: float | None = None
         self._last_published_load_w: float | None = None
         self._last_published_load_at: datetime | None = None
         self._last_solar_trigger_at: datetime | None = None
@@ -477,7 +478,11 @@ class SolixOptimizerCoordinator(DataUpdateCoordinator[OptimizationResult | None]
         return tel.read_battery_temperature_c(self.hass, self._cfg)
 
     def _read_current_soc_pct(self) -> float:
-        return tel.read_current_soc_pct(self.hass, self._cfg)
+        live = tel.read_live_soc_pct(self.hass, self._cfg)
+        if live is not None:
+            self._last_valid_soc_pct = live
+            return live
+        return self._last_valid_soc_pct if self._last_valid_soc_pct is not None else 50.0
 
     def _sample_load_breakdown(self) -> LoadBreakdown | None:
         return tel.sample_load_breakdown(self.hass, self._cfg)
