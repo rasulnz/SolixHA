@@ -48,7 +48,7 @@
         "data_description": {
           "price_buy_entity": "Official Nord Pool NL Current Price (auto-fetches 15-minute prices) or any dynamic provider price sensor.",
           "pv_power_entity": "Live solar inverter output in W/kW so SolixFlow separates solar generation from your home usage. Leave blank if no PV.",
-          "solar_forecast_entity": "Forecast.Solar or Solcast sensor so SolixFlow leaves battery headroom for free sunshine. Leave blank if unused."
+          "solar_forecast_entity": "Forecast.Solar (e.g. 'Estimated power production - now' — auto-fetches today & tomorrow) or Solcast sensor so SolixFlow leaves battery headroom for free sunshine. Leave blank if unused."
         },
         "sections": {
           "tariff_options": {
@@ -214,7 +214,7 @@
         },
         "data_description": {
           "pv_power_entity": "Live solar inverter output in W or kW (leave blank if you have no solar panels).",
-          "solar_forecast_entity": "Forecast.Solar or Solcast sensor for tomorrow's hourly solar prediction.",
+          "solar_forecast_entity": "Forecast.Solar (e.g. 'Estimated power production - now' — auto-fetches today & tomorrow) or Solcast sensor for today and tomorrow's hourly solar prediction.",
           "pv_coupling_mode": "Choose 'ac_coupled' if your roof inverter is separate from the battery; choose 'dc_coupled_in_battery' only if panels plug directly into the battery DC inputs."
         },
         "sections": {
