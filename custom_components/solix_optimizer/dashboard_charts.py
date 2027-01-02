@@ -135,11 +135,11 @@ def build_apex_chart_pair(
     else:
         span_cfg = {"start": "day"}
     now_cfg: dict[str, Any] = {"show": True, "label": "Now"} if is_today else {"show": False}
-    # Keep the exact same top-left clickable legend layout across all days.
-    # On Today, show live current ("before_now") W / % values inline in the legend;
-    # on Tomorrow and Past days, hide legend values so only clean series names appear.
+    # On Today, use `header.show_states: True` with `in_header: "before_now"` so all 6
+    # readouts show exact live Now values (ApexCharts `legend_value` always shows 23:45).
+    # On Tomorrow and Past days, hide header states and show a clean centered 16px legend.
     battery_series_show: dict[str, Any] = (
-        {"in_header": "before_now", "legend_value": True}
+        {"in_header": "before_now", "legend_value": False}
         if is_today
         else {"in_header": False, "legend_value": False}
     )
@@ -151,7 +151,7 @@ def build_apex_chart_pair(
         "header": {
             "show": True,
             "title": f"{title_prefix} Battery {plan_noun}",
-            "show_states": False,
+            "show_states": is_today,
         },
         "graph_span": "24h",
         "span": span_cfg,
@@ -159,7 +159,7 @@ def build_apex_chart_pair(
         "apex_config": {
             "chart": {"height": 300, "stacked": False},
             "legend": {
-                "show": True,
+                "show": not is_today,
                 "position": "top",
                 "horizontalAlign": "center",
                 "fontSize": "16px",

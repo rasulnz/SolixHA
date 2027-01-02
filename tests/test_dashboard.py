@@ -185,11 +185,11 @@ def test_dashboard_config_with_7day_chart_browser() -> None:
         for s in tmr_bat_series
     )
     today_bat_card = day_conds[1]["card"]["cards"][0]
-    assert today_bat_card["header"]["show_states"] is False
-    assert today_bat_card["apex_config"]["legend"]["show"] is True
+    assert today_bat_card["header"]["show_states"] is True
+    assert today_bat_card["apex_config"]["legend"]["show"] is False
     today_bat_series = today_bat_card["series"]
     assert all(
-        s["show"]["in_header"] == "before_now" and s["show"]["legend_value"] is True
+        s["show"]["in_header"] == "before_now" and s["show"]["legend_value"] is False
         for s in today_bat_series
     )
     assert day_conds[1]["conditions"][0]["state"] == "Today"
