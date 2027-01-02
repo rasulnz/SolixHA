@@ -157,7 +157,7 @@ def build_apex_chart_pair(
         "span": span_cfg,
         "now": now_cfg,
         "apex_config": {
-            "chart": {"height": 300, "stacked": False},
+            "chart": {"height": 300 if is_today else 350, "stacked": False},
             "legend": {
                 "show": not is_today,
                 "position": "top",
