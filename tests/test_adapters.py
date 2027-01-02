@@ -278,3 +278,44 @@ def test_stale_primary_solar_forecast_triggers_weather_fallback() -> None:
         pv_azimuth_deg=180.0,
     )
     assert max(fallback) > 500.0
+
+
+def test_forecast_solar_wh_hours_alignment_and_outage_fallback() -> None:
+    """HA Core Forecast.Solar `wh_hours` dict aligns cleanly onto 15-min slots; empty/outage falls back to weather."""
+    from custom_components.solix_optimizer.solar_adapter import align_solar_forecast
+
+    t0 = datetime(2027, 1, 2, 11, 0, tzinfo=UTC)
+    intervals = [
+        (t0 + timedelta(minutes=15 * i), t0 + timedelta(minutes=15 * (i + 1)))
+        for i in range(8)
+    ]
+    wh_hours_attrs = {
+        "wh_hours": {
+            "2027-01-02T11:00:00+00:00": 800,
+            "2027-01-02T12:00:00+00:00": 1200,
+            "2027-01-02T13:00:00+00:00": 900,
+        }
+    }
+    aligned = align_solar_forecast(intervals, wh_hours_attrs)
+    assert aligned is not None
+    assert len(aligned) == 8
+    assert aligned[0] == pytest.approx(850.0, abs=100.0)
+    assert max(aligned) >= 1100.0
+
+    # Outage (empty wh_hours) returns None -> build_solar_forecast falls back to weather.*
+    assert align_solar_forecast(intervals, {"wh_hours": {}}) is None
+    sunny_wx = [
+        {"datetime": (t0 + timedelta(hours=h)).isoformat(), "cloud_coverage": 20}
+        for h in range(3)
+    ]
+    fallback = build_solar_forecast(
+        slot_intervals=intervals,
+        solar_attributes={"wh_hours": {}},
+        weather_forecasts=sunny_wx,
+        latitude=52.09,
+        longitude=5.12,
+        pv_peak_kwp=4.0,
+        pv_tilt_deg=35.0,
+        pv_azimuth_deg=180.0,
+    )
+    assert max(fallback) > 300.0

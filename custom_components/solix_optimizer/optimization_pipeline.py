@@ -42,6 +42,7 @@ from .models import (
 from .optimizer import optimize_schedule
 from .price_adapter import TariffConfig, build_price_slots, is_market_price_non_positive
 from .recorder_bridge import (
+    async_fetch_forecast_solar_attributes,
     async_fetch_official_nordpool_attributes,
     async_get_weather_forecasts,
 )
@@ -139,8 +140,14 @@ async def async_fetch_market_inputs(
         else None
     )
     primary_solar = align_solar_forecast(intervals, solar_attrs)
+    if primary_solar is None and solar_ent:
+        fs_attrs = await async_fetch_forecast_solar_attributes(hass, solar_ent)
+        if fs_attrs:
+            primary_solar = align_solar_forecast(intervals, fs_attrs)
     weather_forecasts = None
-    if primary_solar is None and cfg.get(CONF_WEATHER_FALLBACK_ENTITY):
+    if primary_solar is None and (
+        cfg.get(CONF_WEATHER_FALLBACK_ENTITY) or float(cfg.get(CONF_PV_PEAK_KWP, 0.0)) > 0.0
+    ):
         weather_forecasts = await async_get_weather_forecasts(
             hass, cfg.get(CONF_WEATHER_FALLBACK_ENTITY)
         )

@@ -53,15 +53,19 @@ def _extract_solar_points(attributes: dict[str, Any]) -> list[tuple[datetime, fl
 
     points: list[tuple[datetime, float]] = []
 
-    # 1. Forecast.Solar: attributes["watts"] = {"2026-06-06T12:00:00+02:00": 2450, ...}
-    if isinstance(attributes.get("watts"), dict):
-        for ts_str, val in attributes["watts"].items():
-            dt = _parse_dt(ts_str)
-            if dt is not None and val is not None:
-                try:
-                    points.append((dt, max(0.0, float(val))))
-                except (TypeError, ValueError):
-                    continue
+    # 1. Forecast.Solar: attributes["watts"] or HA Energy platform ["wh_hours"]
+    #    (wh_hours gives Wh per 1-hour bucket == average Watts over that hour)
+    for dict_key in ("watts", "wh_hours"):
+        if isinstance(attributes.get(dict_key), dict):
+            for ts_str, val in attributes[dict_key].items():
+                dt = _parse_dt(ts_str)
+                if dt is not None and val is not None:
+                    try:
+                        points.append((dt, max(0.0, float(val))))
+                    except (TypeError, ValueError):
+                        continue
+            if points:
+                break
 
     # 2. Solcast: detailedForecast or detailedHourly = [{"period_start": ..., "pv_estimate": kW}, ...]
     if not points:

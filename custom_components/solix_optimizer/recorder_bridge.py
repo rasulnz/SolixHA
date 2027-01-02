@@ -90,20 +90,84 @@ async def async_get_weather_forecasts(
     weather_ent: str | None,
 ) -> list[dict[str, Any]] | None:
     """Fetch hourly weather forecasts via HA weather.get_forecasts for solar fallback."""
-    if not weather_ent:
+    target_ent = weather_ent
+    if not target_ent and hasattr(hass, "states") and hasattr(hass.states, "async_all"):
+        # Auto-discover the first available weather.* entity if user left fallback blank
+        for st in hass.states.async_all("weather"):
+            if st.state not in ("unknown", "unavailable"):
+                target_ent = st.entity_id
+                break
+    if not target_ent:
         return None
     try:
         resp = await hass.services.async_call(
             "weather",
             "get_forecasts",
-            {"entity_id": weather_ent, "type": "hourly"},
+            {"entity_id": target_ent, "type": "hourly"},
             blocking=True,
             return_response=True,
         )
-        if isinstance(resp, dict) and weather_ent in resp:
-            return resp[weather_ent].get("forecast")
+        if isinstance(resp, dict) and target_ent in resp:
+            return resp[target_ent].get("forecast")
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("Weather fallback forecast unavailable: %s", err)
+    return None
+
+
+async def async_fetch_forecast_solar_attributes(
+    hass: HomeAssistant,
+    entity_id: str | None,
+) -> dict[str, Any] | None:
+    """Fetch Today+Tomorrow hourly solar forecast from HA Core Forecast.Solar.
+
+    HA's built-in Forecast.Solar integration no longer puts hourly `watts` in sensor
+    attributes. This bridge reads Forecast.Solar's cached Energy platform forecast
+    (`async_get_solar_forecast` -> `wh_hours`, 0 extra HTTP calls) or calls
+    `forecast_solar.get_forecast` if registered, returning `None` cleanly on outages.
+    """
+    if not entity_id:
+        return None
+    try:
+        from homeassistant.helpers import entity_registry as er
+
+        reg_entry = er.async_get(hass).async_get(entity_id)
+    except Exception:  # noqa: BLE001
+        return None
+    if reg_entry is None or reg_entry.platform != "forecast_solar":
+        return None
+
+    # 1. Prefer HA Core's in-RAM Energy solar forecast provider (zero extra API calls)
+    if reg_entry.config_entry_id:
+        try:
+            from homeassistant.components.forecast_solar import energy as fs_energy
+
+            forecast = await fs_energy.async_get_solar_forecast(
+                hass, reg_entry.config_entry_id
+            )
+            if isinstance(forecast, dict) and forecast.get("wh_hours"):
+                return {"wh_hours": forecast["wh_hours"]}
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Forecast.Solar energy forecast unavailable: %s", err)
+
+    # 2. Fallback to `forecast_solar.get_forecast` action if available
+    if (
+        hasattr(hass, "services")
+        and hass.services.has_service("forecast_solar", "get_forecast")
+        and reg_entry.device_id
+    ):
+        try:
+            resp = await hass.services.async_call(
+                "forecast_solar",
+                "get_forecast",
+                {"device_id": reg_entry.device_id},
+                blocking=True,
+                return_response=True,
+            )
+            if isinstance(resp, dict) and resp:
+                return resp
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("forecast_solar.get_forecast action failed: %s", err)
+
     return None
 
 
