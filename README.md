@@ -8,15 +8,10 @@ A hardware-agnostic **Home Assistant Custom Integration** (installable via **Hom
 
 ## Screenshots
 
-### Battery Plan & 15-Minute Dynamic Electricity Prices
-*Auto-registered sidebar dashboard showing live status, cold-weather derating, 7-day chart navigation, daily kWh totals, 4-state battery schedule + SoC curve, and 15-minute Buy vs. Sell prices.*
+### Battery Plan, Dynamic Electricity Prices & Battery Mode Timeline
+*Auto-registered sidebar dashboard showing live Current Status, 7-day chart navigation, split **Daily Totals** & **Projected Daily Totals**, compact single-row **Quick Toggles**, full **Solar (PV) / Battery Charge / Self-Consumption / Grid Export / Grid Consumption / Battery SoC (%)** chart, 15-minute Buy vs. Sell prices, and pixel-aligned **Battery Mode Timeline**.*
 
-![SolixFlow Battery Plan & Dynamic Electricity Prices](docs/images/dashboard-planner.jpg)
-
-### Quick Toggles
-*Single-row mutually exclusive overrides (**No Cooking**, **Away Today**, **Home All Day**, **Vacation Mode**) plus instant **Re-Optimize**.*
-
-![SolixFlow Quick Toggles](docs/images/dashboard-quick-toggles.png)
+![SolixFlow Battery Plan, Dynamic Electricity Prices & Battery Mode Timeline](docs/images/dashboard-planner.png)
 
 ## Highlights
 
@@ -27,8 +22,8 @@ A hardware-agnostic **Home Assistant Custom Integration** (installable via **Hom
 - **Hierarchical 7-Day-of-Week Habit Forecaster**: Learns individual 15-minute load curves for **Monday through Sunday** (7 × 96 slots) from your P1 meter while subtracting live & historical battery AC charge/discharge power and AC-coupled PV. Configurable rolling window (default **4 weeks / 28 days**).
 - **Event & Vacation Toggles**: Built-in **No Cooking Tonight (Takeout / Uber Eats / Thuisbezorgd)** and **Away / Low Usage Today** switches auto-reset at midnight, **Home All Day (High Load)** boosts daytime (`08:00–22:00`) forecasted demand for heavy baking/laundry days (auto-resetting at midnight, or tomorrow midnight when toggled at/after `18:00` so cheap overnight charging buffers extra energy), and **Vacation Mode (Profit Arbitrage)** stays ON until manually cancelled (survives reboots), expects a low flat baseload across today & tomorrow, skips pointless low-wattage trickle discharges (< 300 W), collects solar/cheap power, and exports at profitable peaks — all mutually exclusive and pausing habit learning so your 7-day baseline stays clean.
 - **Anti-Chatter Relay Protection & Planner-Only Cold Derating**: Bellman-guided anti-chatter smoothing eliminates unprofitable 15-minute mode blips (default `< €0.03`) while preserving high-value spikes. Optional outdoor LFP cold-weather derating applies strictly to the LP planner for realistic timing/capacity estimates while letting your battery's own hardware BMS ramp live power smoothly as cells warm up.
-- **Multi-Period Euro Savings Tracker & Browser**: Persisted realized savings for **Today, This Week, This Month, This Year, and Lifetime Total (€)** plus Shadow Mode simulated savings, interactive **Month / Year / Years** browser, 400-day daily retention, and automatic permanent `"YYYY-MM"` monthly rollups.
-- **7-Day Persisted Chart History, Recorder Backfill & Retroactive Past-Day Flagging**: Browse **Tomorrow**, **Today**, **Yesterday**, and up to **7 days ago** directly in the sidebar dashboard, complete with a **Daily Totals (kWh)** summary strip above the chart. Combines SolixFlow's persisted 15-minute telemetry with automatic read-only Home Assistant Recorder backfill (Long-Term Statistics with automatic state-history fallback for P1, battery power/SoC, PV, and price sensors). Forgot to flip a toggle? Retroactively mark any of the past 7 days as **Away**, **No Cooking**, or **Home All Day** right above that day's chart to exclude outlier days from your 7-day habit baseline. Dates with no SolixFlow or Recorder history are omitted from `Chart Day` and clamped by navigation buttons.
+- **Multi-Period Euro Savings Tracker & Mark-to-Market Shadow P&L**: Persisted realized savings for **Today, This Week, This Month, This Year, and Lifetime Total (€)** plus **Mark-to-Market Shadow P&L** (values planned DC stored-energy changes at the LP's reference stored-energy value so start/end-of-day SoC drawdowns and third-party overnight charging never inflate daily `Shadow €` numbers, while cancelling out identically over a full cycle). Includes an interactive **Month / Year / Years** browser, 400-day daily retention, and automatic permanent `"YYYY-MM"` monthly rollups.
+- **7-Day Persisted Chart History, Split Daily Totals & Battery Mode Timeline**: Browse **Tomorrow**, **Today**, **Yesterday**, and up to **7 days ago** directly in the sidebar dashboard, with split **Daily Totals** (actual so far) & **Projected Daily Totals** (full 24h) covering total **Solar (PV)**, **Battery Charge** (solar + grid), **Self-Consumption**, **Grid Export** (solar surplus + battery export), and **Grid Consumption**, plus a pixel-aligned **Battery Mode Timeline** (sensor-derived past modes + planned future modes). Combines SolixFlow's persisted 15-minute telemetry with automatic read-only Home Assistant Recorder backfill and bounded short-outage interpolation (up to 60 min). Forgot to flip a toggle? Retroactively mark any of the past 7 days as **Away**, **No Cooking**, or **Home All Day** right above that day's chart to exclude outlier days from your 7-day habit baseline.
 - **Raspberry Pi SD-Card Wear Protection**: Uses `_unrecorded_attributes` across all large arrays, transient per-tick fields, and breakdown dicts so HA Recorder never writes them to SQLite; single-shot 3-hour deferred `.storage/` flushes + dirty-only shutdown flushes; RAM-only telemetry & UI navigation.
 - **One-Click Backup & UI Restore**: Download your 7-day habit profiles + euro savings history via HA Diagnostics or `solix_optimizer.export_backup`, and restore directly in the Home Assistant UI (**Settings → Devices & Services → SolixFlow → Configure → Restore Backup**) or via `solix_optimizer.restore_backup`.
 
@@ -95,7 +90,7 @@ SolixFlow has **zero external pip dependencies** (`"requirements": []`) and only
 ## Built-In Sidebar Dashboard
 
 SolixFlow **automatically registers a dedicated 2-tab `SolixFlow` dashboard in your Home Assistant sidebar** (`/solix-optimizer`) built on a modular native Lovelace tabs architecture (`DASHBOARD_TABS`) — no manual YAML setup required:
-- **Battery Plan** (`/solix-optimizer/plan`): Auto-resolves your exact entity IDs, auto-scales the power axis, shows the **Daily Totals (kWh)** bar, **Battery Plan / History**, and **15-Minute Dynamic Electricity Prices** charts with a **7-Day Chart Day Browser** (including retroactive outlier exclusion toggles for past days), plus a compact single-row **Quick Toggles** bar.
+- **Battery Plan** (`/solix-optimizer/plan`): Auto-resolves your exact entity IDs, auto-scales the power axis, shows live **Current Status**, **7-Day Chart Day Browser**, split **Daily Totals / Projected Daily Totals (kWh)**, compact single-row **Quick Toggles** right above **Today's Battery Plan**, **15-Minute Dynamic Electricity Prices**, and the pixel-aligned **Battery Mode Timeline** (plus retroactive outlier exclusion toggles on past days).
 - **Euro Savings** (`/solix-optimizer/savings`): Dedicated interactive **Euro Savings Browser** (`Month / Year / Years` with single-row `Previous / Current / Next` navigation and permanent monthly rollups).
 - Install **[ApexCharts Card](https://github.com/RomRider/apexcharts-card)** via Home Assistant Marketplace / Frontend for the interactive charts (falls back cleanly to a built-in Markdown schedule table until installed).
 

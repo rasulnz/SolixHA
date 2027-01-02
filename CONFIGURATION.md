@@ -141,6 +141,12 @@ If you don't have Forecast.Solar / Solcast — **or if Forecast.Solar goes offli
 
 Keep **Shadow / Dry-Run Mode** `ON` until you have verified your charts and pricing. When ready for automated control, map your battery's entities here and turn Shadow Mode `OFF`.
 
+### How Shadow Mode Savings (`Shadow €`) Are Calculated
+- In **Shadow Mode**, SolixFlow simulates what it *would* have earned on each 15-minute slot using **Mark-to-Market standalone daily P&L**:
+  $$\text{Shadow Slot P\&L} = (\text{baseline\_cost} - \text{slot\_cost}) + \Delta E_{\text{dc}} \times \max(0, P_{\text{term}} - c_{\text{deg}}) \times \eta_d$$
+- Valuing the planned DC stored-energy change ($\Delta E_{\text{dc}}$) at the LP's reference energy value prevents start/end-of-day SoC drawdowns (e.g. starting at 50% and ending at 30%) or third-party overnight battery charging from artificially inflating `Shadow €`, while cancelling out to `€0.00` across any complete charge + discharge cycle.
+- Meanwhile, **`Net €`** always measures your **actual realized P1 + battery cash-flow savings** (net of battery wear), and past intervals on the **Battery Mode Timeline** always reflect what your battery **actually did** according to your live sensors.
+
 ### Built-in Live Control Safety
 - Enforces **5-minute mode-switch cooldown** and **50 W deadband** to prevent cloud API spam.
 - Dispatches in strict hardware-safe order: **1) Operating Mode → 2) Grid Flow → 3) Power Control (W) → 4) Reserve SoC (%)**.
