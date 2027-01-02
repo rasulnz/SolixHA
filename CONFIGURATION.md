@@ -51,7 +51,7 @@ Turns your electricity price sensor into exact all-in **Buy** and **Sell / Feed-
 
 | Field | Default (NL 2027) | What it is & How to set it |
 | :--- | :---: | :--- |
-| **Electricity Price Sensor** | *(Required)* | Select Home Assistant's built-in **Nord Pool** current price sensor (SolixFlow automatically fetches 15-minute Today & Tomorrow prices!) or any dynamic energy provider sensor (Tibber, ENTSO-E, EnergyZero/ANWB, Zonneplan). |
+| **Electricity Price Sensor** | *(Required)* | **Recommended:** Home Assistant's built-in **Nord Pool** integration (`sensor.nord_pool_*_current_price`) — SolixFlow detects Nord Pool automatically and calls its native `get_price_indices_for_date` / `get_prices_for_date` actions to fetch full **15-minute Today & Tomorrow prices**. Also works with any dynamic provider sensor (Tibber, ENTSO-E, EnergyZero/ANWB, Zonneplan). |
 | **Pricing Calculation Mode** | `spot_formula` | **`spot_formula`**: Use for raw wholesale Nord Pool sensors — SolixFlow adds Energy Tax (EB), provider fees, and VAT automatically.<br>**`buy_all_in_derived_sell`**: Use if your buy sensor is already all-in (incl. EB, fees, VAT) and you want SolixFlow to derive the sell price.<br>**`separate_buy_sell`**: Use if your provider gives both a Buy sensor and a dedicated Sell sensor (configure below). |
 | **VAT / BTW Rate** | `0.21` | Decimal tax rate (`0.21` = 21% Dutch BTW). |
 | **Energy Tax (EB) ex VAT (€/kWh)** | `0.08802` | Statutory government electricity tax excluding VAT. |
@@ -76,8 +76,8 @@ Leave all solar fields blank if you do not have solar panels.
 
 | Field | Default | What it is & How to set it |
 | :--- | :---: | :--- |
-| **Live Solar (PV) Power Sensor** | *(Optional)* | Live solar inverter output (`W` or `kW`). Ensures SolixFlow doesn't confuse sunny afternoons with lower household usage. |
-| **Solar Forecast Sensor** | *(Optional)* | Home Assistant **Forecast.Solar** or **Solcast** sensor so SolixFlow leaves battery headroom overnight for free daytime sunshine. |
+| **Live Solar (PV) Power Sensor** | *(Optional)* | Live solar inverter output (`W` or `kW`, e.g. SolarEdge, Enphase, Growatt, HomeWizard kWh meter, or [SolarEdge Lite](https://github.com/rasulnz/SolarEdgeLiteHa)). Ensures SolixFlow separates behind-the-meter solar from true household demand and enables live solar nowcasting. |
+| **Solar Forecast Sensor** | *(Optional)* | **Recommended:** Home Assistant's built-in **Forecast.Solar** integration — pick any single sensor (e.g. `Estimated power production - now`) and SolixFlow automatically pulls the full **Today & Tomorrow hourly curve** via Forecast.Solar's cached Energy platform (0 extra API calls) or `forecast_solar.get_forecast`. Also supports **Solcast** (`detailedHourly`). If Forecast.Solar has an outage, SolixFlow automatically falls back to **Weather-Based Solar Fallback** below. |
 | **Solar / Battery Coupling Topology** | `ac_coupled` | **`ac_coupled`**: Roof inverter is on a separate AC circuit (most common).<br>**`dc_coupled_in_battery`**: Solar panels plug directly into the battery's DC inputs (prevents double-counting solar in the P1 balance). |
 
 ### Collapsed: Weather-Based Solar Fallback (Optional)

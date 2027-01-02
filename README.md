@@ -52,11 +52,18 @@ docker compose -f dev/docker-compose.yml up
 
 ## Installation in Home Assistant (Raspberry Pi / HA OS)
 
-### Prerequisites
-- Home Assistant `2024.6.0` or newer.
-- Existing HA entities for your **P1 Meter**, **Home Battery integration** (SoC, AC charge/discharge power, optional mode/power controls), and **Nord Pool** (built into HA Core — auto-fetches 15-minute prices!) or another dynamic Energy Provider tariff integration.
-- *(Optional, recommended)* **Forecast.Solar** (built into HA Core — no inverter Modbus needed) or **Solcast**, or any HA `weather.*` entity as fallback.
-- *(Optional, for the Today/Tomorrow 4-state graph)* **ApexCharts Card** installed via Home Assistant Marketplace / Frontend.
+### Prerequisites & Recommended Home Assistant Integrations
+SolixFlow has **zero external pip dependencies** (`"requirements": []`) and only requires HA Core's `recorder`. To feed it live market, solar, and meter data, install/configure:
+- **Home Assistant `2024.6.0` or newer**
+- **P1 Smart Meter & Home Battery entities** (SoC, AC charge/discharge power, optional mode/power controls)
+- **Dynamic Electricity Prices (Required):**
+  - **Recommended:** Home Assistant's built-in **Nord Pool** integration (*Settings → Devices & Services → Add Integration → Nord Pool*). Selecting its current price sensor lets SolixFlow automatically fetch **15-minute Today & Tomorrow prices** via Nord Pool's native `get_price_indices_for_date` / `get_prices_for_date` actions.
+  - *Alternatives:* ENTSO-E, EnergyZero/ANWB, Tibber, Zonneplan, or any dynamic price sensor.
+- **Solar Forecast & Live PV (Optional, recommended if you have solar panels):**
+  - **Recommended:** Home Assistant's built-in **Forecast.Solar** integration — select any single Forecast.Solar sensor (e.g. `Estimated power production - now`) and SolixFlow automatically pulls the full **Today & Tomorrow hourly curve** via Forecast.Solar's cached Energy platform (`async_get_solar_forecast`, 0 extra API calls) or `forecast_solar.get_forecast`.
+  - **Automatic Outage Fallback:** Configure **Weather-Based Solar Fallback** (`weather.*` hourly forecast + your array's `kWp`, tilt, azimuth) so SolixFlow automatically keeps generating Today & Tomorrow solar curves even if Forecast.Solar has an outage.
+  - *Alternatives:* **Solcast** (`detailedHourly` attribute) and any live PV inverter sensor (e.g. SolarEdge, Enphase, Growatt, Shelly EM, HomeWizard kWh meter, or [SolarEdge Lite](https://github.com/rasulnz/SolarEdgeLiteHa)).
+- **Dashboard Charts (Optional, recommended):** **ApexCharts Card** installed via Home Assistant Marketplace / Frontend for the interactive 24h charts & Battery Mode Timeline.
 
 ### Option A: Install via Home Assistant Marketplace (Recommended)
 1. In Home Assistant, open **Settings → Devices & Services → Marketplace** (or **Add-ons / Extensions Marketplace** → **⋮** → **Custom repositories**).
