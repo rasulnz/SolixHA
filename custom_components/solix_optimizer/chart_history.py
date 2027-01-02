@@ -46,14 +46,17 @@ def build_chart_history_slot(
         else 0.0
     )
     soc_r = round(max(0.0, min(100.0, float(soc_pct))), 1)
+    grid_exp_w = max(0.0, -breakdown.p1_net_w)
     slot_dict: dict[str, Any] = {
         "start": slot_start_iso,
         "action": action,
         "solar_w": round(max(0.0, breakdown.pv_w)),
+        "charge_w": round(max(0.0, breakdown.battery_charge_w)),
         "solar_charge_w": round(solar_ch),
         "grid_charge_w": round(grid_ch),
         "self_consumption_w": round(-batt_to_home) if batt_to_home > 0 else 0,
         "export_w": round(-batt_to_grid) if batt_to_grid > 0 else 0,
+        "grid_export_w": round(-grid_exp_w) if grid_exp_w > 0 else 0,
         "grid_import_w": round(max(0.0, breakdown.p1_net_w)),
         "target_w": round(breakdown.battery_charge_w - breakdown.battery_discharge_w),
         "soc_start_pct": soc_r,
@@ -76,10 +79,12 @@ def build_missing_chart_history_slot(
         "start": slot_start_iso,
         "action": "missing",
         "solar_w": None,
+        "charge_w": None,
         "solar_charge_w": None,
         "grid_charge_w": None,
         "self_consumption_w": None,
         "export_w": None,
+        "grid_export_w": None,
         "grid_import_w": None,
         "target_w": 0,
         "soc_start_pct": None,
@@ -576,6 +581,7 @@ def compute_chart_day_totals(
     are included (used to compute Today's actual recorded totals so far).
     """
     solar_kwh = 0.0
+    charge_kwh = 0.0
     solar_ch_kwh = 0.0
     grid_ch_kwh = 0.0
     self_cons_kwh = 0.0
@@ -611,14 +617,24 @@ def compute_chart_day_totals(
         if raw_solar is None:
             raw_solar = item.get("solar_charge_w")
         solar_kwh += max(0.0, float(raw_solar or 0.0)) * dt_h / 1000.0
+        raw_charge = item.get("charge_w")
+        if raw_charge is None:
+            raw_charge = max(0.0, float(item.get("solar_charge_w") or 0.0)) + max(
+                0.0, float(item.get("grid_charge_w") or 0.0)
+            )
+        charge_kwh += max(0.0, float(raw_charge or 0.0)) * dt_h / 1000.0
         solar_ch_kwh += max(0.0, float(item.get("solar_charge_w") or 0.0)) * dt_h / 1000.0
         grid_ch_kwh += max(0.0, float(item.get("grid_charge_w") or 0.0)) * dt_h / 1000.0
         self_cons_kwh += abs(float(item.get("self_consumption_w") or 0.0)) * dt_h / 1000.0
-        export_kwh += abs(float(item.get("export_w") or 0.0)) * dt_h / 1000.0
+        raw_export = item.get("grid_export_w")
+        if raw_export is None:
+            raw_export = item.get("export_w")
+        export_kwh += abs(float(raw_export or 0.0)) * dt_h / 1000.0
         grid_imp_kwh += max(0.0, float(item.get("grid_import_w") or 0.0)) * dt_h / 1000.0
 
     return {
         "solar_kwh": round(solar_kwh, 2),
+        "charge_kwh": round(charge_kwh, 2),
         "solar_charge_kwh": round(solar_ch_kwh, 2),
         "grid_charge_kwh": round(grid_ch_kwh, 2),
         "self_consumption_kwh": round(self_cons_kwh, 2),

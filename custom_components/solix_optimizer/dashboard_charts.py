@@ -220,7 +220,7 @@ def build_apex_chart_pair(
             },
             {
                 "entity": action_ent,
-                "name": "Grid Charge",
+                "name": "Battery Charge",
                 "unit": " W",
                 "type": "area",
                 "curve": "stepline",
@@ -231,7 +231,9 @@ def build_apex_chart_pair(
                 "show": dict(battery_series_show),
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
-                    ".map(s => [new Date(s.start).getTime(), s.grid_charge_w ?? null]);"
+                    ".map(s => [new Date(s.start).getTime(), "
+                    "s.charge_w ?? ((s.solar_charge_w != null || s.grid_charge_w != null) "
+                    "? ((s.solar_charge_w || 0) + (s.grid_charge_w || 0)) : null)]);"
                 ),
             },
             {
@@ -263,7 +265,7 @@ def build_apex_chart_pair(
                 "show": dict(battery_series_show),
                 "data_generator": (
                     "return (entity.attributes.schedule || [])"
-                    ".map(s => [new Date(s.start).getTime(), s.export_w]);"
+                    ".map(s => [new Date(s.start).getTime(), s.grid_export_w ?? s.export_w]);"
                 ),
             },
             {

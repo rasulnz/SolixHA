@@ -465,8 +465,10 @@ def test_dashboard_mobile_chart_readability_defaults() -> None:
 
     assert series_by_name["Solar (PV)"]["color"] == "#f1c40f"
     assert "s.solar_w" in series_by_name["Solar (PV)"]["data_generator"]
-    assert series_by_name["Grid Charge"]["color"] == "#2ecc71"
+    assert series_by_name["Battery Charge"]["color"] == "#2ecc71"
+    assert "s.charge_w" in series_by_name["Battery Charge"]["data_generator"]
     assert series_by_name["Grid Export (Sell)"]["color"] == "#e67e22"
+    assert "s.grid_export_w" in series_by_name["Grid Export (Sell)"]["data_generator"]
     assert series_by_name["Planned SoC (%)"]["color"] == "#e0e0e0"
 
 

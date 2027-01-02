@@ -140,6 +140,7 @@ def test_chart_history_navigation_and_exclusive_flags() -> None:
     )
     assert totals == {
         "solar_kwh": 0.1,
+        "charge_kwh": 0.6,
         "solar_charge_kwh": 0.1,
         "grid_charge_kwh": 0.5,
         "self_consumption_kwh": 0.3,
@@ -147,24 +148,27 @@ def test_chart_history_navigation_and_exclusive_flags() -> None:
         "grid_import_kwh": 0.6,
     }
 
-    # Explicit solar_w (total PV production) takes precedence over solar_charge_w (battery-only surplus)
+    # Explicit solar_w, charge_w, and grid_export_w capture full PV production, solar battery charging, and solar export
     totals_full_pv = compute_chart_day_totals(
         [
             {
                 "start": "2026-12-27T12:00:00+00:00",
                 "end": "2026-12-27T12:15:00+00:00",
                 "solar_w": 1860,
-                "solar_charge_w": 0,
+                "charge_w": 600,
+                "solar_charge_w": 600,
                 "grid_charge_w": 0,
-                "self_consumption_w": -90,
+                "self_consumption_w": 0,
                 "export_w": 0,
+                "grid_export_w": -840,
                 "grid_import_w": 0,
             }
         ],
         target_date=today,
     )
     assert totals_full_pv["solar_kwh"] == 0.47
-    assert totals_full_pv["solar_charge_kwh"] == 0.0
+    assert totals_full_pv["charge_kwh"] == 0.15
+    assert totals_full_pv["export_kwh"] == 0.21
 
 
 def test_status_presenter_formats_actions_and_cold_derating_badge() -> None:
