@@ -254,8 +254,8 @@
           "connection_groups": "[%key:component::solix_optimizer::config::step::battery::data::connection_groups%]",
           "max_charge_power_w": "[%key:component::solix_optimizer::config::step::battery::data::max_charge_power_w%]",
           "max_discharge_power_w": "[%key:component::solix_optimizer::config::step::battery::data::max_discharge_power_w%]",
-          "min_soc_pct": "Minimum Reserve SoC (%)",
-          "allow_grid_export": "Allow Profitable Grid Export (Arbitrage)"
+          "min_soc_pct": "[%key:component::solix_optimizer::config::step::battery::data::min_soc_pct%]",
+          "allow_grid_export": "[%key:component::solix_optimizer::config::step::battery::data::allow_grid_export%]"
         },
         "data_description": {
           "capacity_kwh": "Total usable energy capacity across all connected battery units.",
@@ -396,9 +396,9 @@
       }
     },
     "error": {
-      "p1_sensor_required": "Please select a P1 Net Grid Power sensor (or a P1 Import Power sensor under Alternative Sensor Layouts).",
-      "exceeds_group_guardrail": "Power exceeds connection_groups × max_power_per_unit_w hardware safety guardrail.",
-      "invalid_soc_range": "Minimum SoC must be strictly lower than Maximum SoC.",
+      "p1_sensor_required": "[%key:component::solix_optimizer::config::error::p1_sensor_required%]",
+      "exceeds_group_guardrail": "[%key:component::solix_optimizer::config::error::exceeds_group_guardrail%]",
+      "invalid_soc_range": "[%key:component::solix_optimizer::config::error::invalid_soc_range%]",
       "invalid_backup_json": "Invalid backup JSON or unsupported schema version. Upload a .json file downloaded from SolixFlow Diagnostics or Export Backup.",
       "integration_not_loaded": "SolixFlow is not currently loaded; please reload the integration and try again."
     }

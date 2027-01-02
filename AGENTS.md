@@ -33,7 +33,7 @@
 ### F. Config, HACS, Hassfest & Modularity
 - **Hard `< 1,500`-line limit** on every runtime `.py` under `custom_components/solix_optimizer/` (prefer `< 1,000`; `tests/` exempt). Keep acyclic imports (`const`/`models` → pure helpers/factories/presenters → hybrid services/bridges → `coordinator`/platforms). Zero vendor names in `.py` files.
 - Collapsible `section()` blocks in `config_schemas.py` flatten via `_flatten_input()`. Always copy `strings.json` verbatim to `translations/en.json`.
-- `manifest.json`: strict Hassfest key order (`domain`, `name`, alphabetical), `"after_dependencies": ["file_upload", "lovelace"]`, `"categories": ["energy"]`, `"dependencies": ["recorder"]`, `"requirements": []`. Keep `brand/icon.png` (256×256) & `icon@2x.png` (512×512), valid `hacs.json`, and `include = ["custom_components*"]` in `pyproject.toml`.
+- `manifest.json`: strict Hassfest key order (`domain`, `name`, alphabetical), `"after_dependencies": ["file_upload", "forecast_solar", "lovelace"]`, `"categories": ["energy"]`, `"dependencies": ["recorder"]`, `"requirements": []`. Keep `brand/icon.png` (256×256) & `icon@2x.png` (512×512), valid `hacs.json`, and `include = ["custom_components*"]` in `pyproject.toml`.
 
 ---
 

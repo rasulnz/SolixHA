@@ -1,7 +1,7 @@
 {
   "domain": "solix_optimizer",
   "name": "SolixFlow",
-  "after_dependencies": ["file_upload", "lovelace"],
+  "after_dependencies": ["file_upload", "forecast_solar", "lovelace"],
   "categories": ["energy"],
   "codeowners": ["@rasulnz"],
   "config_flow": true,
